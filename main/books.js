@@ -1,7 +1,7 @@
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createCanvas } = require('canvas');
 const { PDFDocument } = require('pdf-lib');
 const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
 
@@ -9,6 +9,15 @@ const STANDARD_FONTS_DIR = path.join(path.dirname(require.resolve('pdfjs-dist/pa
 const COVER_SCALE = 0.25;
 const PLACEHOLDER_COVER_WIDTH = 50;
 const PLACEHOLDER_COVER_HEIGHT = 75;
+const PLACEHOLDER_COVER_B64 = 'iVBORw0KGgoAAAANSUhEUgAAADIAAABLCAYAAAAyEtS4AAAABmJLR0QA/wD/AP+gvaeTAAAAd0lEQVRoge3PwQ2AIADAQGD/KX3xdANdwsQL6U3QzmvfzzjA+jvgK41oGtE0omlE04imEU0jmkY0jWga0TSiaUTTiKYRTSOaRjSNaBrRNKJpRNOIphFNI5pGNI1oGtE0omlE04imEU0jmkY0jWga0TSiaURzzMgLtsUET1sqatoAAAAASUVORK5CYII=';
+
+function loadCanvas() {
+  try {
+    return require('canvas');
+  } catch (err) {
+    return null;
+  }
+}
 
 function getBooksDir(userDataPath) {
   return path.join(userDataPath, 'books');
@@ -23,20 +32,24 @@ function resolveBooksDir(booksDir) {
 }
 
 function placeholderCover() {
-  const canvas = createCanvas(PLACEHOLDER_COVER_WIDTH, PLACEHOLDER_COVER_HEIGHT);
-  const ctx = canvas.getContext('2d');
+  const canvas = loadCanvas();
+  if (!canvas) return Buffer.from(PLACEHOLDER_COVER_B64, 'base64');
+  const c = canvas.createCanvas(PLACEHOLDER_COVER_WIDTH, PLACEHOLDER_COVER_HEIGHT);
+  const ctx = c.getContext('2d');
   ctx.fillStyle = '#e2e8f0';
   ctx.fillRect(0, 0, PLACEHOLDER_COVER_WIDTH, PLACEHOLDER_COVER_HEIGHT);
-  return canvas.toBuffer('image/png');
+  return c.toBuffer('image/png');
 }
 
 async function renderFirstPageCover(pdf) {
+  const canvas = loadCanvas();
+  if (!canvas) return null;
   const page = await pdf.getPage(1);
   const viewport = page.getViewport({ scale: COVER_SCALE });
-  const canvas = createCanvas(Math.max(1, Math.floor(viewport.width)), Math.max(1, Math.floor(viewport.height)));
-  const ctx = canvas.getContext('2d');
+  const c = canvas.createCanvas(Math.max(1, Math.floor(viewport.width)), Math.max(1, Math.floor(viewport.height)));
+  const ctx = c.getContext('2d');
   await page.render({ canvasContext: ctx, viewport }).promise;
-  return canvas.toBuffer('image/png');
+  return c.toBuffer('image/png');
 }
 
 async function extractMetadata(data) {
@@ -74,9 +87,14 @@ async function extractMetadata(data) {
 }
 
 function writeAtomic(targetPath, writeFn) {
-  const tmpPath = `${targetPath}.tmp-${process.pid}`;
-  writeFn(tmpPath);
-  fs.renameSync(tmpPath, targetPath);
+  const tmpPath = `${targetPath}.tmp-${crypto.randomUUID()}`;
+  try {
+    writeFn(tmpPath);
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    unlinkIfExists(tmpPath);
+    throw err;
+  }
 }
 
 function unlinkIfExists(filePath) {
@@ -93,7 +111,7 @@ async function importPdf(store, srcPath, booksDir) {
   fs.mkdirSync(dir, { recursive: true });
   const base = path.basename(srcPath);
   const title = path.basename(srcPath, path.extname(srcPath));
-  const destName = `${Date.now()}-${base}`;
+  const destName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${base}`;
   const destPath = path.join(dir, destName);
   const coverName = `${destName.replace(/\.[^.]+$/, '')}.png`;
   const coverPath = path.join(dir, coverName);

@@ -14,15 +14,20 @@ async function makeSamplePdf(p) {
   fs.writeFileSync(p, await doc.save());
 }
 
-test('importPdf copies file and returns book row', async () => {
+test('importPdf copies file and returns book row', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-'));
+  const tmpBooksDir = path.join(tmp, 'books');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const store = createStore(':memory:');
   const src = path.join(tmp, 'sample.pdf');
   await makeSamplePdf(src);
-  const book = await importPdf(store, src);
+  const book = await importPdf(store, src, tmpBooksDir);
   assert.equal(book.title, 'sample');
   assert.equal(book.page_count, 1);
   assert.ok(fs.existsSync(book.path));
   assert.ok(fs.existsSync(book.cover_path));
-  removePdf(store, book.id);
+  assert.equal(removePdf(store, book.id), true);
+  assert.equal(fs.existsSync(book.path), false);
+  assert.equal(fs.existsSync(book.cover_path), false);
+  assert.equal(store.getBook(book.id), undefined);
 });
