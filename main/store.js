@@ -13,7 +13,10 @@ CREATE TABLE IF NOT EXISTS books (
   last_opened_at TEXT,
   last_page INTEGER,
   folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
-  format TEXT NOT NULL DEFAULT 'pdf'
+  format TEXT NOT NULL DEFAULT 'pdf',
+  paginated_path TEXT,
+  paginated_at TEXT,
+  series_index REAL
 );
 CREATE TABLE IF NOT EXISTS folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,7 +72,10 @@ const COLUMN_MAP = {
   last_page: 'last_page',
   folder_id: 'folder_id',
   folderId: 'folder_id',
-  format: 'format'
+  format: 'format',
+  paginatedPath: 'paginated_path',
+  paginatedAt: 'paginated_at',
+  seriesIndex: 'series_index'
 };
 
 const SORTS = {
@@ -78,15 +84,34 @@ const SORTS = {
   size_bytes: 'ORDER BY size_bytes DESC'
 };
 
+function migrate(db) {
+  const hasBooks = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'books'").all().length > 0;
+  if (!hasBooks) return;
+  const cols = db.prepare('PRAGMA table_info(books)').all().map((c) => c.name);
+  const addIfMissing = (name, type) => {
+    if (!cols.includes(name)) db.exec(`ALTER TABLE books ADD COLUMN ${name} ${type}`);
+  };
+  addIfMissing('author', 'TEXT');
+  addIfMissing('cover_path', 'TEXT');
+  addIfMissing('size_bytes', 'INTEGER');
+  addIfMissing('last_opened_at', 'TEXT');
+  addIfMissing('last_page', 'INTEGER');
+  addIfMissing('folder_id', 'INTEGER REFERENCES folders(id) ON DELETE SET NULL');
+  addIfMissing('paginated_path', 'TEXT');
+  addIfMissing('paginated_at', 'TEXT');
+  addIfMissing('series_index', 'REAL');
+}
+
 function createStore(dbPath) {
   const db = new Database(dbPath);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  migrate(db);
   db.exec(SCHEMA);
 
   const insertBook = db.prepare(`
-    INSERT INTO books (title, author, path, cover_path, page_count, size_bytes, folder_id, format)
-    VALUES (@title, @author, @path, @coverPath, @pageCount, @sizeBytes, @folderId, @format)
+    INSERT INTO books (title, author, path, cover_path, page_count, size_bytes, folder_id, format, paginated_path, paginated_at, series_index)
+    VALUES (@title, @author, @path, @coverPath, @pageCount, @sizeBytes, @folderId, @format, @paginatedPath, @paginatedAt, @seriesIndex)
   `);
   const selectBook = db.prepare('SELECT * FROM books WHERE id = ?');
   const deleteBook = db.prepare('DELETE FROM books WHERE id = ?');
@@ -104,10 +129,14 @@ function createStore(dbPath) {
   const deleteBookmark = db.prepare('DELETE FROM bookmarks WHERE id = ?');
   const insertNote = db.prepare('INSERT INTO notes (book_id, page, content) VALUES (?, ?, ?)');
   const selectNotes = db.prepare('SELECT * FROM notes WHERE book_id = ? ORDER BY created_at DESC, id DESC');
+  const selectTagByName = db.prepare('SELECT id FROM tags WHERE name = ?');
+  const insertTag = db.prepare('INSERT INTO tags (name) VALUES (?)');
+  const insertBookTag = db.prepare('INSERT OR IGNORE INTO book_tags (book_id, tag_id) VALUES (?, ?)');
+  const selectBookTags = db.prepare('SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = ? ORDER BY t.name COLLATE NOCASE');
 
   return {
-    addBook({ title, author = null, path, coverPath = null, pageCount = null, sizeBytes = null, folderId = null, format = 'pdf' }) {
-      const info = insertBook.run({ title, author, path, coverPath, pageCount, sizeBytes, folderId, format });
+    addBook({ title, author = null, path, coverPath = null, pageCount = null, sizeBytes = null, folderId = null, format = 'pdf', seriesIndex = null, paginatedPath = null, paginatedAt = null }) {
+      const info = insertBook.run({ title, author, path, coverPath, pageCount, sizeBytes, folderId, format, paginatedPath, paginatedAt, seriesIndex });
       return Number(info.lastInsertRowid);
     },
 
@@ -179,6 +208,20 @@ function createStore(dbPath) {
 
     listNotes(bookId) {
       return selectNotes.all(bookId);
+    },
+
+    ensureTag(name) {
+      const row = selectTagByName.get(name);
+      if (row) return row.id;
+      return Number(insertTag.run(name).lastInsertRowid);
+    },
+
+    tagBook(bookId, tagId) {
+      return insertBookTag.run(bookId, tagId).changes > 0;
+    },
+
+    listBookTags(bookId) {
+      return selectBookTags.all(bookId).map((r) => r.name);
     }
   };
 }
