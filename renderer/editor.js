@@ -88,6 +88,21 @@
     return el;
   }
 
+  async function applyReorder() {
+    const order = [...GRID.children].map((c) => Number(c.dataset.i));
+    if (order.length < 2) return;
+    setBusy(true);
+    try {
+      await window.flipbook.editor.reorder(currentId, order);
+      toast('Saved');
+      await refreshGrid();
+    } catch (err) {
+      toast('Reorder failed: ' + err.message);
+      await refreshGrid();
+    }
+    setBusy(false);
+  }
+
   async function refreshGrid() {
     const res = await window.flipbook.editor.listPages(currentId);
     pages = res.pages || [];
