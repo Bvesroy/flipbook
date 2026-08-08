@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { createStore } = require('./main/store');
 const { importPdf, removePdf, getBooksDir, extractMetadata, placeholderCover, writeAtomic } = require('./main/books');
 const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, listPages } = require('./main/editor');
+const { loadAnnotations, saveAnnotations } = require('./main/annotations');
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -108,6 +109,11 @@ app.whenReady().then(() => {
   ipcMain.handle('bookmarks:remove', (e, id) => store.removeBookmark(id));
   ipcMain.handle('notes:list', (e, bookId) => store.listNotes(bookId));
   ipcMain.handle('notes:add', (e, bookId, page, content) => store.addNote(bookId, page, content));
+  ipcMain.handle('annotations:load', (e, bookId) => loadAnnotations(bookId, booksDir));
+  ipcMain.handle('annotations:save', (e, bookId, list) => {
+    saveAnnotations(bookId, Array.isArray(list) ? list : [], booksDir);
+    return { ok: true };
+  });
 
   const thumbCache = new Map();
 

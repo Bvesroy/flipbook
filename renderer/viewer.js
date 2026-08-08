@@ -166,6 +166,11 @@ async function renderPDF(buf,book){
 
     LD.classList.remove('act');
     dots();
+    if (currentBookId != null && window.Annotations && window.Annotations.open) {
+      window.Annotations.open(currentBookId, pageEls);
+    } else if (window.Annotations && window.Annotations.align) {
+      window.Annotations.align();
+    }
   }catch(err){
     LD.classList.remove('act');
     window.showToast('Error: '+err.message);
@@ -188,6 +193,7 @@ window.openReader=async function(bookId){
 
 window.closeReader=function(){
   flushProgressSave();
+  if(window.Annotations&&window.Annotations.close)window.Annotations.close();
   if(flip){try{flip.destroy()}catch(e){}flip=null}
   BE.innerHTML='';
   currentBookId=null;
@@ -271,6 +277,7 @@ window.addEventListener('resize',()=>{
     if(bh/aspect>bw)bh=bw*aspect;
     else bw=bh/aspect;
     flip.update({width:bw,height:bh});
+    if(window.Annotations&&window.Annotations.align)window.Annotations.align();
   },200);
 });
 

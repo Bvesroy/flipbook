@@ -41,6 +41,21 @@ body{
 }
 .tb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
 .tb-btn:disabled{opacity:.2;cursor:default;pointer-events:none}
+#anToolbar{align-items:center;gap:6px}
+.an-tool.act{background:rgba(108,99,255,.35);color:#fff}
+#anColor{width:22px;height:22px;padding:0;border:none;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.06)}
+.page{position:relative}
+.an-overlay{position:absolute;inset:0;z-index:5;pointer-events:none;width:100%;height:100%}
+#vw.annotate .an-overlay{pointer-events:auto;cursor:crosshair}
+.an-sticky-layer{position:absolute;inset:0;z-index:6;pointer-events:none}
+#vw.annotate .an-sticky-layer{pointer-events:auto}
+.an-sticky{
+  position:absolute;transform:translate(-50%,-100%);border:none;cursor:pointer;
+  width:20px;height:20px;font-size:14px;line-height:1;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;color:#333;
+  box-shadow:0 1px 3px rgba(0,0,0,.4)
+}
+.an-sticky:hover{transform:translate(-50%,-100%) scale(1.25)}
 #vw{
   display:none;position:fixed;inset:0;z-index:100;
   align-items:center;justify-content:center;padding-top:52px
@@ -194,7 +209,16 @@ body{
       <input type="number" id="pi" min="1" value="1"><span id="tp">/ 0</span>
       <button class="tb-btn" id="nextBtn">▶</button>
     </div>
+    <div class="tg" id="anToolbar" style="display:none">
+      <button class="tb-btn an-tool" data-an="highlight" title="Highlight (drag to select)">🖍</button>
+      <button class="tb-btn an-tool" data-an="underline" title="Underline (drag to select)">➖</button>
+      <button class="tb-btn an-tool" data-an="freehand" title="Freehand draw">✏️</button>
+      <button class="tb-btn an-tool" data-an="sticky" title="Sticky note (click to place)">📌</button>
+      <input type="color" id="anColor" value="#ffeb3b" title="Annotation color">
+      <button class="tb-btn" id="anDone" title="Exit annotate mode">✓ Done</button>
+    </div>
     <div class="tg">
+      <button class="tb-btn" id="annotateBtn" title="Annotate">🖍️</button>
       <button class="tb-btn" id="fitBtn">⊞</button>
       <button class="tb-btn" id="muteBtn">🔊</button>
       <button class="tb-btn" id="dmBtn">🌙</button>
@@ -260,5 +284,6 @@ body{
 <script src="library.js"></script>
 <script src="panel.js"></script>
 <script src="editor.js"></script>
+<script src="annotate.js"></script>
 </body>
 </html>
