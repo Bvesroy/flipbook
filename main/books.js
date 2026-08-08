@@ -147,4 +147,4 @@ function removePdf(store, id) {
   return store.removeBook(id);
 }
 
-module.exports = { importPdf, removePdf, getBooksDir };
+module.exports = { importPdf, removePdf, getBooksDir, placeholderCover, extractMetadata, writeAtomic };

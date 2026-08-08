@@ -2,7 +2,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PDFDocument, degrees, rgb, StandardFonts } = require('pdf-lib');
 const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
+const { placeholderCover } = require('./books');
 const STANDARD_FONTS_DIR = path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + path.sep;
+
+function loadCanvas() {
+  try {
+    return require('canvas');
+  } catch (err) {
+    return null;
+  }
+}
+
+const NEUTRAL_PAGE_DATA_URL = 'data:image/png;base64,' + placeholderCover().toString('base64');
 
 function unlinkIfExists(filePath) {
   if (!filePath) return;
@@ -122,4 +133,39 @@ async function extractTextPdf(src) {
   }
 }
 
-module.exports = { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, insertTextPdf, extractTextPdf };
+async function listPages(src, { scale = 0.25 } = {}) {
+  const data = new Uint8Array(fs.readFileSync(src));
+  const pdf = await pdfjsLib.getDocument({
+    data,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+    standardFontDataUrl: STANDARD_FONTS_DIR
+  }).promise;
+  try {
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      let dataUrl = NEUTRAL_PAGE_DATA_URL;
+      const canvas = loadCanvas();
+      if (canvas) {
+        try {
+          const page = await pdf.getPage(i);
+          const vp = page.getViewport({ scale });
+          const c = canvas.createCanvas(Math.max(1, Math.floor(vp.width)), Math.max(1, Math.floor(vp.height)));
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+          dataUrl = c.toDataURL('image/png');
+        } catch (err) {
+          dataUrl = NEUTRAL_PAGE_DATA_URL;
+        }
+      }
+      pages.push({ dataUrl });
+    }
+    return { pages, pageCount: pdf.numPages };
+  } finally {
+    await pdf.destroy();
+  }
+}
+
+module.exports = { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, insertTextPdf, extractTextPdf, listPages };

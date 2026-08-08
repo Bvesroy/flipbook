@@ -19,5 +19,15 @@ contextBridge.exposeInMainWorld('flipbook', {
   listBookmarks: (bookId) => ipcRenderer.invoke('bookmarks:list', bookId),
   removeBookmark: (id) => ipcRenderer.invoke('bookmarks:remove', id),
   listNotes: (bookId) => ipcRenderer.invoke('notes:list', bookId),
-  addNote: (bookId, page, content) => ipcRenderer.invoke('notes:add', bookId, page, content)
+  addNote: (bookId, page, content) => ipcRenderer.invoke('notes:add', bookId, page, content),
+  editor: {
+    open: (id) => ipcRenderer.invoke('editor:open', id),
+    listPages: (id) => ipcRenderer.invoke('editor:listPages', id),
+    rotate: (id, pages, deg) => ipcRenderer.invoke('editor:rotate', id, pages, deg),
+    delete: (id, pages) => ipcRenderer.invoke('editor:delete', id, pages),
+    reorder: (id, newOrder) => ipcRenderer.invoke('editor:reorder', id, newOrder),
+    extract: (id, pages) => ipcRenderer.invoke('editor:extract', id, pages),
+    merge: (id, otherId) => ipcRenderer.invoke('editor:merge', id, otherId),
+    backup: (id) => ipcRenderer.invoke('editor:backup', id)
+  }
 });

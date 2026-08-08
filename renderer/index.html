@@ -227,9 +227,37 @@ body{
   <div id="bb"></div>
 </div>
 
+<div id="ed">
+  <div id="edHead">
+    <div class="tg">
+      <button class="tb-btn" id="edBackBtn">← Library</button>
+      <span id="edTitle"></span>
+    </div>
+    <div class="tg">
+      <button class="tb-btn" id="edRotateBtn" title="Rotate selected 90°">⟳</button>
+      <button class="tb-btn" id="edDeleteBtn" title="Delete selected pages">🗑</button>
+      <button class="tb-btn" id="edExtractBtn" title="Extract selected pages as new book">⬇</button>
+      <button class="tb-btn" id="edMergeBtn" title="Merge another book into this one">📚</button>
+      <button class="tb-btn" id="edSelectAllBtn">All</button>
+      <button class="tb-btn" id="edSelectNoneBtn">None</button>
+    </div>
+  </div>
+  <div id="edGrid"></div>
+  <div id="edModal" class="hide">
+    <div id="edModalBox">
+      <div class="ed-modal-title">Merge with another book</div>
+      <div id="edModalList"></div>
+      <div class="tg">
+        <button class="tb-btn" id="edModalClose">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="viewer.js"></script>
 <script src="app.js"></script>
 <script src="library.js"></script>
 <script src="panel.js"></script>
+<script src="editor.js"></script>
 </body>
 </html>

@@ -129,3 +129,58 @@ body{
 #noteSaveBtn:hover{background:rgba(108,99,255,.28)}
 #notesList{display:flex;flex-direction:column;gap:8px}
 #bmList{display:flex;flex-direction:column;gap:6px}
+
+#ed{
+  display:none;position:fixed;inset:0;z-index:150;background:#2b2b3e;
+  flex-direction:column
+}
+#ed.busy{pointer-events:none;opacity:.75}
+#edHead{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:8px 16px;height:52px;flex-shrink:0;
+  background:rgba(43,43,62,.95);backdrop-filter:blur(12px);
+  border-bottom:1px solid rgba(255,255,255,.06)
+}
+#edTitle{
+  font-size:14px;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  max-width:45vw
+}
+#edGrid{
+  flex:1;overflow-y:auto;padding:16px;align-content:start;position:relative;
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px
+}
+.ed-thumb{
+  background:#26263a;border:1px solid rgba(255,255,255,.06);border-radius:8px;
+  overflow:hidden;cursor:pointer;position:relative;user-select:none;
+  transition:border-color .2s,box-shadow .2s,opacity .2s
+}
+.ed-thumb:hover{border-color:rgba(108,99,255,.5)}
+.ed-thumb.sel{border-color:#6c63ff;box-shadow:0 0 0 2px rgba(108,99,255,.35)}
+.ed-thumb.drag{opacity:.35}
+.ed-thumb img{width:100%;display:block;pointer-events:none;background:#fff}
+.ed-thumb .pg{
+  position:absolute;bottom:0;left:0;right:0;text-align:center;font-size:11px;color:#fff;
+  background:linear-gradient(transparent,rgba(0,0,0,.7));padding:12px 4px 4px
+}
+.ed-empty{color:#555;font-size:14px;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
+.ed-btn{left:6px;right:auto}
+.ed-btn:hover{background:#6c63ff}
+#edModal{
+  position:fixed;inset:0;z-index:700;display:flex;align-items:center;justify-content:center;
+  background:rgba(20,20,30,.6)
+}
+#edModal.hide{display:none}
+#edModalBox{
+  background:#26263a;border:1px solid rgba(255,255,255,.1);border-radius:12px;
+  padding:16px;width:360px;max-width:88vw;max-height:70vh;
+  display:flex;flex-direction:column;gap:10px
+}
+.ed-modal-title{font-size:15px;color:#ddd;text-align:center}
+#edModalList{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.ed-mbook{
+  padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.04);
+  cursor:pointer;font-size:13px;color:#ddd;transition:background .2s;
+  display:flex;justify-content:space-between;gap:8px;align-items:center
+}
+.ed-mbook:hover{background:rgba(108,99,255,.15)}
+.ed-mbook .mp{color:#777;font-size:11px;flex-shrink:0}

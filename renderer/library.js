@@ -45,6 +45,15 @@
       delBook(book);
     });
     cov.appendChild(del);
+    const ed = document.createElement('button');
+    ed.className = 'del-btn ed-btn';
+    ed.textContent = '✏️';
+    ed.title = 'Edit pages';
+    ed.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof window.openEditor === 'function') window.openEditor(book);
+    });
+    cov.appendChild(ed);
     const title = document.createElement('div');
     title.className = 'b-title';
     title.textContent = book.title;
