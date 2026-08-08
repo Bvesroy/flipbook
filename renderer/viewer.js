@@ -24,6 +24,16 @@ function playFlipSound(){
   }catch(e){}
 }
 
+function showToast(msg){
+  let t=$('toast');
+  if(!t){t=document.createElement('div');t.id='toast';document.body.appendChild(t)}
+  t.textContent=msg;
+  requestAnimationFrame(()=>t.classList.add('on'));
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('on'),3500);
+}
+
+let toastTimer=null;
 function setDMMode(mode){
   dmMode=mode;
   VW.classList.remove('dm-invert','dm-charcoal');
@@ -133,7 +143,7 @@ async function loadPDF(file){
     dots();
   }catch(err){
     LD.classList.remove('act');
-    alert('Error: '+err.message);
+    showToast('Error: '+err.message);
     console.error(err);
   }
 }
