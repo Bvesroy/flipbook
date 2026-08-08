@@ -5,20 +5,6 @@
   const SORT_SEL = $('sortSel'), IMPORT_BTN = $('importBtn'), IMPORT_FOLDER_BTN = $('importFolderBtn');
   const state = { sort: 'created_at', folderId: null };
 
-  let toastTimer = null;
-  function toast(msg) {
-    let t = $('toast');
-    if (!t) {
-      t = document.createElement('div');
-      t.id = 'toast';
-      document.body.appendChild(t);
-    }
-    t.textContent = msg;
-    requestAnimationFrame(() => t.classList.add('on'));
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
-  }
-
   function card(book) {
     const el = document.createElement('div');
     el.className = 'book-card';
@@ -118,23 +104,23 @@
   async function delBook(book) {
     if (!confirm(`Delete "${book.title}" from your library?`)) return;
     await window.flipbook.removeBook(book.id);
-    toast('Deleted ' + book.title);
+    window.showToast('Deleted ' + book.title);
     refresh();
   }
 
   function reportImport(res) {
     const imported = Array.isArray(res) ? res.length : res.imported.length;
     const failed = Array.isArray(res) ? 0 : res.failed;
-    if (imported === 0 && failed === 0) toast('Nothing new to import');
-    else toast(`Imported ${imported} book${imported === 1 ? '' : 's'}` + (failed ? `, ${failed} failed` : ''));
+    if (imported === 0 && failed === 0) window.showToast('Nothing new to import');
+    else window.showToast(`Imported ${imported} book${imported === 1 ? '' : 's'}` + (failed ? `, ${failed} failed` : ''));
   }
 
   async function runImport(fn, busyMsg) {
-    toast(busyMsg);
+    window.showToast(busyMsg);
     try {
       reportImport(await fn());
     } catch (err) {
-      toast('Import failed: ' + err.message);
+      window.showToast('Import failed: ' + err.message);
     }
     refresh();
   }
@@ -161,7 +147,7 @@
     if (LIB.style.display === 'none') return;
     const files = [...e.dataTransfer.files].filter((f) => f.name.toLowerCase().endsWith('.pdf'));
     if (files.length === 0) return;
-    toast(`Importing ${files.length} file${files.length === 1 ? '' : 's'}…`);
+    window.showToast(`Importing ${files.length} file${files.length === 1 ? '' : 's'}…`);
     (async () => {
       let imported = 0, failed = 0;
       for (const f of files) {
@@ -173,7 +159,7 @@
           failed++;
         }
       }
-      toast(`Imported ${imported} book${imported === 1 ? '' : 's'}` + (failed ? `, ${failed} failed` : ''));
+      window.showToast(`Imported ${imported} book${imported === 1 ? '' : 's'}` + (failed ? `, ${failed} failed` : ''));
       refresh();
     })();
   });

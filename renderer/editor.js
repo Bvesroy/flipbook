@@ -11,20 +11,6 @@
   const selected = new Set();
   let dragSrc = null;
 
-  let toastTimer = null;
-  function toast(msg) {
-    let t = $('toast');
-    if (!t) {
-      t = document.createElement('div');
-      t.id = 'toast';
-      document.body.appendChild(t);
-    }
-    t.textContent = msg;
-    requestAnimationFrame(() => t.classList.add('on'));
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
-  }
-
   function setBusy(busy) {
     ED.classList.toggle('busy', busy);
   }
@@ -94,10 +80,10 @@
     setBusy(true);
     try {
       await window.flipbook.editor.reorder(currentId, order);
-      toast('Saved');
+      window.showToast('Saved');
       await refreshGrid();
     } catch (err) {
-      toast('Reorder failed: ' + err.message);
+      window.showToast('Reorder failed: ' + err.message);
       await refreshGrid();
     }
     setBusy(false);
@@ -125,16 +111,16 @@
     try {
       const res = await fn();
       if (res && res.created) {
-        toast('Saved — created ' + (res.created.title || 'new book'));
+        window.showToast('Saved — created ' + (res.created.title || 'new book'));
       } else {
-        toast('Saved');
+        window.showToast('Saved');
       }
       await refreshGrid();
       if (res && res.refreshLib) {
         if (typeof window.refreshLibrary === 'function') window.refreshLibrary();
       }
     } catch (err) {
-      toast(label + ' failed: ' + err.message);
+      window.showToast(label + ' failed: ' + err.message);
     }
     setBusy(false);
   }
@@ -179,7 +165,7 @@
     try {
       books = await window.flipbook.listBooks({});
     } catch (err) {
-      toast('Merge failed: ' + err.message);
+      window.showToast('Merge failed: ' + err.message);
       return;
     }
     for (const b of books) {
@@ -232,7 +218,7 @@
       const info = await window.flipbook.editor.open(currentId);
       bookTitle = info.title || 'Book';
     } catch (err) {
-      toast('Open failed: ' + err.message);
+      window.showToast('Open failed: ' + err.message);
       return;
     }
     const libEl = $('lib');

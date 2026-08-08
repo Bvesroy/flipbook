@@ -98,10 +98,10 @@ app.whenReady().then(() => {
     return { id: row.id, path: row.path, title: row.title, pageCount: row.page_count, lastPage: row.last_page || 1 };
   });
   ipcMain.handle('books:saveProgress', (e, id, page) => store.saveProgress(id, page));
-  ipcMain.handle('books:readFile', (e, id) => {
+  ipcMain.handle('books:readFile', async (e, id) => {
     const row = store.getBook(id);
     if (!row) throw new Error('Book not found: ' + id);
-    return fs.readFileSync(row.path);
+    return fs.promises.readFile(row.path);
   });
   ipcMain.handle('bookmarks:add', (e, bookId, page, label) => store.addBookmark(bookId, page, label));
   ipcMain.handle('bookmarks:list', (e, bookId) => store.listBookmarks(bookId));

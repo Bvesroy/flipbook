@@ -4,20 +4,6 @@
   const NOTE_TEXT = $('noteText');
   let bookId = null;
 
-  let toastTimer = null;
-  function toast(msg) {
-    let t = $('toast');
-    if (!t) {
-      t = document.createElement('div');
-      t.id = 'toast';
-      document.body.appendChild(t);
-    }
-    t.textContent = msg;
-    requestAnimationFrame(() => t.classList.add('on'));
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('on'), 3500);
-  }
-
   function empty(el, msg) {
     const d = document.createElement('div');
     d.className = 'panel-empty';
@@ -32,7 +18,7 @@
     try {
       list = await window.flipbook.listBookmarks(bookId);
     } catch (err) {
-      toast('Failed to load bookmarks');
+      window.showToast('Failed to load bookmarks');
       return;
     }
     if (list.length === 0) {
@@ -66,8 +52,12 @@
   }
 
   async function removeBm(bm) {
-    await window.flipbook.removeBookmark(bm.id);
-    toast('Bookmark removed');
+    try {
+      await window.flipbook.removeBookmark(bm.id);
+      window.showToast('Bookmark removed');
+    } catch (err) {
+      window.showToast('Failed to remove bookmark');
+    }
     refreshBookmarks();
   }
 
@@ -78,7 +68,7 @@
     try {
       notes = await window.flipbook.listNotes(bookId);
     } catch (err) {
-      toast('Failed to load notes');
+      window.showToast('Failed to load notes');
       return;
     }
     if (notes.length === 0) {
@@ -116,10 +106,10 @@
     const page = window.readerPage();
     try {
       await window.flipbook.addBookmark(bookId, page, 'Page ' + page);
-      toast('Bookmark added');
+      window.showToast('Bookmark added');
       refreshBookmarks();
     } catch (err) {
-      toast('Failed to add bookmark');
+      window.showToast('Failed to add bookmark');
     }
   });
 
@@ -127,17 +117,17 @@
     if (bookId == null) return;
     const text = NOTE_TEXT.value.trim();
     if (!text) {
-      toast('Write a note first');
+      window.showToast('Write a note first');
       return;
     }
     const page = window.readerPage();
     try {
       await window.flipbook.addNote(bookId, page, text);
       NOTE_TEXT.value = '';
-      toast('Note saved');
+      window.showToast('Note saved');
       refreshNotes();
     } catch (err) {
-      toast('Failed to save note');
+      window.showToast('Failed to save note');
     }
   });
 
