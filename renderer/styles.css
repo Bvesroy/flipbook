@@ -13,4 +13,5 @@ body{
 }
 .tb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
 .tb-btn:disabled{opacity:.2;cursor:default;pointer-events:none}
+.ping-row{display:flex;align-items:center;gap:10px}
 #status{font-size:14px;color:#999}

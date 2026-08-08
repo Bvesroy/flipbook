@@ -5,12 +5,176 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FlipBook</title>
 <link rel="stylesheet" href="styles.css">
+<script src="vendor/page-flip.browser.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  background:#2b2b3e;color:#eee;height:100vh;overflow:hidden;user-select:none
+}
+#us{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  height:100vh;gap:24px
+}
+.dz{
+  width:420px;max-width:90vw;height:260px;
+  border:2px dashed #4a4a6a;border-radius:16px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+  cursor:pointer;transition:all .3s;background:rgba(255,255,255,.03)
+}
+.dz:hover,.dz.drag-over{border-color:#6c63ff;background:rgba(108,99,255,.08)}
+.dz .ico{font-size:52px;opacity:.6}
+.dz p{font-size:16px;color:#999}
+.dz .sub{font-size:13px;color:#555}
+#tb{
+  position:fixed;top:0;left:0;right:0;z-index:1000;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:8px 16px;height:52px;
+  background:rgba(43,43,62,.95);backdrop-filter:blur(12px);
+  border-bottom:1px solid rgba(255,255,255,.06)
+}
+.tg{display:flex;align-items:center;gap:6px}
+.tb-btn{
+  background:transparent;color:#aaa;padding:6px 10px;border:none;border-radius:6px;
+  cursor:pointer;font-size:15px;line-height:1;transition:all .2s
+}
+.tb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
+.tb-btn:disabled{opacity:.2;cursor:default;pointer-events:none}
+#vw{
+  display:none;height:100vh;align-items:center;justify-content:center;padding-top:52px
+}
+#bc{
+  width:100%;height:100%;display:flex;align-items:center;justify-content:center
+}
+#book{
+  position:relative;width:90vw;max-width:1100px;height:100%
+}
+#book .st-flipbook{background:transparent !important}
+.st-page{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.page{overflow:hidden;background:#fff}
+.page canvas{width:100%;height:100%;display:block}
+#vw.dm-invert .page{filter:invert(1) hue-rotate(180deg);background:#000}
+#vw.dm-invert #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.2);color:#ddd}
+#vw.dm-invert .st-page{box-shadow:0 1px 3px rgba(255,255,255,.08)}
+#vw.dm-invert #book .st-flipbook canvas{background:#000}
+#vw.dm-charcoal .page{filter:url(#charcoal);background:#2e2e2e}
+#vw.dm-charcoal #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.15);color:#ccc}
+#vw.dm-charcoal .st-page{box-shadow:0 1px 3px rgba(255,255,255,.06)}
+#vw.dm-charcoal #book .st-flipbook canvas{background:#2e2e2e}
+
+#ld{
+  display:none;position:fixed;top:0;left:0;right:0;bottom:0;
+  background:rgba(43,43,62,.92);z-index:2000;
+  align-items:center;justify-content:center;flex-direction:column;gap:16px
+}
+#ld.act{display:flex}
+.sp{
+  width:40px;height:40px;border:3px solid rgba(255,255,255,.08);
+  border-top-color:#6c63ff;border-radius:50%;animation:spin .8s linear infinite
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+#ld p{color:#888;font-size:14px}
+#pb{width:260px;height:3px;background:rgba(255,255,255,.06);border-radius:2px;overflow:hidden}
+#pf{height:100%;width:0%;background:#6c63ff;transition:width .2s;border-radius:2px}
+#bb{
+  position:fixed;bottom:0;left:0;right:0;z-index:1000;
+  display:flex;align-items:center;justify-content:center;gap:3px;
+  padding:10px 16px;
+  background:rgba(43,43,62,.85);backdrop-filter:blur(8px);
+  border-top:1px solid rgba(255,255,255,.04)
+}
+.td{
+  width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.12);
+  border:none;cursor:pointer;padding:0;transition:all .3s;flex-shrink:0
+}
+.td.act{background:#6c63ff;width:22px;border-radius:3px}
+.td:hover{background:rgba(255,255,255,.3)}
+#pi{
+  width:50px;text-align:center;background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.1);color:#eee;padding:4px 8px;border-radius:6px;
+  font-size:14px;outline:none
+}
+#pi:focus{border-color:#6c63ff}
+#tp{color:#666;font-size:14px}
+#vw.fs{padding-top:0}
+#vw.fs #tb,#vw.fs #bb{opacity:0;pointer-events:none;transition:opacity .3s}
+#vw.fs:hover #tb,#vw.fs:hover #bb{opacity:1;pointer-events:auto}
+.nav-fixed{
+  position:fixed;top:50%;transform:translateY(-50%);z-index:500;
+  background:rgba(0,0,0,.2);color:rgba(255,255,255,.3);
+  border:none;width:36px;height:72px;font-size:18px;
+  cursor:pointer;transition:all .3s;backdrop-filter:blur(4px)
+}
+.nav-fixed:hover{background:rgba(0,0,0,.4);color:#fff}
+.nav-fixed.pv{left:8px;border-radius:0 8px 8px 0}
+.nav-fixed.nx{right:8px;border-radius:8px 0 0 8px}
+@media(max-width:768px){
+  .nav-fixed{width:28px;height:56px;font-size:14px}
+  .nav-fixed.pv{left:4px}.nav-fixed.nx{right:4px}
+  #tb{padding:4px 8px}.tb-btn{font-size:13px}
+  #book{width:95vw}
+}
+</style>
 </head>
 <body>
+<svg style="position:fixed;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <defs>
+    <filter id="charcoal" color-interpolation-filters="linearRGB">
+      <feColorMatrix type="matrix" values="
+        -0.65 0 0 0 0.82
+        0 -0.65 0 0 0.82
+        0 0 -0.65 0 0.82
+        0 0 0 1 0
+      "/>
+    </filter>
+  </defs>
+</svg>
+
 <div id="us">
-  <button class="tb-btn" id="pingBtn">Check IPC</button>
-  <div id="status">—</div>
+  <div class="dz" id="dz">
+    <div class="ico">📖</div>
+    <p>Drop a PDF here or click to open</p>
+    <p class="sub">Everything stays on your device</p>
+    <input type="file" id="fi" accept=".pdf" style="display:none">
+  </div>
+  <div style="font-size:12px;color:#444">or drag a PDF onto this window</div>
+  <div class="ping-row">
+    <button class="tb-btn" id="pingBtn">Check IPC</button>
+    <span id="status">—</span>
+  </div>
 </div>
+
+<div id="ld"><div class="sp"></div><p id="lt">Loading PDF...</p><div id="pb"><div id="pf"></div></div></div>
+
+<div id="vw">
+  <div id="tb">
+    <div class="tg">
+      <button class="tb-btn" id="uploadBtn">📂</button>
+      <button class="tb-btn" id="fsBtn">⛶</button>
+    </div>
+    <div class="tg">
+      <button class="tb-btn" id="prevBtn">◀</button>
+      <input type="number" id="pi" min="1" value="1"><span id="tp">/ 0</span>
+      <button class="tb-btn" id="nextBtn">▶</button>
+    </div>
+    <div class="tg">
+      <button class="tb-btn" id="fitBtn">⊞</button>
+      <button class="tb-btn" id="muteBtn">🔊</button>
+      <button class="tb-btn" id="dmBtn">🌙</button>
+    </div>
+  </div>
+
+  <div id="bc">
+    <button class="nav-fixed pv" id="navPrev">◀</button>
+    <button class="nav-fixed nx" id="navNext">▶</button>
+    <div id="book"></div>
+  </div>
+
+  <div id="bb"></div>
+</div>
+
+<script src="viewer.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
