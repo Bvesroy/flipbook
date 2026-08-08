@@ -11,5 +11,13 @@ contextBridge.exposeInMainWorld('flipbook', {
   },
   removeBook: (id) => ipcRenderer.invoke('books:remove', id),
   recentBooks: () => ipcRenderer.invoke('books:recent'),
-  listFolders: () => ipcRenderer.invoke('folders:list')
+  listFolders: () => ipcRenderer.invoke('folders:list'),
+  openBook: (id) => ipcRenderer.invoke('books:open', id),
+  saveProgress: (id, page) => ipcRenderer.invoke('books:saveProgress', id, page),
+  readFile: (idOrPath) => ipcRenderer.invoke('books:readFile', idOrPath),
+  addBookmark: (bookId, page, label) => ipcRenderer.invoke('bookmarks:add', bookId, page, label),
+  listBookmarks: (bookId) => ipcRenderer.invoke('bookmarks:list', bookId),
+  removeBookmark: (id) => ipcRenderer.invoke('bookmarks:remove', id),
+  listNotes: (bookId) => ipcRenderer.invoke('notes:list', bookId),
+  addNote: (bookId, page, content) => ipcRenderer.invoke('notes:add', bookId, page, content)
 });

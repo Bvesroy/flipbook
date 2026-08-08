@@ -90,6 +90,22 @@ app.whenReady().then(() => {
   ipcMain.handle('books:remove', (e, id) => removePdf(store, id));
   ipcMain.handle('books:recent', () => store.getRecent(8));
   ipcMain.handle('folders:list', () => store.listFolders());
+  ipcMain.handle('books:open', (e, id) => {
+    const row = store.getBook(id);
+    if (!row) throw new Error('Book not found: ' + id);
+    return { id: row.id, path: row.path, title: row.title, pageCount: row.page_count, lastPage: row.last_page || 1 };
+  });
+  ipcMain.handle('books:saveProgress', (e, id, page) => store.saveProgress(id, page));
+  ipcMain.handle('books:readFile', (e, idOrPath) => {
+    const p = typeof idOrPath === 'number' ? store.getBook(idOrPath)?.path : idOrPath;
+    if (!p) throw new Error('Book not found');
+    return fs.readFileSync(p);
+  });
+  ipcMain.handle('bookmarks:add', (e, bookId, page, label) => store.addBookmark(bookId, page, label));
+  ipcMain.handle('bookmarks:list', (e, bookId) => store.listBookmarks(bookId));
+  ipcMain.handle('bookmarks:remove', (e, id) => store.removeBookmark(id));
+  ipcMain.handle('notes:list', (e, bookId) => store.listNotes(bookId));
+  ipcMain.handle('notes:add', (e, bookId, page, content) => store.addNote(bookId, page, content));
 
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

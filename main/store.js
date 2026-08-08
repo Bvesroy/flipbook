@@ -98,6 +98,12 @@ function createStore(dbPath) {
     ORDER BY last_opened_at DESC
     LIMIT ?
   `);
+  const updateProgress = db.prepare('UPDATE books SET last_opened_at = ?, last_page = ? WHERE id = ?');
+  const insertBookmark = db.prepare('INSERT INTO bookmarks (book_id, page, label) VALUES (?, ?, ?)');
+  const selectBookmarks = db.prepare('SELECT * FROM bookmarks WHERE book_id = ? ORDER BY page ASC, id ASC');
+  const deleteBookmark = db.prepare('DELETE FROM bookmarks WHERE id = ?');
+  const insertNote = db.prepare('INSERT INTO notes (book_id, page, content) VALUES (?, ?, ?)');
+  const selectNotes = db.prepare('SELECT * FROM notes WHERE book_id = ? ORDER BY created_at DESC, id DESC');
 
   return {
     addBook({ title, author = null, path, coverPath = null, pageCount = null, sizeBytes = null, folderId = null, format = 'pdf' }) {
@@ -149,6 +155,30 @@ function createStore(dbPath) {
 
     getRecent(limit = 10) {
       return selectRecent.all(limit);
+    },
+
+    saveProgress(id, page) {
+      return updateProgress.run(new Date().toISOString(), page, id).changes > 0;
+    },
+
+    addBookmark(bookId, page, label = null) {
+      return Number(insertBookmark.run(bookId, page, label).lastInsertRowid);
+    },
+
+    listBookmarks(bookId) {
+      return selectBookmarks.all(bookId);
+    },
+
+    removeBookmark(id) {
+      return deleteBookmark.run(id).changes > 0;
+    },
+
+    addNote(bookId, page = null, content) {
+      return Number(insertNote.run(bookId, page, content).lastInsertRowid);
+    },
+
+    listNotes(bookId) {
+      return selectNotes.all(bookId);
     }
   };
 }

@@ -54,7 +54,14 @@
     el.appendChild(cov);
     el.appendChild(title);
     el.appendChild(meta);
+    el.addEventListener('click', () => openBook(book));
     return el;
+  }
+
+  async function openBook(book) {
+    LIB.style.display = 'none';
+    const ok = await window.openReader(book.id);
+    if (!ok) LIB.style.display = 'flex';
   }
 
   function renderGrid(books) {
@@ -163,4 +170,5 @@
   });
 
   refresh();
+  window.refreshLibrary = refresh;
 })();

@@ -64,12 +64,33 @@ $('dz').addEventListener('drop',e=>{e.preventDefault();$('dz').classList.remove(
   const f=e.dataTransfer.files[0];if(f&&f.type==='application/pdf')loadPDF(f)});
 
 async function loadPDF(file){
+  const buf=await file.arrayBuffer();
+  return renderPDF(buf,{title:file.name});
+}
+
+async function loadBook(bookId){
+  const book=await window.flipbook.openBook(bookId);
+  if(!book)throw new Error('Book not found');
+  const buf=await window.flipbook.readFile(book.id);
+  return renderPDF(buf,book);
+}
+
+let currentBookId=null,saveTimer=null;
+function queueProgressSave(page){
+  if(currentBookId==null)return;
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(()=>{
+    if(currentBookId!=null)window.flipbook.saveProgress(currentBookId,page);
+  },500);
+}
+
+async function renderPDF(buf,book){
+  currentBookId=book&&book.id!=null?book.id:null;
   PF.style.width='0%';LD.classList.add('act');LT.textContent='Loading PDF...';
   try{
     if(flip){flip.destroy();flip=null}
     BE.innerHTML='';
 
-    const buf=await file.arrayBuffer();
     PDF=await pdfjsLib.getDocument({data:buf}).promise;
     total=PDF.numPages;
     TP.textContent=`/ ${total}`;PI.max=total;PI.value=1;
@@ -131,6 +152,7 @@ async function loadPDF(file){
       const p=flip.getCurrentPageIndex();
       PI.value=Math.min(p+1,total);
       dots();
+      if(currentBookId!=null)queueProgressSave(p+1);
     });
 
     flip.on('changeState',()=>{
@@ -138,7 +160,12 @@ async function loadPDF(file){
       const p=flip.getCurrentPageIndex();
       PI.value=Math.min(p+1,total);
       dots();
+      if(currentBookId!=null)queueProgressSave(p+1);
     });
+
+    if(book&&book.lastPage>1){
+      setTimeout(()=>{if(flip)flip.flipToPage(book.lastPage-1)},60);
+    }
 
     LD.classList.remove('act');
     dots();
@@ -146,8 +173,44 @@ async function loadPDF(file){
     LD.classList.remove('act');
     showToast('Error: '+err.message);
     console.error(err);
+    throw err;
   }
 }
+
+window.openReader=async function(bookId){
+  VW.style.display='flex';
+  try{
+    await loadBook(bookId);
+    if(typeof window.ReaderPanel==='object'&&window.ReaderPanel.open)window.ReaderPanel.open(bookId);
+    return true;
+  }catch(err){
+    VW.style.display='none';
+    return false;
+  }
+};
+
+window.closeReader=function(){
+  if(flip){try{flip.destroy()}catch(e){}flip=null}
+  BE.innerHTML='';
+  currentBookId=null;
+  if(typeof window.ReaderPanel==='object'&&window.ReaderPanel.close)window.ReaderPanel.close();
+  if(typeof window.refreshLibrary==='function')window.refreshLibrary();
+  const libEl=document.getElementById('lib');
+  if(libEl)libEl.style.display='flex';
+  VW.style.display='none';
+};
+
+window.readerPage=function(){
+  return flip?flip.getCurrentPageIndex()+1:1;
+};
+
+window.readerGoTo=function(page){
+  if(!flip)return;
+  const p=Math.max(1,Math.min(parseInt(page)||1,total));
+  flip.flipToPage(p-1);
+};
+
+$('backBtn').addEventListener('click',()=>window.closeReader());
 
 function dots(){
   if(!flip)return;
@@ -183,7 +246,7 @@ PI.addEventListener('change',()=>{
 PI.addEventListener('focus',()=>PI.select());
 
 document.addEventListener('keydown',e=>{
-  if(VW.style.display==='none'||e.target.tagName==='INPUT'||!flip)return;
+  if(VW.style.display==='none'||e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||!flip)return;
   switch(e.key){
     case'ArrowRight':case'ArrowDown':e.preventDefault();flip.flipNext();break;
     case'ArrowLeft':case'ArrowUp':e.preventDefault();flip.flipPrev();break;

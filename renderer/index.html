@@ -185,6 +185,7 @@ body{
 <div id="vw">
   <div id="tb">
     <div class="tg">
+      <button class="tb-btn" id="backBtn">← Library</button>
       <button class="tb-btn" id="uploadBtn">📂</button>
       <button class="tb-btn" id="fsBtn">⛶</button>
     </div>
@@ -197,6 +198,7 @@ body{
       <button class="tb-btn" id="fitBtn">⊞</button>
       <button class="tb-btn" id="muteBtn">🔊</button>
       <button class="tb-btn" id="dmBtn">🌙</button>
+      <button class="tb-btn" id="panelBtn" title="Bookmarks & notes">📑</button>
     </div>
   </div>
 
@@ -206,11 +208,28 @@ body{
     <div id="book"></div>
   </div>
 
+  <div id="panel">
+    <div id="panelTabs">
+      <button class="tb-btn tab act" data-tab="bookmarks">Bookmarks</button>
+      <button class="tb-btn tab" data-tab="notes">Notes</button>
+    </div>
+    <div id="bmTab" class="tab-body">
+      <button class="tb-btn" id="addBmBtn">＋ Add bookmark</button>
+      <div id="bmList"></div>
+    </div>
+    <div id="ntTab" class="tab-body hide">
+      <div id="notesList"></div>
+      <textarea id="noteText" placeholder="Note for current page…"></textarea>
+      <button class="tb-btn" id="noteSaveBtn">Save note</button>
+    </div>
+  </div>
+
   <div id="bb"></div>
 </div>
 
 <script src="viewer.js"></script>
 <script src="app.js"></script>
 <script src="library.js"></script>
+<script src="panel.js"></script>
 </body>
 </html>
