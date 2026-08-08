@@ -1,5 +1,8 @@
 const fs = require('node:fs');
-const { PDFDocument, degrees } = require('pdf-lib');
+const path = require('node:path');
+const { PDFDocument, degrees, rgb, StandardFonts } = require('pdf-lib');
+const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
+const STANDARD_FONTS_DIR = path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + path.sep;
 
 function unlinkIfExists(filePath) {
   if (!filePath) return;
@@ -70,4 +73,53 @@ async function mergePdfs(srcs, outPath) {
   return { pageCount: dest.getPageCount() };
 }
 
-module.exports = { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs };
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '#000000').trim());
+  if (!m) return rgb(0, 0, 0);
+  const n = parseInt(m[1], 16);
+  return rgb(((n >> 16) & 0xff) / 255, ((n >> 8) & 0xff) / 255, (n & 0xff) / 255);
+}
+
+async function insertTextPdf(src, pageIndex, { x, y, size = 12, text, color = '#000000', font = 'Helvetica' } = {}) {
+  if (!text) throw new Error('insertTextPdf: text is required');
+  const doc = await readDoc(src);
+  const page = doc.getPage(pageIndex);
+  let fontObj;
+  try {
+    fontObj = await doc.embedFont(font === 'TimesRoman' ? StandardFonts.TimesRoman : font === 'Courier' ? StandardFonts.Courier : StandardFonts.Helvetica);
+  } catch (err) {
+    fontObj = await doc.embedFont(StandardFonts.Helvetica);
+  }
+  page.drawText(String(text), { x, y, size, font: fontObj, color: hexToRgb(color) });
+  await writeAtomic(src, async (tmp) => fs.writeFileSync(tmp, await doc.save()));
+  return { pageCount: doc.getPageCount() };
+}
+
+async function extractTextPdf(src) {
+  const data = new Uint8Array(fs.readFileSync(src));
+  const pdf = await pdfjsLib.getDocument({
+    data,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+    standardFontDataUrl: STANDARD_FONTS_DIR
+  }).promise;
+  try {
+    const out = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      let text = '';
+      for (const item of content.items) {
+        text += (item.str != null ? item.str : '');
+        if (item.hasEOL) text += '\n';
+        else text += ' ';
+      }
+      out.push({ page: i, text: text.replace(/\s+/g, ' ').trim() });
+    }
+    return out;
+  } finally {
+    await pdf.destroy();
+  }
+}
+
+module.exports = { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, insertTextPdf, extractTextPdf };

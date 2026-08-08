@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { PDFDocument } = require('pdf-lib');
-const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs } = require('../main/editor.js');
+const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, insertTextPdf, extractTextPdf } = require('../main/editor.js');
 
 async function makePdf(p, n) {
   const doc = await PDFDocument.create();
@@ -57,4 +57,27 @@ test('reorderPdf applies new order', async () => {
   await makePdf(p, 3);
   await reorderPdf(p, [2, 0, 1]);
   assert.equal(await countPages(p), 3);
+});
+
+test('insertTextPdf adds text to page', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tx-'));
+  const p = path.join(tmp, 'b.pdf');
+  await makePdf(p, 1);
+  await insertTextPdf(p, 0, { x: 20, y: 250, size: 12, text: 'INSERTED', color: '#ff0000' });
+  const doc = await PDFDocument.load(fs.readFileSync(p));
+  const page = doc.getPage(0);
+  assert.ok(page.getSize());
+  const extracted = await extractTextPdf(p);
+  assert.ok(extracted[0].text.includes('INSERTED'), 'text roundtrips via pdfjs extraction');
+});
+
+test('extractTextPdf returns page texts', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tx-'));
+  const p = path.join(tmp, 'b.pdf');
+  const doc = await PDFDocument.create();
+  const pg = doc.addPage([200, 300]);
+  pg.drawText('SearchMe', { x: 20, y: 150 });
+  fs.writeFileSync(p, await doc.save());
+  const out = await extractTextPdf(p);
+  assert.ok(out.some(r => r.text.includes('SearchMe')));
 });
