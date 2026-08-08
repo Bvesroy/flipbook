@@ -53,7 +53,9 @@ app.whenReady().then(() => {
     for (const f of r.filePaths) {
       try {
         imported.push(await importPdf(store, f, booksDir));
-      } catch (err) {}
+      } catch (err) {
+        console.error('import failed:', f, err.message);
+      }
     }
     return imported;
   });

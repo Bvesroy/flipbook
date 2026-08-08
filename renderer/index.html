@@ -42,7 +42,8 @@ body{
 .tb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
 .tb-btn:disabled{opacity:.2;cursor:default;pointer-events:none}
 #vw{
-  display:none;height:100vh;align-items:center;justify-content:center;padding-top:52px
+  display:none;position:fixed;inset:0;z-index:100;
+  align-items:center;justify-content:center;padding-top:52px
 }
 #bc{
   width:100%;height:100%;display:flex;align-items:center;justify-content:center
@@ -160,9 +161,9 @@ body{
       <div class="tg">
         <input type="search" id="searchInput" placeholder="Search books (coming soon)">
         <select id="sortSel" class="tb-select">
-          <option value="created">Newest</option>
+          <option value="created_at">Newest</option>
           <option value="title">Title</option>
-          <option value="size">Largest</option>
+          <option value="size_bytes">Largest</option>
         </select>
       </div>
     </div>
@@ -171,7 +172,7 @@ body{
       <div id="recent"></div>
     </div>
     <div id="grid"></div>
-    <div id="libEmpty" class="dz">
+    <div id="libEmpty" class="dz hide">
       <div class="ico">📖</div>
       <p>No books yet</p>
       <p class="sub">Drop PDFs here or click Import</p>

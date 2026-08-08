@@ -3,7 +3,7 @@
   const LIB = $('lib'), GRID = $('grid'), RECENT = $('recent'), RECENT_WRAP = $('recentWrap');
   const FOLDERS = $('folders'), ALL_BOOKS = $('allBooks'), EMPTY = $('libEmpty');
   const SORT_SEL = $('sortSel'), IMPORT_BTN = $('importBtn'), IMPORT_FOLDER_BTN = $('importFolderBtn');
-  const state = { sort: 'created', folderId: null };
+  const state = { sort: 'created_at', folderId: null };
 
   let toastTimer = null;
   function toast(msg) {
@@ -31,7 +31,7 @@
     cov.appendChild(fb);
     if (book.cover_path) {
       const img = document.createElement('img');
-      img.src = 'file://' + encodeURI(book.cover_path);
+      img.src = 'file://' + book.cover_path.split('/').map(encodeURIComponent).join('/');
       img.alt = '';
       img.onerror = () => img.remove();
       cov.appendChild(img);
@@ -80,7 +80,7 @@
     ALL_BOOKS.classList.toggle('act', state.folderId == null);
     for (const f of state.folders) {
       const it = document.createElement('div');
-      it.className = 'f-item' + (state.folderId === f.id ? ' act' : '');
+      it.className = 'f-item' + (Number(state.folderId) === f.id ? ' act' : '');
       it.dataset.folder = f.id;
       it.textContent = f.name;
       FOLDERS.appendChild(it);

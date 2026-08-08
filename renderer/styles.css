@@ -85,4 +85,3 @@ body{
 .del-btn:hover{background:#e5484d}
 #libEmpty{margin:48px auto;width:420px;max-width:90vw;height:240px}
 #libEmpty.hide{display:none}
-#libEmpty.importing{border-color:#6c63ff;background:rgba(108,99,255,.08)}
