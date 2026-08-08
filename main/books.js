@@ -117,7 +117,7 @@ async function importPdf(store, srcPath, booksDir) {
   const coverPath = path.join(dir, coverName);
   const written = [];
   try {
-    const data = fs.readFileSync(srcPath);
+    const data = new Uint8Array(fs.readFileSync(srcPath));
     writeAtomic(destPath, (tmp) => fs.copyFileSync(srcPath, tmp));
     written.push(destPath);
     const { pageCount, coverPng } = await extractMetadata(data);
