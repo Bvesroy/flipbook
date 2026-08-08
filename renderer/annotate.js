@@ -22,8 +22,6 @@
   let drawing = null;        // {page, x0,y0, x1,y1, points:[], kind}
   const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
 
-  const currentPage = () => (typeof window.readerPage === 'function' ? window.readerPage() : 1);
-
   // ---- size a single overlay to its page ----
   function sizeOverlay(i) {
     const page = pageEls[i];
@@ -50,14 +48,12 @@
       y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))
     };
   }
-  const toPx = (i, v) => v * (overlays[i] ? overlays[i].width : 1);
 
-  // ---- drawing one annotation onto an overlay ----
+  // ---- drawing one annotation onto an overlay (clearing handled by caller) ----
   function drawAnnotation(c, a) {
     if (!c) return;
     const ctx = c.getContext('2d');
     const W = c.width, H = c.height;
-    ctx.clearRect(0, 0, W, H);
     const d = a.data || {};
     const col = d.color || '#ffeb3b';
     switch (a.type) {
@@ -202,7 +198,7 @@
   function markDirty() {
     dirty = true;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(flush, 800);
+    saveTimer = setTimeout(flush, 500);
   }
   async function flush() {
     if (!dirty || bookId == null) return;
@@ -329,6 +325,8 @@
       });
       AN_BTN.style.display = '';
       alignOverlays();
+      // Re-align once the flipbook has settled its first-frame layout.
+      requestAnimationFrame(() => requestAnimationFrame(alignOverlays));
       window.flipbook.annotations.load(bookId).then((list) => {
         annotations = Array.isArray(list) ? list : [];
         redrawAll();
