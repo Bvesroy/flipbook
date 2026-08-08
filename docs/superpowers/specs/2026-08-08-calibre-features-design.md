@@ -20,7 +20,7 @@
 
 - `main/calibre.js` — calibre library reader (read-only SQLite queries, file locating, cover extraction). Pure Node, testable with a fake library built in a temp dir.
 - `main/epub.js` — EPUB import (`importEpub`) + pagination engine (`ensurePaginated`): unzip → OPF/spine → combined HTML → hidden BrowserWindow → `printToPDF` → cached derived PDF.
-- `main/store.js` — additive: `type` ('pdf'|'epub'), `paginated_path`, `paginated_at` columns; migration for existing DBs.
+- `main/store.js` — additive: reuse existing `format` column (`'pdf'`|`'epub'`), add `paginated_path`, `paginated_at`, `series_index` columns + migration; additive `ensureTag`/`tagBook`/`listBookTags` helpers.
 - `main/books.js` — additive: `importEpub` alongside `importPdf`; `removeBook` cleans derived PDFs for EPUBs.
 - `renderer/library.js` + `index.html` + `styles.css` — EPUB badge, calibre import picker modal, import filters include `.epub`.
 - `main.js` + `preload.js` — IPC: `calibre:open`, `calibre:list`, `calibre:import`; `openBook` dispatches EPUB → `ensurePaginated` → derived PDF path.
@@ -40,7 +40,7 @@
 - `importEpub(store, srcPath, booksDir)`:
   1. Copy `.epub` into `booksDir` under the existing `<ts>-<uuid8>-<name>.epub` scheme, atomically.
   2. Extract cover: parse container/OPF, find `cover-image` (or first image in the spine), decode to PNG → `cover_path`; fallback to placeholder on failure.
-  3. `store.addBook({ title, path, coverPath, pageCount: null, sizeBytes, type: 'epub' })`.
+  3. `store.addBook({ title, path, coverPath, pageCount: null, sizeBytes, format: 'epub' })`.
   4. On malformed-EPUB failure: unlink partial writes, rethrow (IPC surface → toast, no crash).
 - `ensurePaginated(book, booksDir) → { path, pageCount }`:
   - If `book.paginated_path` exists and `paginated_at >= mtime(.epub)` → reuse cache.
@@ -48,13 +48,13 @@
   - Page shape: **landscape book spread** ≈ 8.8in × 6.25in (→ 844×600 CSS px @ 96dpi).
   - Concurrency: single-flight map keyed by book id in main process.
   - On error: destroy window, return failure (reader toasts), no partial state.
-- `openBook` IPC: `type === 'epub'` → `ensurePaginated` first → return `{ path: derived, type, title, pageCount, lastPage }`; else existing PDF shape.
+- `openBook` IPC: `format === 'epub'` → `ensurePaginated` first → return `{ path: derived, format, title, pageCount, lastPage }`; else existing PDF shape.
 
 ## EPUB Reader Experience
 
 - Reader (pdf.js) unchanged — it receives the derived PDF path via existing `books:readFile`. Flip, progress resume, bookmarks, notes, annotations all work off page numbers.
 - Reader shows "Preparing EPUB…" indeterminate state while pagination runs; errors via `window.showToast`.
-- **Page Editor gated OFF** for `type === 'epub'` (no rotate/delete/reorder/extract/merge); EPUBs never merge targets.
+- **Page Editor gated OFF** for `format === 'epub'` (no rotate/delete/reorder/extract/merge); EPUBs never merge targets.
 - Search (other agent's Phase 5.3, extended): index derived-PDF text per derived page; hits match reader pages. EPUBs without pagination have no indexed text (acceptable).
 
 ## Library UI
@@ -65,7 +65,7 @@
 
 ## Data Model / Migration (`main/store.js`)
 
-- `books` table gains: `type TEXT NOT NULL DEFAULT 'pdf'`, `paginated_path TEXT NULL`, `paginated_at TEXT NULL`, `series_index REAL NULL`.
+- `books` table already has `format TEXT NOT NULL DEFAULT 'pdf'` (added by the base plan) — reuse it as the type discriminator (`'pdf'` | `'epub'`); do NOT add a `type` column. Gains: `paginated_path TEXT NULL`, `paginated_at TEXT NULL`, `series_index REAL NULL`.
 - `createStore` migration: `PRAGMA table_info(books)` → add missing columns via `ALTER TABLE` (existing DBs get upgraded; fresh DBs get full schema).
 - `addBook`, `listBooks`, `getBook`, `updateBook`, `getRecent` surface new columns; `removeBook` cleans derived PDF + sidecars for EPUB.
 
@@ -73,7 +73,7 @@
 
 - `test/calibre.test.js` — fake calibre library in tmp (sqlite db + book folder with EPUB + `cover.jpg`) → open/list/cover/files/import flow assertions.
 - `test/epub.test.js` — minimal hand-built EPUB zip (container.xml + OPF + 2 XHTML chapters + 1 image) → parse spine order, metadata, cover; `importEpub` copies + returns row; malformed EPUB → cleanup + throw.
-- `test/store.test.js` — `type`/`paginated_path`/`paginated_at` defaults + roundtrip; migration from old schema (create db without columns, reopen via createStore, columns exist).
+- `test/store.test.js` — `format`/`paginated_path`/`paginated_at`/`series_index` defaults + roundtrip; migration from old schema (create db without columns, reopen via createStore, columns exist).
 - Pagination cache logic testable with mocked `printToPDF` stage (inject a fake printer function).
 - `node --test test/*.test.js`; no UI test framework.
 
