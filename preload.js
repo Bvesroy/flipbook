@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('flipbook', {
   listFolders: () => ipcRenderer.invoke('folders:list'),
   openBook: (id) => ipcRenderer.invoke('books:open', id),
   saveProgress: (id, page) => ipcRenderer.invoke('books:saveProgress', id, page),
-  readFile: (idOrPath) => ipcRenderer.invoke('books:readFile', idOrPath),
+  readFile: (id) => ipcRenderer.invoke('books:readFile', id),
   addBookmark: (bookId, page, label) => ipcRenderer.invoke('bookmarks:add', bookId, page, label),
   listBookmarks: (bookId) => ipcRenderer.invoke('bookmarks:list', bookId),
   removeBookmark: (id) => ipcRenderer.invoke('bookmarks:remove', id),
