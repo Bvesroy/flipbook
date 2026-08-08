@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlipBook</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  background:#2b2b3e;color:#eee;height:100vh;overflow:hidden;user-select:none
+}
+#us{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  height:100vh;gap:24px
+}
+.dz{
+  width:420px;max-width:90vw;height:260px;
+  border:2px dashed #4a4a6a;border-radius:16px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+  cursor:pointer;transition:all .3s;background:rgba(255,255,255,.03)
+}
+.dz:hover,.dz.drag-over{border-color:#6c63ff;background:rgba(108,99,255,.08)}
+.dz .ico{font-size:52px;opacity:.6}
+.dz p{font-size:16px;color:#999}
+.dz .sub{font-size:13px;color:#555}
+#tb{
+  position:fixed;top:0;left:0;right:0;z-index:1000;
+  display:flex;align-items:center;justify-content:space-between;
+  padding:8px 16px;height:52px;
+  background:rgba(43,43,62,.95);backdrop-filter:blur(12px);
+  border-bottom:1px solid rgba(255,255,255,.06)
+}
+.tg{display:flex;align-items:center;gap:6px}
+.tb-btn{
+  background:transparent;color:#aaa;padding:6px 10px;border:none;border-radius:6px;
+  cursor:pointer;font-size:15px;line-height:1;transition:all .2s
+}
+.tb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
+.tb-btn:disabled{opacity:.2;cursor:default;pointer-events:none}
+#vw{
+  display:none;height:100vh;align-items:center;justify-content:center;padding-top:52px
+}
+#bc{
+  width:100%;height:100%;display:flex;align-items:center;justify-content:center
+}
+#book{
+  position:relative;width:90vw;max-width:1100px;height:100%
+}
+#book .st-flipbook{background:transparent !important}
+.st-page{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.page{overflow:hidden;background:#fff}
+.page canvas{width:100%;height:100%;display:block}
+#vw.dm-invert .page{filter:invert(1) hue-rotate(180deg);background:#000}
+#vw.dm-invert #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.2);color:#ddd}
+#vw.dm-invert .st-page{box-shadow:0 1px 3px rgba(255,255,255,.08)}
+#vw.dm-invert #book .st-flipbook canvas{background:#000}
+#vw.dm-charcoal .page{filter:url(#charcoal);background:#2e2e2e}
+#vw.dm-charcoal #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.15);color:#ccc}
+#vw.dm-charcoal .st-page{box-shadow:0 1px 3px rgba(255,255,255,.06)}
+#vw.dm-charcoal #book .st-flipbook canvas{background:#2e2e2e}
+
+#ld{
+  display:none;position:fixed;top:0;left:0;right:0;bottom:0;
+  background:rgba(43,43,62,.92);z-index:2000;
+  align-items:center;justify-content:center;flex-direction:column;gap:16px
+}
+#ld.act{display:flex}
+.sp{
+  width:40px;height:40px;border:3px solid rgba(255,255,255,.08);
+  border-top-color:#6c63ff;border-radius:50%;animation:spin .8s linear infinite
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+#ld p{color:#888;font-size:14px}
+#pb{width:260px;height:3px;background:rgba(255,255,255,.06);border-radius:2px;overflow:hidden}
+#pf{height:100%;width:0%;background:#6c63ff;transition:width .2s;border-radius:2px}
+#bb{
+  position:fixed;bottom:0;left:0;right:0;z-index:1000;
+  display:flex;align-items:center;justify-content:center;gap:3px;
+  padding:10px 16px;
+  background:rgba(43,43,62,.85);backdrop-filter:blur(8px);
+  border-top:1px solid rgba(255,255,255,.04)
+}
+.td{
+  width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.12);
+  border:none;cursor:pointer;padding:0;transition:all .3s;flex-shrink:0
+}
+.td.act{background:#6c63ff;width:22px;border-radius:3px}
+.td:hover{background:rgba(255,255,255,.3)}
+#pi{
+  width:50px;text-align:center;background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.1);color:#eee;padding:4px 8px;border-radius:6px;
+  font-size:14px;outline:none
+}
+#pi:focus{border-color:#6c63ff}
+#tp{color:#666;font-size:14px}
+#vw.fs{padding-top:0}
+#vw.fs #tb,#vw.fs #bb{opacity:0;pointer-events:none;transition:opacity .3s}
+#vw.fs:hover #tb,#vw.fs:hover #bb{opacity:1;pointer-events:auto}
+.nav-fixed{
+  position:fixed;top:50%;transform:translateY(-50%);z-index:500;
+  background:rgba(0,0,0,.2);color:rgba(255,255,255,.3);
+  border:none;width:36px;height:72px;font-size:18px;
+  cursor:pointer;transition:all .3s;backdrop-filter:blur(4px)
+}
+.nav-fixed:hover{background:rgba(0,0,0,.4);color:#fff}
+.nav-fixed.pv{left:8px;border-radius:0 8px 8px 0}
+.nav-fixed.nx{right:8px;border-radius:8px 0 0 8px}
+@media(max-width:768px){
+  .nav-fixed{width:28px;height:56px;font-size:14px}
+  .nav-fixed.pv{left:4px}.nav-fixed.nx{right:4px}
+  #tb{padding:4px 8px}.tb-btn{font-size:13px}
+  #book{width:95vw}
+}
+</style>
+</head>
+<body>
+<svg style="position:fixed;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <defs>
+    <filter id="charcoal" color-interpolation-filters="linearRGB">
+      <feColorMatrix type="matrix" values="
+        -0.65 0 0 0 0.82
+        0 -0.65 0 0 0.82
+        0 0 -0.65 0 0.82
+        0 0 0 1 0
+      "/>
+    </filter>
+  </defs>
+</svg>
+
+<div id="us">
+  <div class="dz" id="dz">
+    <div class="ico">📖</div>
+    <p>Drop a PDF here or click to open</p>
+    <p class="sub">Everything stays on your device</p>
+    <input type="file" id="fi" accept=".pdf" style="display:none">
+  </div>
+  <div style="font-size:12px;color:#444">or drag a PDF onto this window</div>
+</div>
+
+<div id="ld"><div class="sp"></div><p id="lt">Loading PDF...</p><div id="pb"><div id="pf"></div></div></div>
+
+<div id="vw">
+  <div id="tb">
+    <div class="tg">
+      <button class="tb-btn" id="uploadBtn">📂</button>
+      <button class="tb-btn" id="fsBtn">⛶</button>
+    </div>
+    <div class="tg">
+      <button class="tb-btn" id="prevBtn">◀</button>
+      <input type="number" id="pi" min="1" value="1"><span id="tp">/ 0</span>
+      <button class="tb-btn" id="nextBtn">▶</button>
+    </div>
+    <div class="tg">
+      <button class="tb-btn" id="fitBtn">⊞</button>
+      <button class="tb-btn" id="muteBtn">🔊</button>
+      <button class="tb-btn" id="dmBtn">🌙</button>
+    </div>
+  </div>
+
+  <div id="bc">
+    <button class="nav-fixed pv" id="navPrev">◀</button>
+    <button class="nav-fixed nx" id="navNext">▶</button>
+    <div id="book"></div>
+  </div>
+
+  <div id="bb"></div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let PDF=null,total=0,flip=null,aspect=1;
+let muted=false,audioCtx=null,dmMode=parseInt(localStorage.getItem('flipbookDM')||'0');
+const $=id=>document.getElementById(id);
+const US=$('us'),VW=$('vw'),LD=$('ld'),LT=$('lt'),PF=$('pf');
+const PI=$('pi'),TP=$('tp'),BB=$('bb'),BE=$('book');
+
+function playFlipSound(){
+  if(muted)return;
+  try{
+    if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+    const d=audioCtx.createBuffer(1,audioCtx.sampleRate*0.12,audioCtx.sampleRate);
+    const b=d.getChannelData(0);
+    for(let i=0;i<b.length;i++)b[i]=(Math.random()*2-1)*Math.exp(-i/(audioCtx.sampleRate*0.02));
+    const s=audioCtx.createBufferSource();
+    s.buffer=d;
+    const f=audioCtx.createBiquadFilter();
+    f.type='bandpass';f.frequency.value=800;f.Q.value=0.5;
+    const g=audioCtx.createGain();
+    g.gain.value=0.3;
+    s.connect(f).connect(g).connect(audioCtx.destination);
+    s.start();
+  }catch(e){}
+}
+
+function setDMMode(mode){
+  dmMode=mode;
+  VW.classList.remove('dm-invert','dm-charcoal');
+  if(mode===1)VW.classList.add('dm-invert');
+  if(mode===2)VW.classList.add('dm-charcoal');
+  $('dmBtn').textContent=mode===0?'☀️':mode===1?'🌙':'🌘';
+  localStorage.setItem('flipbookDM',String(mode));
+}
+
+$('muteBtn').addEventListener('click',()=>{
+  muted=!muted;
+  $('muteBtn').textContent=muted?'🔇':'🔊';
+});
+$('dmBtn').addEventListener('click',()=>setDMMode((dmMode+1)%3));
+
+if(dmMode)setDMMode(dmMode);
+else if(window.matchMedia('(prefers-color-scheme:dark)').matches)setDMMode(1);
+
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();
+  const f=e.dataTransfer.files[0];if(f&&f.type==='application/pdf')loadPDF(f)});
+$('dz').addEventListener('click',()=>$('fi').click());
+$('fi').addEventListener('change',e=>{if(e.target.files[0])loadPDF(e.target.files[0])});
+$('dz').addEventListener('dragover',e=>{e.preventDefault();$('dz').classList.add('drag-over')});
+$('dz').addEventListener('dragleave',()=>$('dz').classList.remove('drag-over'));
+$('dz').addEventListener('drop',e=>{e.preventDefault();$('dz').classList.remove('drag-over');
+  const f=e.dataTransfer.files[0];if(f&&f.type==='application/pdf')loadPDF(f)});
+
+async function loadPDF(file){
+  PF.style.width='0%';LD.classList.add('act');LT.textContent='Loading PDF...';
+  try{
+    // Cleanup
+    if(flip){flip.destroy();flip=null}
+    BE.innerHTML='';
+
+    const buf=await file.arrayBuffer();
+    PDF=await pdfjsLib.getDocument({data:buf}).promise;
+    total=PDF.numPages;
+    TP.textContent=`/ ${total}`;PI.max=total;PI.value=1;
+
+    // Get aspect ratio from first page
+    const pg1=await PDF.getPage(1);
+    const vp1=pg1.getViewport({scale:1});
+    aspect=vp1.height/vp1.width;
+
+    // Render all pages at 2.5x as canvases (HTML mode preserves native resolution)
+    const renderScale=2.5,pageEls=[];
+    for(let i=0;i<total;i++){
+      PF.style.width=`${((i+1)/total)*100}%`;
+      if(i%5===0)LT.textContent=`Rendering ${i+1} of ${total}...`;
+      await new Promise(r=>setTimeout(r,0));
+      const pg=await PDF.getPage(i+1);
+      const vp=pg.getViewport({scale:renderScale});
+      const c=document.createElement('canvas');
+      c.width=vp.width;c.height=vp.height;
+      await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+      const div=document.createElement('div');
+      div.className='page';
+      if(i===0||i===total-1)div.dataset.density='hard';
+      div.appendChild(c);
+      BE.appendChild(div);
+      pageEls.push(div);
+    }
+
+    LT.textContent='Building flipbook...';await new Promise(r=>setTimeout(r,50));
+
+    US.style.display='none';
+    VW.style.display='flex';
+
+    const rect=BE.getBoundingClientRect();
+    let bw=rect.width-20,bh=rect.height;
+    const r=aspect;
+    if(bh/r>bw)bh=bw*r;
+    else bw=bh/r;
+
+    flip=new St.PageFlip(BE,{
+      width:bw,height:bh,
+      size:'stretch',
+      drawShadow:true,
+      flippingTime:500,
+      startPage:0,
+      showCover:false,
+      swipeDistance:20,
+      clickEvent:true,
+      disableFlipByClick:false,
+      mobileScrollSupport:true,
+      usePortrait:false,
+      maxShadowOpacity:0.7,
+      minFlipWidth:40
+    });
+
+    flip.loadFromHTML(BE.querySelectorAll('.page'));
+
+    flip.on('flip',()=>{
+      if(!flip)return;
+      playFlipSound();
+      const p=flip.getCurrentPageIndex();
+      PI.value=Math.min(p+1,total);
+      dots();
+    });
+
+    flip.on('changeState',()=>{
+      if(!flip)return;
+      const p=flip.getCurrentPageIndex();
+      PI.value=Math.min(p+1,total);
+      dots();
+    });
+
+    LD.classList.remove('act');
+    dots();
+  }catch(err){
+    LD.classList.remove('act');
+    alert('Error: '+err.message);
+    console.error(err);
+  }
+}
+
+function dots(){
+  if(!flip)return;
+  const idx=flip.getCurrentPageIndex();
+  const n=Math.ceil(total/2),cur=Math.floor(idx/2);
+  let h='';
+  for(let i=0;i<n;i++)h+=`<button class="td${i===cur?' act':''}" data-i="${i}"></button>`;
+  BB.innerHTML=h;
+  BB.querySelectorAll('.td').forEach(el=>{
+    el.addEventListener('click',()=>{if(flip)flip.flipToPage(parseInt(el.dataset.i)*2)});
+  });
+}
+
+$('prevBtn').addEventListener('click',()=>flip&&flip.flipPrev());
+$('nextBtn').addEventListener('click',()=>flip&&flip.flipNext());
+$('navPrev').addEventListener('click',()=>flip&&flip.flipPrev());
+$('navNext').addEventListener('click',()=>flip&&flip.flipNext());
+$('uploadBtn').addEventListener('click',()=>$('fi').click());
+$('fitBtn').addEventListener('click',()=>{
+  if(!flip)return;
+  const rect=BE.getBoundingClientRect();
+  let bw=rect.width-20,bh=rect.height;
+  if(bh/aspect>bw)bh=bw*aspect;
+  else bw=bh/aspect;
+  flip.update({width:bw,height:bh});
+});
+
+PI.addEventListener('change',()=>{
+  if(!flip)return;
+  const v=parseInt(PI.value);
+  if(!isNaN(v)&&v>=1&&v<=total)flip.flipToPage(v-1);
+});
+PI.addEventListener('focus',()=>PI.select());
+
+document.addEventListener('keydown',e=>{
+  if(VW.style.display==='none'||e.target.tagName==='INPUT'||!flip)return;
+  switch(e.key){
+    case'ArrowRight':case'ArrowDown':e.preventDefault();flip.flipNext();break;
+    case'ArrowLeft':case'ArrowUp':e.preventDefault();flip.flipPrev();break;
+    case'Home':e.preventDefault();flip.flipToPage(0);break;
+    case'End':e.preventDefault();flip.flipToPage(total-1);break;
+    case'f':fs();break;
+    case'Escape':if(document.fullscreenElement)document.exitFullscreen();break;
+  }
+});
+
+function fs(){
+  if(!document.fullscreenElement)document.documentElement.requestFullscreen().catch(()=>{});
+  else document.exitFullscreen().catch(()=>{});
+}
+$('fsBtn').addEventListener('click',fs);
+document.addEventListener('fullscreenchange',()=>VW.classList.toggle('fs',!!document.fullscreenElement));
+
+let rt;
+window.addEventListener('resize',()=>{
+  clearTimeout(rt);rt=setTimeout(()=>{
+    if(!flip)return;
+    const rect=BE.getBoundingClientRect();
+    let bw=rect.width-20,bh=rect.height;
+    if(bh/aspect>bw)bh=bw*aspect;
+    else bw=bh/aspect;
+    flip.update({width:bw,height:bh});
+  },200);
+});
+
+console.log('FlipBook ready — drop a PDF');
+</script>
+</body>
+</html>
