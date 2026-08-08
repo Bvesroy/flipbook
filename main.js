@@ -1,5 +1,8 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const fs = require('fs');
 const path = require('path');
+const { createStore } = require('./main/store');
+const { importPdf, removePdf, getBooksDir } = require('./main/books');
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -14,7 +17,78 @@ function createWindow() {
   win.loadFile('renderer/index.html');
 }
 
+let store = null;
+let booksDir = null;
+
+function walkPdfs(dir) {
+  const out = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkPdfs(p));
+    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.pdf')) out.push(p);
+  }
+  return out;
+}
+
 app.whenReady().then(() => {
+  const userData = app.getPath('userData');
+  booksDir = getBooksDir(userData);
+  store = createStore(path.join(userData, 'flipbook.db'));
+
+  ipcMain.handle('books:list', (e, opts) => store.listBooks(opts || {}));
+  ipcMain.handle('books:import', async () => {
+    const r = await dialog.showOpenDialog({
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    });
+    if (r.canceled) return [];
+    const imported = [];
+    for (const f of r.filePaths) {
+      try {
+        imported.push(await importPdf(store, f, booksDir));
+      } catch (err) {}
+    }
+    return imported;
+  });
+  ipcMain.handle('books:importFolder', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    if (r.canceled || r.filePaths.length === 0) return { imported: [], failed: 0 };
+    const pdfs = walkPdfs(r.filePaths[0]);
+    const imported = [];
+    let failed = 0;
+    for (const f of pdfs) {
+      try {
+        imported.push(await importPdf(store, f, booksDir));
+      } catch (err) {
+        failed++;
+      }
+    }
+    return { imported, failed };
+  });
+  ipcMain.handle('books:importPaths', async (e, paths) => {
+    const imported = [];
+    let failed = 0;
+    for (const p of paths || []) {
+      if (!p || typeof p !== 'string' || !p.toLowerCase().endsWith('.pdf')) continue;
+      try {
+        imported.push(await importPdf(store, p, booksDir));
+      } catch (err) {
+        failed++;
+      }
+    }
+    return { imported, failed };
+  });
+  ipcMain.handle('books:remove', (e, id) => removePdf(store, id));
+  ipcMain.handle('books:recent', () => store.getRecent(8));
+  ipcMain.handle('folders:list', () => store.listFolders());
+
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

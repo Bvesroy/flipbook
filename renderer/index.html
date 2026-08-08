@@ -14,7 +14,7 @@ body{
   background:#2b2b3e;color:#eee;height:100vh;overflow:hidden;user-select:none
 }
 #us{
-  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  display:none;flex-direction:column;align-items:center;justify-content:center;
   height:100vh;gap:24px
 }
 .dz{
@@ -145,6 +145,40 @@ body{
   </div>
 </div>
 
+<div id="lib">
+  <aside id="side">
+    <div class="side-head">Library</div>
+    <div class="f-item act" id="allBooks" data-folder="">All books</div>
+    <div id="folders"></div>
+  </aside>
+  <main id="libmain">
+    <div id="libtop">
+      <div class="tg">
+        <button class="tb-btn" id="importBtn">⬆ Import PDFs</button>
+        <button class="tb-btn" id="importFolderBtn">📁 Import Folder…</button>
+      </div>
+      <div class="tg">
+        <input type="search" id="searchInput" placeholder="Search books (coming soon)">
+        <select id="sortSel" class="tb-select">
+          <option value="created">Newest</option>
+          <option value="title">Title</option>
+          <option value="size">Largest</option>
+        </select>
+      </div>
+    </div>
+    <div id="recentWrap" class="hide">
+      <div class="sec-label">Recent</div>
+      <div id="recent"></div>
+    </div>
+    <div id="grid"></div>
+    <div id="libEmpty" class="dz">
+      <div class="ico">📖</div>
+      <p>No books yet</p>
+      <p class="sub">Drop PDFs here or click Import</p>
+    </div>
+  </main>
+</div>
+
 <div id="ld"><div class="sp"></div><p id="lt">Loading PDF...</p><div id="pb"><div id="pf"></div></div></div>
 
 <div id="vw">
@@ -176,5 +210,6 @@ body{
 
 <script src="viewer.js"></script>
 <script src="app.js"></script>
+<script src="library.js"></script>
 </body>
 </html>

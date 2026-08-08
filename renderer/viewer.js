@@ -54,6 +54,7 @@ else if(window.matchMedia('(prefers-color-scheme:dark)').matches)setDMMode(1);
 
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();
+  if(VW.style.display!=='flex')return;
   const f=e.dataTransfer.files[0];if(f&&f.type==='application/pdf')loadPDF(f)});
 $('dz').addEventListener('click',()=>$('fi').click());
 $('fi').addEventListener('change',e=>{if(e.target.files[0])loadPDF(e.target.files[0])});
