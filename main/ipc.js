@@ -9,7 +9,7 @@ const { createStore } = require('./store');
 const { importPdf, removePdf, getBooksDir, extractMetadata, placeholderCover, writeAtomic } = require('./books');
 const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, listPages } = require('./editor');
 const { loadAnnotations, saveAnnotations } = require('./annotations');
-const { openRemote, normalizeShareUrl, probe, pdfSource } = require('./stream');
+const { openRemote, normalizeShareUrl, probe, pdfSource, listDriveFolder } = require('./stream');
 
 function walkPdfs(dir) {
   const out = [];
@@ -194,6 +194,57 @@ function registerIpc({ quiet = false } = {}) {
   // ---------- cloud streaming ----------
   // Add one or more share links as streamable books. Nothing is downloaded
   // beyond a probe, and no file is written to disk.
+  /**
+   * Add one resolved remote file to the library, reusing any existing row.
+   *
+   * Deliberately does not probe: a probe costs about two seconds per file, and
+   * a folder can hold hundreds. Size and type are learned when the book is
+   * opened, which is the moment they are actually needed. `probeFirst` is used
+   * for a single pasted link so a bad link fails immediately instead of adding
+   * a row that cannot open.
+   */
+  async function addRemoteBook({ url, provider, remoteId, titleHint, probeFirst }) {
+    // Re-adding the same link should not duplicate the row.
+    const existing = store.listAll({}).find(
+      (b) => b.source === 'remote' && b.remote_url === url
+    );
+    if (existing) {
+      if (probeFirst) await assertFetchable(url);
+      return existing;
+    }
+
+    let info = null;
+    if (probeFirst) info = await assertFetchable(url);
+
+    const raw = titleHint || (info && info.fileName) || 'Streamed book';
+    const title = String(raw).replace(/\.pdf$/i, '') || 'Streamed book';
+    const id = store.addBook({
+      title,
+      path: url,               // a URL, never a local file
+      pageCount: null,
+      sizeBytes: info ? info.length : null,
+      format: 'pdf'
+    });
+    store.updateBook(id, {
+      source: 'remote',
+      remoteUrl: url,
+      remoteProvider: provider,
+      remoteId,
+      remoteEtag: info ? info.etag || null : null
+    });
+    return store.getBook(id);
+  }
+
+  async function assertFetchable(url) {
+    const info = await probe(url);
+    if (!info.length) {
+      throw new Error(
+        'That link returned no file. Check the share setting is "Anyone with the link".'
+      );
+    }
+    return info;
+  }
+
   ipcMain.handle('stream:addLinks', async (e, links) => {
     const list = (Array.isArray(links) ? links : [links]).filter(Boolean);
     const added = [];
@@ -201,34 +252,40 @@ function registerIpc({ quiet = false } = {}) {
     for (const raw of list) {
       try {
         const normalized = normalizeShareUrl(raw);
-        const info = await probe(normalized.url);
-        if (!info.length) throw new Error('Link returned no data (check it is shared publicly)');
 
-        // Re-adding the same link should not duplicate the row.
-        const existing = store.listAll({}).find(
-          (b) => b.source === 'remote' && b.remote_url === normalized.url
-        );
-        if (existing) {
-          added.push(existing);
+        // A folder expands into every PDF it holds, so one link can add many
+        // books. Each is resolved on its own so one bad file does not sink the
+        // rest of the folder.
+        if (normalized.kind === 'folder') {
+          if (normalized.provider !== 'gdrive-folder') {
+            throw new Error('Only Google Drive folders can be added as a whole.');
+          }
+          const files = await listDriveFolder(normalized.remoteId);
+          for (const file of files) {
+            try {
+              const book = await addRemoteBook({
+                url: `https://drive.google.com/uc?export=download&id=${file.id}`,
+                provider: 'gdrive',
+                remoteId: file.id,
+                titleHint: file.name,
+                probeFirst: false
+              });
+              added.push(book);
+            } catch (err) {
+              failed.push({ url: file.name || file.id, error: err.message });
+            }
+          }
           continue;
         }
 
-        const title = info.fileName.replace(/\.pdf$/i, '') || 'Streamed book';
-        const id = store.addBook({
-          title,
-          path: normalized.url,      // a URL, never a local file
-          pageCount: null,
-          sizeBytes: info.length,
-          format: 'pdf'
-        });
-        store.updateBook(id, {
-          source: 'remote',
-          remoteUrl: normalized.url,
-          remoteProvider: normalized.provider,
-          remoteId: normalized.remoteId,
-          remoteEtag: info.etag || null
-        });
-        added.push(store.getBook(id));
+        added.push(
+          await addRemoteBook({
+            url: normalized.url,
+            provider: normalized.provider,
+            remoteId: normalized.remoteId,
+            probeFirst: true
+          })
+        );
       } catch (err) {
         failed.push({ url: String(raw), error: err.message });
       }
@@ -252,6 +309,16 @@ function registerIpc({ quiet = false } = {}) {
 
     const { doc, descriptor } = await openRemote(row.remote_url);
     remoteDocs.set(id, { doc, descriptor, openedAt: Date.now() });
+
+    // Books added from a folder skip the probe, so fill in the size the first
+    // time they are opened.
+    if (doc.length && doc.length !== row.size_bytes) {
+      try {
+        store.updateBook(id, { sizeBytes: doc.length });
+      } catch (err) {
+        /* a missing size is cosmetic */
+      }
+    }
 
     // Only plain values may cross IPC; the renderer assembles the pdf.js source
     // from these and calls stream:readRange for each window.

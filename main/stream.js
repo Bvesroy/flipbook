@@ -29,6 +29,20 @@ function normalizeShareUrl(rawUrl) {
 
   const host = url.hostname.replace(/^www\./, '');
 
+  // A Drive folder is a container, not a file. It is reported as such so the
+  // caller can expand it into the files it holds instead of probing a page.
+  if (host === 'drive.google.com' || host === 'docs.google.com') {
+    const folderMatch = url.pathname.match(/\/drive\/(?:u\/\d+\/)?folders\/([A-Za-z0-9_-]+)/);
+    if (folderMatch) {
+      return {
+        kind: 'folder',
+        url: url.toString(),
+        provider: 'gdrive-folder',
+        remoteId: folderMatch[1]
+      };
+    }
+  }
+
   // Google Drive: /file/d/<id>/view, open?id=<id>, or uc?id=<id>
   if (host === 'drive.google.com' || host === 'docs.google.com') {
     let id = null;
@@ -37,6 +51,7 @@ function normalizeShareUrl(rawUrl) {
     if (!id) id = url.searchParams.get('id');
     if (id) {
       return {
+        kind: 'file',
         url: `https://drive.google.com/uc?export=download&id=${id}`,
         provider: 'gdrive',
         remoteId: id
@@ -48,16 +63,16 @@ function normalizeShareUrl(rawUrl) {
   if (host.endsWith('onedrive.live.com') || host.endsWith('1drv.ms') || host.endsWith('sharepoint.com')) {
     const u = new URL(url.toString());
     u.searchParams.set('download', '1');
-    return { url: u.toString(), provider: 'onedrive', remoteId: url.pathname.split('/').pop() || null };
+    return { kind: 'file', url: u.toString(), provider: 'onedrive', remoteId: url.pathname.split('/').pop() || null };
   }
 
   if (host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
     const u = new URL(url.toString());
     u.searchParams.set('dl', '1');
-    return { url: u.toString(), provider: 'dropbox', remoteId: null };
+    return { kind: 'file', url: u.toString(), provider: 'dropbox', remoteId: null };
   }
 
-  return { url: url.toString(), provider: host, remoteId: null };
+  return { kind: 'file', url: url.toString(), provider: host, remoteId: null };
 }
 
 function fileNameFromUrl(url) {
@@ -71,6 +86,61 @@ function fileNameFromUrl(url) {
     /* fall through */
   }
   return 'streamed.pdf';
+}
+
+/**
+ * List the PDFs inside a public Drive folder.
+ *
+ * Drive has no anonymous listing API, but the embedded folder view renders the
+ * same contents for "anyone with the link" folders. It is a page of HTML, so we
+ * read the entry ids and titles out of it. Only ids are trusted; names are used
+ * for display.
+ */
+async function listDriveFolder(folderId, { signal } = {}) {
+  const url = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+  const res = await fetch(url, { redirect: 'follow', signal });
+  if (!res.ok) throw new Error(`Could not read that folder (HTTP ${res.status}).`);
+  const html = await res.text();
+
+  if (/Request access|You need access|Sign in/i.test(html) && !/entry-/.test(html)) {
+    throw new Error(
+      'That folder is not shared publicly. Set it to "Anyone with the link" and try again.'
+    );
+  }
+
+  // Each entry carries its id in the element id and its name in the title div.
+  const entries = [];
+  const re = /id="entry-([A-Za-z0-9_-]{20,})"([\s\S]*?)(?=id="entry-|$)/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const id = m[1];
+    const chunk = m[2];
+    const titleMatch = chunk.match(/flip-entry-title">([^<]*)</);
+    const name = titleMatch ? decodeEntities(titleMatch[1]) : null;
+    entries.push({ id, name });
+  }
+
+  if (!entries.length) {
+    throw new Error('That folder is empty, or it holds no files we can read.');
+  }
+
+  // Keep the PDFs. An entry with no name is kept, since Drive may omit titles
+  // for some layouts and we would rather try than drop a book.
+  const pdfs = entries.filter((e) => !e.name || /\.pdf$/i.test(e.name));
+  if (!pdfs.length) {
+    throw new Error(`That folder holds ${entries.length} file(s), but none of them are PDFs.`);
+  }
+  return pdfs;
+}
+
+function decodeEntities(str) {
+  return String(str)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
 }
 
 /**
@@ -250,14 +320,21 @@ function pdfSource(doc) {
 /** Open a streamed document from a share link. */
 async function openRemote(rawUrl, { signal } = {}) {
   const normalized = normalizeShareUrl(rawUrl);
+  if (normalized.kind === 'folder') {
+    throw new Error('That is a folder link. Add it and every PDF inside is listed.');
+  }
   const descriptor = await probe(normalized.url, { signal });
   if (descriptor.length === 0) {
-    throw new Error('That link returned no data. Check it is shared as "anyone with the link".');
+    // An empty body from Drive almost always means the share settings are not
+    // public, not that the file is broken.
+    throw new Error(
+      'That link returned no file. Check the share setting is "Anyone with the link", and that it points at a file rather than a folder.'
+    );
   }
-  if (descriptor.contentType && !descriptor.contentType.includes('pdf') && !descriptor.contentType.includes('octet')) {
-    if (descriptor.contentType.includes('text/html')) {
-      throw new Error('That link points at a web page, not a PDF. Use a direct file share link.');
-    }
+  if (descriptor.contentType && descriptor.contentType.includes('text/html')) {
+    throw new Error(
+      'That link opens a web page instead of a PDF. Use the file\'s own share link (Share → Copy link) rather than a preview page.'
+    );
   }
   const doc = new RemoteDocument(descriptor, { signal });
   return { doc, provider: normalized.provider, remoteId: normalized.remoteId, descriptor };
@@ -265,6 +342,7 @@ async function openRemote(rawUrl, { signal } = {}) {
 
 module.exports = {
   normalizeShareUrl,
+  listDriveFolder,
   fileNameFromUrl,
   probe,
   openRemote,
