@@ -13,6 +13,7 @@ const {
   openRemote,
   RemoteDocument,
   pdfSource,
+  extractDriveDownloadUrl,
   MAX_FULL_FETCH
 } = require('../main/stream.js');
 
@@ -238,4 +239,67 @@ test('streaming writes no files anywhere under userData', async () => {
   const entries = fs.readdirSync(dir);
   assert.deepEqual(entries, [], 'the stream module must not create files');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// --------------------- Google Drive virus warning & edge cases ----------------
+
+test('extractDriveDownloadUrl extracts direct link from virus scan warning button', () => {
+  const html = `
+    <div class="uc-warning-caption">Google Drive cannot scan this file for viruses.</div>
+    <a id="uc-download-link" class="goog-inline-block jfk-button" href="/uc?export=download&amp;confirm=abcd123&amp;id=FILE_ID">Download anyway</a>
+  `;
+  const url = extractDriveDownloadUrl(html, 'https://drive.google.com/uc?export=download&id=FILE_ID');
+  assert.ok(url);
+  assert.ok(url.includes('confirm=abcd123'));
+  assert.ok(url.includes('id=FILE_ID'));
+});
+
+test('extractDriveDownloadUrl extracts download url from warning form', () => {
+  const html = `
+    <form id="download-form" action="https://drive.usercontent.google.com/download" method="get">
+      <input type="hidden" name="id" value="FILE_XYZ">
+      <input type="hidden" name="export" value="download">
+      <input type="hidden" name="confirm" value="token_999">
+      <input type="submit" id="uc-download-link" value="Download anyway">
+    </form>
+  `;
+  const url = extractDriveDownloadUrl(html, 'https://drive.google.com/uc?export=download&id=FILE_XYZ');
+  assert.ok(url);
+  assert.ok(url.startsWith('https://drive.usercontent.google.com/download'));
+  assert.ok(url.includes('confirm=token_999'));
+  assert.ok(url.includes('id=FILE_XYZ'));
+});
+
+test('reading past file length returns empty Uint8Array without error', async () => {
+  const bytes = Array.from({ length: 50 }, (_, i) => i);
+  const doc = new StubDocument(bytes, fakeDescriptor({ length: 50 }));
+
+  const got = await doc.getBytes(50, 100);
+  assert.equal(got.length, 0);
+});
+
+test('a server returning 200 to a range request transitions gracefully without offset corruption', async () => {
+  const wholeFile = Buffer.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  const descriptor = fakeDescriptor({ length: wholeFile.length, supportsRange: true });
+  const doc = new RemoteDocument(descriptor);
+
+  // Stub fetchRange to simulate a host that ignores Range and returns HTTP 200 with the whole file
+  doc.fetchRange = async (start, end) => {
+    // When HTTP 200 is received in RemoteDocument.fetchRange:
+    doc.full = wholeFile;
+    doc.descriptor.length = wholeFile.length;
+    doc.descriptor.supportsRange = false;
+    doc.bytesFetched += wholeFile.length;
+    return wholeFile.subarray(start, Math.min(end + 1, wholeFile.length));
+  };
+
+  // Request window [10, 20) -> bytes 'KLMNOPQRST'
+  const window1 = await doc.getBytes(10, 20);
+  assert.equal(Buffer.from(window1).toString(), 'KLMNOPQRST');
+  assert.ok(doc.full, 'file should now be cached as full');
+  assert.equal(doc.descriptor.supportsRange, false);
+
+  // Subsequent request [0, 5) -> bytes 'ABCDE'
+  const window2 = await doc.getBytes(0, 5);
+  assert.equal(Buffer.from(window2).toString(), 'ABCDE');
 });

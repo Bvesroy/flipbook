@@ -461,5 +461,6 @@ module.exports = {
   openRemote,
   pdfSource,
   RemoteDocument,
+  extractDriveDownloadUrl,
   MAX_FULL_FETCH
 };
