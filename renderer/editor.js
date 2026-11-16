@@ -1,231 +1,312 @@
+/* ============================================================================
+   Page editor: rotate, delete, reorder, extract and merge pages.
+   Operations and main-process handlers are unchanged; the surface and the
+   selection model follow the new design system.
+   ========================================================================== */
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const ED = $('ed'), GRID = $('edGrid'), TITLE = $('edTitle');
-  const ROTATE = $('edRotateBtn'), DELETE = $('edDeleteBtn'), EXTRACT = $('edExtractBtn'), MERGE = $('edMergeBtn');
-  const ALL = $('edSelectAllBtn'), NONE = $('edSelectNoneBtn');
-  const MODAL = $('edModal'), MODAL_LIST = $('edModalList');
+  const { $, toast, confirm: confirmDialog } = window.FB;
+  const editor = $('editor');
+  const grid = $('editorGrid');
+  const titleEl = $('editorTitle');
+  const subtitleEl = $('editorSubtitle');
+
+  const rotateBtn = $('edRotateBtn');
+  const deleteBtn = $('edDeleteBtn');
+  const extractBtn = $('edExtractBtn');
+  const mergeBtn = $('edMergeBtn');
+  const allBtn = $('edSelectAllBtn');
+  const noneBtn = $('edSelectNoneBtn');
 
   let currentId = null;
   let bookTitle = '';
   let pages = [];
   const selected = new Set();
   let dragSrc = null;
+  let busy = false;
 
-  function setBusy(busy) {
-    ED.classList.toggle('busy', busy);
+  function setBusy(state) {
+    busy = state;
+    editor.style.opacity = state ? '0.6' : '1';
+    editor.style.pointerEvents = state ? 'none' : 'auto';
   }
 
   function syncBar() {
     const n = selected.size;
-    ROTATE.disabled = n === 0 || pages.length === 0;
-    DELETE.disabled = n === 0 || n >= pages.length || pages.length === 0;
-    EXTRACT.disabled = n === 0 || pages.length === 0;
-    MERGE.disabled = pages.length === 0;
-    ALL.disabled = pages.length === 0 || n === pages.length;
-    NONE.disabled = n === 0;
+    rotateBtn.disabled = n === 0 || pages.length === 0 || busy;
+    deleteBtn.disabled = n === 0 || n >= pages.length || pages.length === 0 || busy;
+    extractBtn.disabled = n === 0 || pages.length === 0 || busy;
+    mergeBtn.disabled = pages.length === 0 || busy;
+    allBtn.disabled = pages.length === 0 || n === pages.length || busy;
+    noneBtn.disabled = n === 0 || busy;
+    subtitleEl.textContent = pages.length
+      ? `${pages.length} pages${n ? ` · ${n} selected` : ''}`
+      : '';
   }
 
-  function thumb(p, i) {
+  function thumb(page, index) {
     const el = document.createElement('div');
-    el.className = 'ed-thumb';
-    el.dataset.i = i;
+    el.className = 'pagethumb';
+    el.dataset.i = String(index);
+    el.tabIndex = 0;
     el.draggable = true;
+    el.setAttribute('role', 'checkbox');
+    el.setAttribute('aria-checked', 'false');
+    el.setAttribute('aria-label', `Page ${index + 1}`);
+
     const img = document.createElement('img');
-    img.src = p.dataUrl;
+    img.src = page.dataUrl;
     img.draggable = false;
-    img.alt = 'Page ' + (i + 1);
+    img.alt = '';
+    img.loading = 'lazy';
     el.appendChild(img);
-    const pg = document.createElement('div');
-    pg.className = 'pg';
-    pg.textContent = i + 1;
-    el.appendChild(pg);
-    el.addEventListener('click', () => {
-      if (el.classList.contains('sel')) {
-        el.classList.remove('sel');
-        selected.delete(i);
+
+    const num = document.createElement('div');
+    num.className = 'pagethumb__num';
+    num.textContent = String(index + 1);
+    el.appendChild(num);
+
+    const toggle = () => {
+      if (el.classList.contains('is-selected')) {
+        el.classList.remove('is-selected');
+        el.setAttribute('aria-checked', 'false');
+        selected.delete(index);
       } else {
-        el.classList.add('sel');
-        selected.add(i);
+        el.classList.add('is-selected');
+        el.setAttribute('aria-checked', 'true');
+        selected.add(index);
       }
       syncBar();
+    };
+
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        toggle();
+      }
     });
+
     el.addEventListener('dragstart', (e) => {
-      dragSrc = i;
-      el.classList.add('drag');
+      dragSrc = index;
+      el.classList.add('is-drag');
       e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', String(i));
+      e.dataTransfer.setData('text/plain', String(index));
     });
     el.addEventListener('dragend', () => {
-      el.classList.remove('drag');
+      el.classList.remove('is-drag');
       dragSrc = null;
     });
-    el.addEventListener('dragover', (e) => e.preventDefault());
+    el.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+    });
     el.addEventListener('drop', (e) => {
       e.preventDefault();
-      if (dragSrc == null || dragSrc === i) return;
-      const kids = [...GRID.children];
-      const from = kids.findIndex((c) => Number(c.dataset.i) === dragSrc);
-      const to = kids.findIndex((c) => Number(c.dataset.i) === i);
-      if (from < 0 || to < 0 || from === to) return;
-      const node = kids[from];
-      GRID.insertBefore(node, to > from ? kids[to + 1] : kids[to]);
-      applyReorder();
+      const from = dragSrc;
+      if (from == null || from === index) return;
+      const order = pages.map((_, i) => i);
+      const [moved] = order.splice(from, 1);
+      order.splice(index, 0, moved);
+      runOp('Reorder', () => window.flipbook.editor.reorder(currentId, order));
     });
+
     return el;
   }
 
-  async function applyReorder() {
-    const order = [...GRID.children].map((c) => Number(c.dataset.i));
-    if (order.length < 2) return;
-    setBusy(true);
-    try {
-      await window.flipbook.editor.reorder(currentId, order);
-      window.showToast('Saved');
-      await refreshGrid();
-    } catch (err) {
-      window.showToast('Reorder failed: ' + err.message);
-      await refreshGrid();
-    }
-    setBusy(false);
+  function renderGrid() {
+    grid.replaceChildren();
+    pages.forEach((p, i) => grid.appendChild(thumb(p, i)));
   }
 
   async function refreshGrid() {
-    const res = await window.flipbook.editor.listPages(currentId);
-    pages = res.pages || [];
-    selected.clear();
-    GRID.innerHTML = '';
-    if (pages.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'ed-empty';
-      empty.textContent = 'No pages left';
-      GRID.appendChild(empty);
-    } else {
-      for (let i = 0; i < pages.length; i++) GRID.appendChild(thumb(pages[i], i));
+    grid.replaceChildren();
+    const loading = document.createElement('div');
+    loading.className = 'panel-empty';
+    loading.textContent = 'Rendering pages…';
+    grid.appendChild(loading);
+    let res;
+    try {
+      res = await window.flipbook.editor.listPages(currentId);
+    } catch (err) {
+      grid.replaceChildren();
+      toast('Could not load pages: ' + err.message, { kind: 'error' });
+      return;
     }
-    TITLE.textContent = `${bookTitle} — ${pages.length} page${pages.length === 1 ? '' : 's'}`;
+    pages = (res && res.pages) || [];
+    selected.clear();
+    renderGrid();
     syncBar();
   }
 
   async function runOp(label, fn) {
+    if (busy) return;
     setBusy(true);
     try {
-      const res = await fn();
-      if (res && res.created) {
-        window.showToast('Saved — created ' + (res.created.title || 'new book'));
+      const out = await fn();
+      if (out && out.created) {
+        toast(`${label}: “${out.created.title}” added to your library`);
       } else {
-        window.showToast('Saved');
+        toast(`${label} complete`);
       }
       await refreshGrid();
-      if (res && res.refreshLib) {
-        if (typeof window.refreshLibrary === 'function') window.refreshLibrary();
-      }
+      if (window.Library && window.Library.refresh) window.Library.refresh();
     } catch (err) {
-      window.showToast(label + ' failed: ' + err.message);
+      toast(`${label} failed: ${err.message}`, { kind: 'error' });
     }
     setBusy(false);
   }
 
-  ROTATE.addEventListener('click', () => {
+  rotateBtn.addEventListener('click', () => {
     if (selected.size === 0) return;
     runOp('Rotate', () => window.flipbook.editor.rotate(currentId, [...selected], 90));
   });
 
-  DELETE.addEventListener('click', () => {
+  deleteBtn.addEventListener('click', async () => {
     const n = selected.size;
     if (n === 0 || n >= pages.length) return;
-    if (!confirm(`Delete ${n} page${n === 1 ? '' : 's'}? A backup is saved first.`)) return;
+    const ok = await confirmDialog(
+      `Delete ${n} ${n === 1 ? 'page' : 'pages'}?`,
+      'A backup of this book is saved before pages are removed.',
+      { confirm: 'Delete Pages', danger: true }
+    );
+    if (!ok) return;
     runOp('Delete', () => window.flipbook.editor.delete(currentId, [...selected]));
   });
 
-  EXTRACT.addEventListener('click', () => {
+  extractBtn.addEventListener('click', () => {
     if (selected.size === 0) return;
     runOp('Extract', async () => {
       const created = await window.flipbook.editor.extract(currentId, [...selected]);
-      return { created, refreshLib: true };
+      return { created };
     });
   });
 
-  MERGE.addEventListener('click', openMerge);
-  ALL.addEventListener('click', () => {
-    for (const el of GRID.querySelectorAll('.ed-thumb')) {
-      el.classList.add('sel');
-      selected.add(Number(el.dataset.i));
-    }
-    syncBar();
-  });
-  NONE.addEventListener('click', () => {
-    for (const el of GRID.querySelectorAll('.ed-thumb')) el.classList.remove('sel');
-    selected.clear();
-    syncBar();
-  });
-
-  async function openMerge() {
-    MODAL_LIST.innerHTML = '';
+  mergeBtn.addEventListener('click', async () => {
     let books = [];
     try {
       books = await window.flipbook.listBooks({});
     } catch (err) {
-      window.showToast('Merge failed: ' + err.message);
+      toast('Could not list books: ' + err.message, { kind: 'error' });
       return;
     }
-    for (const b of books) {
-      if (Number(b.id) === currentId) continue;
-      const el = document.createElement('div');
-      el.className = 'ed-mbook';
-      const name = document.createElement('span');
-      name.textContent = b.title;
-      const meta = document.createElement('span');
-      meta.className = 'mp';
-      meta.textContent = b.page_count ? b.page_count + ' pages' : 'PDF';
-      el.appendChild(name);
-      el.appendChild(meta);
-      el.addEventListener('click', () => doMerge(b));
-      MODAL_LIST.appendChild(el);
+    const others = books.filter((b) => Number(b.id) !== currentId);
+    if (others.length === 0) {
+      toast('There is no other book to merge with');
+      return;
     }
-    if (MODAL_LIST.children.length === 0) {
-      const el = document.createElement('div');
-      el.className = 'ed-mbook';
-      el.textContent = 'No other books to merge';
-      MODAL_LIST.appendChild(el);
-    }
-    MODAL.classList.remove('hide');
-  }
 
-  async function doMerge(other) {
-    if (!confirm(`Merge "${other.title}" into "${bookTitle}"? The current book is replaced; the other book stays.`)) return;
-    MODAL.classList.add('hide');
-    runOp('Merge', async () => {
-      await window.flipbook.editor.merge(currentId, other.id);
-      return { refreshLib: true };
+    // A sheet with the candidate books.
+    const sheet = await new Promise((resolve) => {
+      const scrim = document.createElement('div');
+      scrim.className = 'modal-scrim';
+      const box = document.createElement('div');
+      box.className = 'modal';
+      box.style.width = '380px';
+
+      const h = document.createElement('h2');
+      h.className = 'modal__title';
+      h.textContent = 'Merge With…';
+
+      const help = document.createElement('p');
+      help.className = 'modal__body';
+      help.textContent = `Choose a book to append to “${bookTitle}”. The current book is replaced; a backup is saved first.`;
+
+      const list = document.createElement('div');
+      list.style.display = 'flex';
+      list.style.flexDirection = 'column';
+      list.style.gap = '2px';
+      list.style.maxHeight = '260px';
+      list.style.overflowY = 'auto';
+
+      for (const b of others) {
+        const item = document.createElement('button');
+        item.className = 'menuitem';
+        item.type = 'button';
+        const name = document.createElement('span');
+        name.textContent = b.title;
+        const meta = document.createElement('span');
+        meta.className = 'metarow__key';
+        meta.textContent = b.page_count ? `${b.page_count} pages` : '';
+        item.appendChild(name);
+        item.appendChild(meta);
+        item.addEventListener('click', () => {
+          scrim.remove();
+          resolve(b);
+        });
+        list.appendChild(item);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'modal__actions';
+      const cancel = document.createElement('button');
+      cancel.className = 'btn btn--quiet';
+      cancel.type = 'button';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => {
+        scrim.remove();
+        resolve(null);
+      });
+      actions.appendChild(cancel);
+
+      box.appendChild(h);
+      box.appendChild(help);
+      box.appendChild(list);
+      box.appendChild(actions);
+      scrim.appendChild(box);
+      document.body.appendChild(scrim);
+      cancel.focus();
     });
-  }
 
-  $('edModalClose').addEventListener('click', () => MODAL.classList.add('hide'));
-  MODAL.addEventListener('click', (e) => {
-    if (e.target === MODAL) MODAL.classList.add('hide');
+    if (!sheet) return;
+    runOp('Merge', () => window.flipbook.editor.merge(currentId, sheet.id));
   });
 
-  $('edBackBtn').addEventListener('click', () => {
-    ED.style.display = 'none';
-    const libEl = $('lib');
-    if (libEl) libEl.style.display = 'flex';
-    if (typeof window.refreshLibrary === 'function') window.refreshLibrary();
+  allBtn.addEventListener('click', () => {
+    pages.forEach((_, i) => selected.add(i));
+    grid.querySelectorAll('.pagethumb').forEach((el) => {
+      el.classList.add('is-selected');
+      el.setAttribute('aria-checked', 'true');
+    });
+    syncBar();
   });
 
-  window.openEditor = async function openEditor(book) {
+  noneBtn.addEventListener('click', () => {
+    selected.clear();
+    grid.querySelectorAll('.pagethumb').forEach((el) => {
+      el.classList.remove('is-selected');
+      el.setAttribute('aria-checked', 'false');
+    });
+    syncBar();
+  });
+
+  $('editorBack').addEventListener('click', () => {
+    editor.hidden = true;
+    if (window.Library && window.Library.refresh) window.Library.refresh();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (editor.hidden) return;
+    if (e.key === 'Escape') {
+      editor.hidden = true;
+      if (window.Library && window.Library.refresh) window.Library.refresh();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      allBtn.click();
+    }
+  });
+
+  window.Library = window.Library || {};
+  window.Library.editBook = async function editBook(book) {
     currentId = Number(book.id);
     try {
       const info = await window.flipbook.editor.open(currentId);
       bookTitle = info.title || 'Book';
     } catch (err) {
-      window.showToast('Open failed: ' + err.message);
+      toast('Could not open the editor: ' + err.message, { kind: 'error' });
       return;
     }
-    const libEl = $('lib');
-    if (libEl) libEl.style.display = 'none';
-    const vw = $('vw');
-    if (vw) vw.style.display = 'none';
-    ED.style.display = 'flex';
+    titleEl.textContent = bookTitle;
+    editor.hidden = false;
     await refreshGrid();
   };
 })();

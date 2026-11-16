@@ -3,305 +3,331 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FlipBook</title>
-<link rel="stylesheet" href="styles.css">
-<script src="vendor/page-flip.browser.js"></script>
-<script src="vendor/pdf.min.js"></script>
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{
-  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-  background:#2b2b3e;color:#eee;height:100vh;overflow:hidden;user-select:none
-}
-#us{
-  display:none;flex-direction:column;align-items:center;justify-content:center;
-  height:100vh;gap:24px
-}
-.dz{
-  width:420px;max-width:90vw;height:260px;
-  border:2px dashed #4a4a6a;border-radius:16px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
-  cursor:pointer;transition:all .3s;background:rgba(255,255,255,.03)
-}
-.dz:hover,.dz.drag-over{border-color:#6c63ff;background:rgba(108,99,255,.08)}
-.dz .ico{font-size:52px;opacity:.6}
-.dz p{font-size:16px;color:#999}
-.dz .sub{font-size:13px;color:#555}
-#tb{
-  position:fixed;top:0;left:0;right:0;z-index:1000;
-  display:flex;align-items:center;justify-content:space-between;
-  padding:8px 16px;height:52px;
-  background:rgba(43,43,62,.95);backdrop-filter:blur(12px);
-  border-bottom:1px solid rgba(255,255,255,.06)
-}
-.tg{display:flex;align-items:center;gap:6px}
-.tb-btn{
-  background:transparent;color:#aaa;padding:6px 10px;border:none;border-radius:6px;
-  cursor:pointer;font-size:15px;line-height:1;transition:all .2s
-}
-.tb-btn:hover{background:rgba(255,255,255,.08);color:#fff}
-.tb-btn:disabled{opacity:.2;cursor:default;pointer-events:none}
-#anToolbar{align-items:center;gap:6px}
-.an-tool.act{background:rgba(108,99,255,.35);color:#fff}
-#anColor{width:22px;height:22px;padding:0;border:none;border-radius:6px;cursor:pointer;background:rgba(255,255,255,.06)}
-.page{position:relative}
-.an-overlay{position:absolute;inset:0;z-index:5;pointer-events:none;width:100%;height:100%}
-#vw.annotate .an-overlay{pointer-events:auto;cursor:crosshair}
-.an-sticky-layer{position:absolute;inset:0;z-index:6;pointer-events:none}
-.an-sticky{pointer-events:auto}
-.an-sticky{
-  position:absolute;transform:translate(-50%,-100%);border:none;cursor:pointer;
-  width:20px;height:20px;font-size:14px;line-height:1;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;color:#333;
-  box-shadow:0 1px 3px rgba(0,0,0,.4)
-}
-.an-sticky:hover{transform:translate(-50%,-100%) scale(1.25)}
-#vw{
-  display:none;position:fixed;inset:0;z-index:100;
-  align-items:center;justify-content:center;padding-top:52px
-}
-#bc{
-  width:100%;height:100%;display:flex;align-items:center;justify-content:center
-}
-#book{
-  position:relative;width:90vw;max-width:1100px;height:100%
-}
-#book .st-flipbook{background:transparent !important}
-.st-page{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08)}
-.page{overflow:hidden;background:#fff}
-.page canvas{width:100%;height:100%;display:block;image-rendering:auto}
-/* Promote the turning page so the compositor handles the transform instead of
-   repainting the page contents on every animation frame. */
-.stf__item{will-change:transform;backface-visibility:hidden}
-.stf__block{contain:layout style}
-#vw.dm-invert .page{filter:invert(1) hue-rotate(180deg);background:#000}
-#vw.dm-invert #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.2);color:#ddd}
-#vw.dm-invert .st-page{box-shadow:0 1px 3px rgba(255,255,255,.08)}
-#vw.dm-invert #book .st-flipbook canvas{background:#000}
-#vw.dm-charcoal .page{filter:url(#charcoal);background:#2e2e2e}
-#vw.dm-charcoal #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.15);color:#ccc}
-#vw.dm-charcoal .st-page{box-shadow:0 1px 3px rgba(255,255,255,.06)}
-#vw.dm-charcoal #book .st-flipbook canvas{background:#2e2e2e}
-
-#ld{
-  display:none;position:fixed;top:0;left:0;right:0;bottom:0;
-  background:rgba(43,43,62,.92);z-index:2000;
-  align-items:center;justify-content:center;flex-direction:column;gap:16px
-}
-#ld.act{display:flex}
-.sp{
-  width:40px;height:40px;border:3px solid rgba(255,255,255,.08);
-  border-top-color:#6c63ff;border-radius:50%;animation:spin .8s linear infinite
-}
-@keyframes spin{to{transform:rotate(360deg)}}
-#ld p{color:#888;font-size:14px}
-#pb{width:260px;height:3px;background:rgba(255,255,255,.06);border-radius:2px;overflow:hidden}
-#pf{height:100%;width:0%;background:#6c63ff;transition:width .2s;border-radius:2px}
-#bb{
-  position:fixed;bottom:0;left:0;right:0;z-index:1000;
-  display:flex;align-items:center;justify-content:center;gap:3px;
-  padding:10px 16px;
-  background:rgba(43,43,62,.85);backdrop-filter:blur(8px);
-  border-top:1px solid rgba(255,255,255,.04)
-}
-.td{
-  width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.12);
-  border:none;cursor:pointer;padding:0;transition:all .3s;flex-shrink:0
-}
-.td.act{background:#6c63ff;width:22px;border-radius:3px}
-.td:hover{background:rgba(255,255,255,.3)}
-#pi{
-  width:50px;text-align:center;background:rgba(255,255,255,.06);
-  border:1px solid rgba(255,255,255,.1);color:#eee;padding:4px 8px;border-radius:6px;
-  font-size:14px;outline:none
-}
-#pi:focus{border-color:#6c63ff}
-#tp{color:#666;font-size:14px}
-/* Fullscreen: pages only. No reserved padding for chrome, and the chrome only
-   appears when the pointer reaches the top or bottom edge of the window. */
-#vw.fs{padding-top:0}
-#vw.fs #bc{padding:0}
-#vw.fs #tb,#vw.fs #bb{
-  opacity:0;pointer-events:none;
-  transition:opacity .22s ease,transform .22s ease
-}
-#vw.fs #tb{transform:translateY(-100%)}
-#vw.fs #bb{transform:translateY(100%)}
-#vw.fs .nav-fixed{opacity:0;pointer-events:none}
-#vw.fs.edge-top #tb,
-#vw.fs.edge-bottom #bb{
-  opacity:1;pointer-events:auto;transform:translateY(0)
-}
-#vw.fs.edge-top .nav-fixed,
-#vw.fs.edge-bottom .nav-fixed{opacity:1;pointer-events:auto}
-.nav-fixed{
-  position:fixed;top:50%;transform:translateY(-50%);z-index:500;
-  background:rgba(0,0,0,.2);color:rgba(255,255,255,.3);
-  border:none;width:36px;height:72px;font-size:18px;
-  cursor:pointer;transition:all .3s;backdrop-filter:blur(4px)
-}
-.nav-fixed:hover{background:rgba(0,0,0,.4);color:#fff}
-.nav-fixed.pv{left:8px;border-radius:0 8px 8px 0}
-.nav-fixed.nx{right:8px;border-radius:8px 0 0 8px}
-@media(max-width:768px){
-  .nav-fixed{width:28px;height:56px;font-size:14px}
-  .nav-fixed.pv{left:4px}.nav-fixed.nx{right:4px}
-  #tb{padding:4px 8px}.tb-btn{font-size:13px}
-  #book{width:95vw}
-}
-</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+<title>Flipbook</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
+
+<!-- ============ App shell ============ -->
+<div id="app" class="app">
+
+  <!-- ---------- Sidebar ---------- -->
+  <aside id="sidebar" class="sidebar" aria-label="Library navigation">
+    <div class="sidebar__titlebar" data-drag>
+      <span class="sidebar__wordmark">Flipbook</span>
+    </div>
+
+    <nav class="sidebar__scroll" id="sidebarNav">
+      <div class="navgroup">
+        <button class="navitem" data-view="home">
+          <span class="navitem__icon" data-icon="house"></span>
+          <span class="navitem__label">Home</span>
+        </button>
+        <button class="navitem" data-view="all">
+          <span class="navitem__icon" data-icon="books"></span>
+          <span class="navitem__label">All Books</span>
+          <span class="navitem__count" id="countAll"></span>
+        </button>
+        <button class="navitem" data-view="reading">
+          <span class="navitem__icon" data-icon="bookmark"></span>
+          <span class="navitem__label">Currently Reading</span>
+        </button>
+        <button class="navitem" data-view="favorites">
+          <span class="navitem__icon" data-icon="heart"></span>
+          <span class="navitem__label">Favorites</span>
+        </button>
+      </div>
+
+      <div class="navgroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Collections</span>
+          <button class="iconbtn iconbtn--xs" id="newCollectionBtn" title="New Collection (⌘N)" aria-label="New collection">
+            <span data-icon="plus"></span>
+          </button>
+        </div>
+        <div id="collectionList"></div>
+      </div>
+
+      <div class="navgroup" id="authorGroup" hidden>
+        <div class="navgroup__header">
+          <span class="navgroup__title">Authors</span>
+        </div>
+        <div id="authorList"></div>
+      </div>
+    </nav>
+
+    <div class="sidebar__footer">
+      <button class="navitem navitem--quiet" id="settingsBtn">
+        <span class="navitem__icon" data-icon="gear"></span>
+        <span class="navitem__label">Settings</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ---------- Main column ---------- -->
+  <div class="main" id="main">
+
+    <!-- Toolbar -->
+    <header class="toolbar" data-drag>
+      <div class="toolbar__leading">
+        <button class="iconbtn" id="sidebarToggle" title="Toggle Sidebar (⌘⌃S)" aria-label="Toggle sidebar">
+          <span data-icon="sidebar"></span>
+        </button>
+        <div class="toolbar__titles">
+          <h1 class="toolbar__title" id="viewTitle">Home</h1>
+          <span class="toolbar__subtitle" id="viewSubtitle"></span>
+        </div>
+      </div>
+
+      <div class="toolbar__trailing">
+        <div class="search" id="searchWrap">
+          <span class="search__icon" data-icon="search"></span>
+          <input type="text" id="searchInput" class="search__input" placeholder="Search library" aria-label="Search library" spellcheck="false">
+          <kbd class="search__hint" id="searchHint">⌘F</kbd>
+          <button class="search__clear" id="searchClear" aria-label="Clear search" hidden>
+            <span data-icon="xmark"></span>
+          </button>
+        </div>
+
+        <div class="segmented" id="layoutControl" role="group" aria-label="Layout">
+          <button class="segmented__btn is-active" data-layout="grid" title="Cover Grid" aria-label="Cover grid">
+            <span data-icon="grid"></span>
+          </button>
+          <button class="segmented__btn" data-layout="compact" title="Compact Grid" aria-label="Compact grid">
+            <span data-icon="grid-compact"></span>
+          </button>
+          <button class="segmented__btn" data-layout="list" title="List" aria-label="List">
+            <span data-icon="list"></span>
+          </button>
+          <button class="segmented__btn" data-layout="detail" title="Detailed List" aria-label="Detailed list">
+            <span data-icon="list-detail"></span>
+          </button>
+        </div>
+
+        <button class="iconbtn" id="sortBtn" title="Sort and filter" aria-label="Sort and filter" aria-expanded="false">
+          <span data-icon="sort"></span>
+        </button>
+
+        <button class="btn btn--primary" id="importBtn" title="Import Books (⌘O)">
+          <span data-icon="plus"></span>
+          <span>Import</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Scrollable content -->
+    <main class="content" id="content" tabindex="-1"></main>
+
+    <!-- Inspector -->
+    <aside class="inspector" id="inspector" aria-label="Book details" aria-hidden="true"></aside>
+
+  </div>
+</div>
+
+<!-- ============ Reader (own window surface) ============ -->
+<div id="reader" class="reader" hidden>
+  <div class="reader__stage" id="readerStage">
+    <div id="book" class="reader__book"></div>
+    <button class="reader__nav reader__nav--prev" id="navPrev" aria-label="Previous page">
+      <span data-icon="chevron-left"></span>
+    </button>
+    <button class="reader__nav reader__nav--next" id="navNext" aria-label="Next page">
+      <span data-icon="chevron-right"></span>
+    </button>
+  </div>
+
+  <header class="reader__chrome reader__chrome--top" data-drag>
+    <button class="iconbtn" id="readerBack" title="Back to Library (Esc)" aria-label="Back to library">
+      <span data-icon="chevron-left"></span>
+    </button>
+    <div class="reader__title" id="readerTitle"></div>
+    <div class="reader__actions">
+      <button class="iconbtn" id="readerTocBtn" title="Contents" aria-label="Table of contents"><span data-icon="list"></span></button>
+      <button class="iconbtn" id="readerMarkBtn" title="Add Bookmark (⌘⇧B)" aria-label="Add bookmark"><span data-icon="bookmark"></span></button>
+      <button class="iconbtn" id="readerNotesBtn" title="Notes & Bookmarks" aria-label="Notes and bookmarks"><span data-icon="note"></span></button>
+      <button class="iconbtn" id="readerAnnotateBtn" title="Annotate" aria-label="Annotate"><span data-icon="pen"></span></button>
+      <button class="iconbtn" id="readerAudioBtn" title="Page Turn Sound" aria-label="Page turn sound"><span data-icon="speaker"></span></button>
+      <button class="iconbtn" id="readerDisplayBtn" title="Reading Appearance" aria-label="Reading appearance"><span data-icon="textformat"></span></button>
+      <button class="iconbtn" id="readerFullBtn" title="Full Screen (⌃⌘F)" aria-label="Full screen"><span data-icon="expand"></span></button>
+      <button class="iconbtn" id="readerClose" title="Close" aria-label="Close reader"><span data-icon="xmark"></span></button>
+    </div>
+  </header>
+
+  <footer class="reader__chrome reader__chrome--bottom">
+    <input type="range" class="reader__scrub" id="readerScrub" min="0" max="0" value="0" aria-label="Reading progress">
+    <div class="reader__meta">
+      <button class="btn btn--quiet btn--sm" id="readerPrev"><span data-icon="chevron-left"></span> Prev</button>
+      <div class="reader__pageno">
+        <input type="number" id="readerPage" min="1" value="1" aria-label="Page number">
+        <span class="reader__pagetotal" id="readerTotal">/ 0</span>
+      </div>
+      <button class="btn btn--quiet btn--sm" id="readerNext">Next <span data-icon="chevron-right"></span></button>
+    </div>
+  </footer>
+
+  <!-- Reading appearance popover -->
+  <div class="popover popover--reader" id="readerDisplayPop" hidden>
+    <div class="popover__section">
+      <div class="popover__label">Paper</div>
+      <div class="papertypes" id="paperTypes">
+        <button class="papertype is-active" data-paper="light" title="Light">Aa</button>
+        <button class="papertype" data-paper="sepia" title="Sepia">Aa</button>
+        <button class="papertype" data-paper="dark" title="Dark">Aa</button>
+      </div>
+    </div>
+    <div class="popover__section">
+      <div class="popover__label">Text size</div>
+      <input type="range" class="slider" id="readerZoom" min="60" max="200" step="5" value="100" aria-label="Text size">
+    </div>
+    <div class="popover__hint">Pinch or ⌘+/⌘− to adjust</div>
+  </div>
+
+  <!-- Inner-document search -->
+  <div class="findbar" id="findBar" hidden>
+    <span class="findbar__icon" data-icon="search"></span>
+    <input type="text" id="findInput" class="findbar__input" placeholder="Find in book" aria-label="Find in book">
+    <span class="findbar__count" id="findCount"></span>
+    <button class="iconbtn iconbtn--xs" id="findPrev" aria-label="Previous match"><span data-icon="chevron-up"></span></button>
+    <button class="iconbtn iconbtn--xs" id="findNext" aria-label="Next match"><span data-icon="chevron-down"></span></button>
+    <button class="iconbtn iconbtn--xs" id="findClose" aria-label="Close find"><span data-icon="xmark"></span></button>
+  </div>
+
+  <!-- Bookmarks & notes panel -->
+  <aside class="reader__panel" id="readerPanel" aria-label="Bookmarks and notes">
+    <div class="reader__panel-head">
+      <div class="segmented segmented--tabs" role="tablist">
+        <button class="segmented__btn is-active" data-rtab="bookmarks" role="tab">Bookmarks</button>
+        <button class="segmented__btn" data-rtab="notes" role="tab">Notes</button>
+      </div>
+      <button class="iconbtn iconbtn--xs" id="readerPanelClose" aria-label="Close panel"><span data-icon="xmark"></span></button>
+    </div>
+    <div class="reader__panel-body" id="readerPanelBody"></div>
+  </aside>
+
+  <div class="reader__annotoolbar" id="anToolbar" hidden>
+    <button class="iconbtn an-tool" data-an="highlight" title="Highlight"><span data-icon="highlight"></span></button>
+    <button class="iconbtn an-tool" data-an="underline" title="Underline"><span data-icon="underline"></span></button>
+    <button class="iconbtn an-tool" data-an="freehand" title="Draw"><span data-icon="pen"></span></button>
+    <button class="iconbtn an-tool" data-an="sticky" title="Sticky note"><span data-icon="pin"></span></button>
+    <label class="an-color" title="Annotation colour">
+      <input type="color" id="anColor" value="#ffd60a" aria-label="Annotation colour">
+    </label>
+    <button class="btn btn--sm" id="anDone">Done</button>
+  </div>
+</div>
+
+<!-- ============ Page editor ============ -->
+<div id="editor" class="editor" hidden>
+  <header class="toolbar" data-drag>
+    <div class="toolbar__leading">
+      <button class="iconbtn" id="editorBack" aria-label="Back"><span data-icon="chevron-left"></span></button>
+      <div class="toolbar__titles">
+        <h1 class="toolbar__title" id="editorTitle">Edit Pages</h1>
+        <span class="toolbar__subtitle" id="editorSubtitle"></span>
+      </div>
+    </div>
+    <div class="toolbar__trailing">
+      <button class="btn btn--quiet btn--sm" id="edRotateBtn" title="Rotate selected 90°">Rotate</button>
+      <button class="btn btn--quiet btn--sm" id="edExtractBtn" title="Extract selected pages">Extract</button>
+      <button class="btn btn--quiet btn--sm" id="edMergeBtn" title="Merge another book">Merge</button>
+      <button class="btn btn--quiet btn--sm" id="edSelectAllBtn">All</button>
+      <button class="btn btn--quiet btn--sm" id="edSelectNoneBtn">None</button>
+      <button class="btn btn--danger btn--sm" id="edDeleteBtn" title="Delete selected pages">Delete</button>
+    </div>
+  </header>
+  <main class="editor__grid" id="editorGrid"></main>
+</div>
+
+<!-- ============ Settings ============ -->
+<div class="sheet-scrim" id="settingsScrim" hidden>
+  <div class="sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <header class="sheet__head">
+      <h2 class="sheet__title" id="settingsTitle">Settings</h2>
+      <button class="iconbtn iconbtn--xs" id="settingsClose" aria-label="Close settings"><span data-icon="xmark"></span></button>
+    </header>
+    <nav class="sheet__tabs" role="tablist">
+      <button class="sheet__tab is-active" data-stab="general">General</button>
+      <button class="sheet__tab" data-stab="reading">Reading</button>
+      <button class="sheet__tab" data-stab="library">Library</button>
+      <button class="sheet__tab" data-stab="shortcuts">Shortcuts</button>
+      <button class="sheet__tab" data-stab="storage">Storage</button>
+    </nav>
+    <div class="sheet__body" id="settingsBody"></div>
+  </div>
+</div>
+
+<!-- ============ Sort & filter popover ============ -->
+<div class="popover popover--menu" id="sortPop" hidden>
+  <div class="popover__section">
+    <div class="popover__label">Sort by</div>
+    <div class="menu" id="sortMenu">
+      <button class="menuitem" data-sort="created_at">Date Added</button>
+      <button class="menuitem" data-sort="title">Title</button>
+      <button class="menuitem" data-sort="author">Author</button>
+      <button class="menuitem" data-sort="last_opened_at">Last Opened</button>
+      <button class="menuitem" data-sort="page_count">Length</button>
+      <button class="menuitem" data-sort="size_bytes">File Size</button>
+    </div>
+  </div>
+  <div class="popover__section">
+    <div class="popover__label">Show</div>
+    <div class="menu" id="filterMenu">
+      <button class="menuitem" data-filter="all">All Books</button>
+      <button class="menuitem" data-filter="favorites">Favorites</button>
+      <button class="menuitem" data-filter="unread">Unread</button>
+      <button class="menuitem" data-filter="inprogress">In Progress</button>
+      <button class="menuitem" data-filter="finished">Finished</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ Toast ============ -->
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<!-- ============ Loading overlay ============ -->
+<div class="loading" id="loading" hidden>
+  <div class="loading__inner">
+    <div class="loading__bar"><div class="loading__fill" id="loadingFill"></div></div>
+    <p class="loading__text" id="loadingText">Loading…</p>
+  </div>
+</div>
+
+<!-- ============ Modal (confirm / prompt) ============ -->
+<div class="modal-scrim" id="modalScrim" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <h2 class="modal__title" id="modalTitle"></h2>
+    <p class="modal__body" id="modalBody"></p>
+    <input type="text" class="input modal__input" id="modalInput" hidden>
+    <div class="modal__actions">
+      <button class="btn btn--quiet" id="modalCancel">Cancel</button>
+      <button class="btn btn--primary" id="modalOk">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- Charcoal reading filter, referenced by the reader's dark paper -->
 <svg style="position:fixed;width:0;height:0;overflow:hidden" aria-hidden="true">
   <defs>
     <filter id="charcoal" color-interpolation-filters="linearRGB">
-      <feColorMatrix type="matrix" values="
-        -0.65 0 0 0 0.82
-        0 -0.65 0 0 0.82
-        0 0 -0.65 0 0.82
-        0 0 0 1 0
-      "/>
+      <feColorMatrix type="matrix" values="-0.65 0 0 0 0.82  0 -0.65 0 0 0.82  0 0 -0.65 0 0.82  0 0 0 1 0"/>
     </filter>
   </defs>
 </svg>
 
-<div id="us">
-  <div class="dz" id="dz">
-    <div class="ico">📖</div>
-    <p>Drop a PDF here or click to open</p>
-    <p class="sub">Everything stays on your device</p>
-    <input type="file" id="fi" accept=".pdf" style="display:none">
-  </div>
-  <div style="font-size:12px;color:#444">or drag a PDF onto this window</div>
-  <div class="ping-row">
-    <button class="tb-btn" id="pingBtn">Check IPC</button>
-    <span id="status">—</span>
-  </div>
-</div>
-
-<div id="lib">
-  <aside id="side">
-    <div class="side-head">Library</div>
-    <div class="f-item act" id="allBooks" data-folder="">All books</div>
-    <div id="folders"></div>
-  </aside>
-  <main id="libmain">
-    <div id="libtop">
-      <div class="tg">
-        <button class="tb-btn" id="importBtn">⬆ Import PDFs</button>
-        <button class="tb-btn" id="importFolderBtn">📁 Import Folder…</button>
-      </div>
-      <div class="tg">
-        <input type="search" id="searchInput" placeholder="Search books (coming soon)">
-        <select id="sortSel" class="tb-select">
-          <option value="created_at">Newest</option>
-          <option value="title">Title</option>
-          <option value="size_bytes">Largest</option>
-        </select>
-      </div>
-    </div>
-    <div id="recentWrap" class="hide">
-      <div class="sec-label">Recent</div>
-      <div id="recent"></div>
-    </div>
-    <div id="grid"></div>
-    <div id="libEmpty" class="dz hide">
-      <div class="ico">📖</div>
-      <p>No books yet</p>
-      <p class="sub">Drop PDFs here or click Import</p>
-    </div>
-  </main>
-</div>
-
-<div id="ld"><div class="sp"></div><p id="lt">Loading PDF...</p><div id="pb"><div id="pf"></div></div></div>
-
-<div id="vw">
-  <div id="tb">
-    <div class="tg">
-      <button class="tb-btn" id="backBtn">← Library</button>
-      <button class="tb-btn" id="uploadBtn">📂</button>
-      <button class="tb-btn" id="fsBtn">⛶</button>
-    </div>
-    <div class="tg">
-      <button class="tb-btn" id="prevBtn">◀</button>
-      <input type="number" id="pi" min="1" value="1"><span id="tp">/ 0</span>
-      <button class="tb-btn" id="nextBtn">▶</button>
-    </div>
-    <div class="tg" id="anToolbar" style="display:none">
-      <button class="tb-btn an-tool" data-an="highlight" title="Highlight (drag to select)">🖍</button>
-      <button class="tb-btn an-tool" data-an="underline" title="Underline (drag to select)">➖</button>
-      <button class="tb-btn an-tool" data-an="freehand" title="Freehand draw">✏️</button>
-      <button class="tb-btn an-tool" data-an="sticky" title="Sticky note (click to place)">📌</button>
-      <input type="color" id="anColor" value="#ffeb3b" title="Annotation color">
-      <button class="tb-btn" id="anDone" title="Exit annotate mode">✓ Done</button>
-    </div>
-    <div class="tg">
-      <button class="tb-btn" id="annotateBtn" title="Annotate">🖍️</button>
-      <button class="tb-btn" id="fitBtn">⊞</button>
-      <button class="tb-btn" id="muteBtn">🔊</button>
-      <button class="tb-btn" id="dmBtn">🌙</button>
-      <button class="tb-btn" id="panelBtn" title="Bookmarks & notes">📑</button>
-    </div>
-  </div>
-
-  <div id="bc">
-    <button class="nav-fixed pv" id="navPrev">◀</button>
-    <button class="nav-fixed nx" id="navNext">▶</button>
-    <div id="book"></div>
-  </div>
-
-  <div id="panel">
-    <div id="panelTabs">
-      <button class="tb-btn tab act" data-tab="bookmarks">Bookmarks</button>
-      <button class="tb-btn tab" data-tab="notes">Notes</button>
-    </div>
-    <div id="bmTab" class="tab-body">
-      <button class="tb-btn" id="addBmBtn">＋ Add bookmark</button>
-      <div id="bmList"></div>
-    </div>
-    <div id="ntTab" class="tab-body hide">
-      <div id="notesList"></div>
-      <textarea id="noteText" placeholder="Note for current page…"></textarea>
-      <button class="tb-btn" id="noteSaveBtn">Save note</button>
-    </div>
-  </div>
-
-  <div id="bb"></div>
-</div>
-
-<div id="ed">
-  <div id="edHead">
-    <div class="tg">
-      <button class="tb-btn" id="edBackBtn">← Library</button>
-      <span id="edTitle"></span>
-    </div>
-    <div class="tg">
-      <button class="tb-btn" id="edRotateBtn" title="Rotate selected 90°">⟳</button>
-      <button class="tb-btn" id="edDeleteBtn" title="Delete selected pages">🗑</button>
-      <button class="tb-btn" id="edExtractBtn" title="Extract selected pages as new book">⬇</button>
-      <button class="tb-btn" id="edMergeBtn" title="Merge another book into this one">📚</button>
-      <button class="tb-btn" id="edSelectAllBtn">All</button>
-      <button class="tb-btn" id="edSelectNoneBtn">None</button>
-    </div>
-  </div>
-  <div id="edGrid"></div>
-  <div id="edModal" class="hide">
-    <div id="edModalBox">
-      <div class="ed-modal-title">Merge with another book</div>
-      <div id="edModalList"></div>
-      <div class="tg">
-        <button class="tb-btn" id="edModalClose">Cancel</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<script src="toast.js"></script>
-<script src="viewer.js"></script>
-<script src="app.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/page-flip.browser.js"></script>
+<script src="icons.js"></script>
+<script src="store.js"></script>
+<script src="ui.js"></script>
 <script src="library.js"></script>
+<script src="inspector.js"></script>
+<script src="settings.js"></script>
+<script src="viewer.js"></script>
 <script src="panel.js"></script>
 <script src="editor.js"></script>
 <script src="annotate.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

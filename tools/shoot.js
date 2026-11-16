@@ -1,0 +1,254 @@
+// Visual QA harness: launches Flipbook's real renderer with the real IPC layer,
+// drives the UI, and writes PNG screenshots for review.
+// Run: npx electron tools/shoot.js
+const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+// Run through `electron tools/shoot.js` the app is named "Electron", which sends
+// app.getPath('userData') somewhere else and gives us an empty database. Pin it
+// to the real app directory so screenshots show the real library.
+app.setName('flipbook');
+app.setPath('userData', path.join(app.getPath('appData'), 'flipbook'));
+
+const { registerIpc } = require('../main/ipc');
+
+const OUT = path.join(__dirname, '..', 'shots');
+fs.mkdirSync(OUT, { recursive: true });
+
+const THEMES = (process.env.SHOT_THEME || 'light,dark').split(',');
+const W = parseInt(process.env.SHOT_W || '1440', 10);
+const H = parseInt(process.env.SHOT_H || '900', 10);
+const ONLY = process.env.SHOT_ONLY || '';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run() {
+  registerIpc({ quiet: true });
+
+  const win = new BrowserWindow({
+    width: W,
+    height: H,
+    show: false,
+    backgroundColor: '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  const errors = [];
+  win.webContents.on('console-message', (_e, level, msg) => {
+    if (level >= 2) {
+      errors.push(msg);
+      console.log('[renderer error]', msg);
+    }
+  });
+
+  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  await wait(1400);
+
+  async function shot(name) {
+    const img = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(OUT, `${name}.png`), img.toPNG());
+  }
+
+  async function js(code) {
+    return win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+  }
+
+  const want = (k) => !ONLY || ONLY.split(',').includes(k);
+
+  for (const theme of THEMES) {
+    await js(`window.FB.applyTheme(${JSON.stringify(theme)}); return true;`);
+    await wait(300);
+
+    if (want('home')) {
+      await js(`
+        window.Store.navigate('home');
+        await window.Library.refresh();
+        return true;
+      `);
+      await wait(700);
+      await shot(`${theme}-01-home`);
+    }
+
+    if (want('all')) {
+      await js(`
+        window.Store.navigate('all');
+        await window.Library.refresh();
+        return true;
+      `);
+      await wait(600);
+      await shot(`${theme}-02-allbooks-grid`);
+    }
+
+    if (want('compact')) {
+      await js(`
+        window.Store.setLayout('compact');
+        window.Library.render();
+        return true;
+      `);
+      await wait(400);
+      await shot(`${theme}-03-compact`);
+    }
+
+    if (want('list')) {
+      await js(`
+        window.Store.setLayout('list');
+        window.Library.render();
+        return true;
+      `);
+      await wait(400);
+      await shot(`${theme}-04-list`);
+    }
+
+    if (want('detail')) {
+      await js(`
+        window.Store.setLayout('detail');
+        window.Library.render();
+        return true;
+      `);
+      await wait(400);
+      await shot(`${theme}-05-detail`);
+    }
+
+    if (want('inspector')) {
+      await js(`
+        window.Store.setLayout('grid');
+        window.Library.render();
+        const books = window.Store.state.books;
+        if (books.length) window.Store.select(books[0].id, true);
+        return true;
+      `);
+      await wait(700);
+      await shot(`${theme}-06-inspector`);
+    }
+
+    if (want('empty')) {
+      await js(`
+        window.Store.closeInspector();
+        window.Store.setFilter('favorites');
+        window.Library.render();
+        return true;
+      `);
+      await wait(400);
+      await shot(`${theme}-07-empty-filter`);
+      await js(`window.Store.setFilter('all'); return true;`);
+    }
+  }
+
+  // reader surfaces
+  if (want('reader')) {
+    await js(`window.FB.applyTheme('light'); window.Store.navigate('all'); await window.Library.refresh(); return true;`);
+    await wait(400);
+    const opened = await js(`
+      const books = window.Store.state.books;
+      if (!books.length) return false;
+      await window.Library.openBook(books[0]);
+      return true;
+    `);
+    if (opened) {
+      await wait(2600);
+      await shot('reader-01-open');
+
+      await js(`document.getElementById('readerNotesBtn').click(); return true;`);
+      await wait(700);
+      await shot('reader-02-panel');
+      await js(`document.getElementById('readerPanelClose').click(); return true;`);
+
+      await js(`document.getElementById('readerDisplayBtn').click(); return true;`);
+      await wait(400);
+      await shot('reader-03-display');
+      await js(`document.getElementById('readerDisplayBtn').click(); return true;`);
+
+      await js(`window.Reader.setPaper('sepia'); return true;`);
+      await wait(500);
+      await shot('reader-04-sepia');
+      await js(`window.Reader.setPaper('dark'); return true;`);
+      await wait(500);
+      await shot('reader-05-dark');
+      await js(`window.Reader.setPaper('light'); return true;`);
+
+      await js(`window.Reader.close(); return true;`);
+      await wait(400);
+    }
+  }
+
+  // settings and modal surfaces
+  if (want('settings')) {
+    await js(`window.FB.applyTheme('light'); window.Store.navigate('all'); await window.Library.refresh(); return true;`);
+    await wait(400);
+    await js(`window.Settings.open(); return true;`);
+    await wait(600);
+    await shot('settings-01-general');
+
+    const tabs = ['reading', 'library', 'shortcuts', 'storage'];
+    for (const t of tabs) {
+      await js(`document.querySelector('[data-stab="${t}"]').click(); return true;`);
+      await wait(400);
+      await shot(`settings-02-${t}`);
+      if (t === 'shortcuts') {
+        const mm = await js(`
+          const sheet = document.querySelector('.sheet');
+          const body = sheet.querySelector('.sheet__body');
+          const rows = body.querySelectorAll('.shortcut');
+          const last = rows[rows.length - 1];
+          return JSON.stringify({
+            rows: rows.length,
+            bodyClient: body.clientHeight,
+            bodyScroll: body.scrollHeight,
+            scrollable: body.scrollHeight > body.clientHeight,
+            sheetH: Math.round(sheet.getBoundingClientRect().height),
+            lastBottom: last ? Math.round(last.getBoundingClientRect().bottom) : null,
+            bodyBottom: Math.round(body.getBoundingClientRect().bottom)
+          });
+        `);
+        console.log('shortcuts:', mm);
+        const sc = await js(`
+          const body = document.querySelector('.sheet__body');
+          body.scrollTop = body.scrollHeight;
+          const rows = body.querySelectorAll('.shortcut');
+          const last = rows[rows.length - 1];
+          return JSON.stringify({
+            afterScrollLastBottom: Math.round(last.getBoundingClientRect().bottom),
+            bodyBottom: Math.round(body.getBoundingClientRect().bottom),
+            fullyReachable: last.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom + 1
+          });
+        `);
+        console.log('shortcuts-scroll:', sc);
+        await js(`document.querySelector('.sheet__body').scrollTop = 0; return true;`);
+      }
+    }
+    await js(`document.body.querySelector('.sheet__close, #settingsClose')?.click(); return true;`);
+    await wait(400);
+  }
+
+  // window-size checks at the smallest supported width
+  if (want('narrow')) {
+    win.setSize(900, 620);
+    await wait(500);
+    await js(`
+      window.FB.applyTheme('light');
+      window.Store.navigate('all');
+      await window.Library.refresh();
+      return true;
+    `);
+    await wait(600);
+    await shot('narrow-900x620');
+  }
+
+  if (errors.length) console.log(`\n${errors.length} renderer errors`);
+  else console.log('\nno renderer errors');
+
+  win.destroy();
+  app.quit();
+}
+
+app.whenReady().then(() =>
+  run().catch((err) => {
+    console.error(err);
+    app.quit();
+  })
+);

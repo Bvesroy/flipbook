@@ -16,7 +16,12 @@ CREATE TABLE IF NOT EXISTS books (
   format TEXT NOT NULL DEFAULT 'pdf',
   paginated_path TEXT,
   paginated_at TEXT,
-  series_index REAL
+  series_index REAL,
+  publisher TEXT,
+  published_at TEXT,
+  description TEXT,
+  is_favorite INTEGER NOT NULL DEFAULT 0,
+  genre TEXT
 );
 CREATE TABLE IF NOT EXISTS folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,13 +88,21 @@ const COLUMN_MAP = {
   format: 'format',
   paginatedPath: 'paginated_path',
   paginatedAt: 'paginated_at',
-  seriesIndex: 'series_index'
+  seriesIndex: 'series_index',
+  isFavorite: 'is_favorite',
+  publisher: 'publisher',
+  publishedAt: 'published_at',
+  description: 'description',
+  genre: 'genre'
 };
 
 const SORTS = {
   title: 'ORDER BY title COLLATE NOCASE ASC',
   created_at: 'ORDER BY created_at DESC',
-  size_bytes: 'ORDER BY size_bytes DESC'
+  size_bytes: 'ORDER BY size_bytes DESC',
+  last_opened_at: "ORDER BY (last_opened_at IS NULL), last_opened_at DESC, title COLLATE NOCASE ASC",
+  author: "ORDER BY (author IS NULL OR author = ''), author COLLATE NOCASE ASC, title COLLATE NOCASE ASC",
+  page_count: 'ORDER BY page_count DESC'
 };
 
 function migrate(db) {
@@ -108,6 +121,11 @@ function migrate(db) {
   addIfMissing('paginated_path', 'TEXT');
   addIfMissing('paginated_at', 'TEXT');
   addIfMissing('series_index', 'REAL');
+  addIfMissing('publisher', 'TEXT');
+  addIfMissing('published_at', 'TEXT');
+  addIfMissing('description', 'TEXT');
+  addIfMissing('genre', 'TEXT');
+  addIfMissing('is_favorite', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 function createStore(dbPath) {
@@ -141,8 +159,7 @@ function createStore(dbPath) {
   const insertTag = db.prepare('INSERT INTO tags (name) VALUES (?)');
   const insertBookTag = db.prepare('INSERT OR IGNORE INTO book_tags (book_id, tag_id) VALUES (?, ?)');
   const selectBookTags = db.prepare('SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = ? ORDER BY t.name COLLATE NOCASE');
-  const insertHistory = db.prepare('INSERT INTO reading_history (book_id, page, session_started_at) VALUES (?, ?, ?)');
-  const selectHistory = db.prepare(`
+  const insertHistory = db.prepare('INSERT INTO reading_history (book_id, page, session_started_at) VALUES (?, ?, ?)');  const selectHistory = db.prepare(`
     SELECT * FROM reading_history
     WHERE book_id = ?
     ORDER BY recorded_at DESC, id DESC
@@ -151,6 +168,23 @@ function createStore(dbPath) {
   const selectHistoryLatest = db.prepare(`
     SELECT * FROM reading_history WHERE book_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1
   `);
+
+  // Collections reuse the existing folders table, so nothing in the shape of the
+  // user's data changes: a collection is a named group of books, as before.
+  const selectCollectionCounts = db.prepare(`
+    SELECT folder_id, COUNT(*) AS count FROM books WHERE folder_id IS NOT NULL GROUP BY folder_id
+  `);
+  const selectInProgress = db.prepare(`
+    SELECT * FROM books
+    WHERE last_opened_at IS NOT NULL
+      AND (last_page IS NULL OR page_count IS NULL OR last_page < page_count)
+    ORDER BY last_opened_at DESC
+    LIMIT ?
+  `);
+  const selectFavorites = db.prepare(`
+    SELECT * FROM books WHERE is_favorite = 1 ORDER BY title COLLATE NOCASE ASC
+  `);
+  const selectAllBySort = db.prepare('SELECT * FROM books');
 
   return {
     addBook({ title, author = null, path, coverPath = null, pageCount = null, sizeBytes = null, folderId = null, format = 'pdf', seriesIndex = null, paginatedPath = null, paginatedAt = null }) {
@@ -187,13 +221,17 @@ function createStore(dbPath) {
       return selectBook.get(id);
     },
 
-    removeBook(id) {
-      return deleteBook.run(id).changes > 0;
+    /** Flip the favorite flag and report the value it now holds. */
+    toggleFavorite(id) {
+      const row = selectBook.get(id);
+      if (!row) return false;
+      const next = row.is_favorite ? 0 : 1;
+      db.prepare('UPDATE books SET is_favorite = ? WHERE id = ?').run(next, id);
+      return next === 1;
     },
 
-    addFolder(name, parentId = null) {
-      const info = insertFolder.run(name, parentId);
-      return Number(info.lastInsertRowid);
+    removeBook(id) {
+      return deleteBook.run(id).changes > 0;
     },
 
     listFolders() {
@@ -272,6 +310,86 @@ function createStore(dbPath) {
 
     listBookTags(bookId) {
       return selectBookTags.all(bookId).map((r) => r.name);
+    },
+
+    // ---------- collections ----------
+    addFolder(name, parentId = null) {
+      const info = insertFolder.run(name, parentId);
+      return Number(info.lastInsertRowid);
+    },
+
+    renameFolder(id, name) {
+      return db.prepare('UPDATE folders SET name = ? WHERE id = ?').run(name, id).changes > 0;
+    },
+
+    deleteFolder(id) {
+      // Books survive; they simply stop belonging to the collection.
+      db.prepare('UPDATE books SET folder_id = NULL WHERE folder_id = ?').run(id);
+      return db.prepare('DELETE FROM folders WHERE id = ?').run(id).changes > 0;
+    },
+
+    listFoldersWithCounts() {
+      const counts = new Map(selectCollectionCounts.all().map((r) => [r.folder_id, r.count]));
+      return selectFolders.all().map((f) => ({ ...f, count: counts.get(f.id) || 0 }));
+    },
+
+    setBookFolders(bookId, folderId) {
+      return db.prepare('UPDATE books SET folder_id = ? WHERE id = ?').run(folderId, bookId).changes > 0;
+    },
+
+    // ---------- home / browsing ----------
+    listInProgress(limit = 12) {
+      return selectInProgress.all(limit);
+    },
+
+    listFavorites() {
+      return selectFavorites.all();
+    },
+
+    listAll({ sort = 'created_at' } = {}) {
+      const orderBy = SORTS[sort] || SORTS.created_at;
+      return db.prepare(`SELECT * FROM books ${orderBy}`).all();
+    },
+
+    /**
+     * Full-library search across the fields a person would actually type:
+     * title, author, publisher, genre, description and the stored file name.
+     */
+    search(query = '', { limit = 200 } = {}) {
+      const q = String(query || '').trim();
+      if (!q) return db.prepare('SELECT * FROM books ORDER BY title COLLATE NOCASE').all();
+      const like = `%${q.replace(/[%_]/g, (m) => '\\' + m)}%`;
+      return db.prepare(`
+        SELECT * FROM books
+        WHERE title LIKE @like ESCAPE '\\'
+           OR IFNULL(author, '') LIKE @like ESCAPE '\\'
+           OR IFNULL(publisher, '') LIKE @like ESCAPE '\\'
+           OR IFNULL(genre, '') LIKE @like ESCAPE '\\'
+           OR IFNULL(description, '') LIKE @like ESCAPE '\\'
+           OR path LIKE @like ESCAPE '\\'
+        ORDER BY
+          CASE WHEN title LIKE @like ESCAPE '\\' THEN 0 ELSE 1 END,
+          title COLLATE NOCASE
+        LIMIT @limit
+      `).all({ like, limit });
+    },
+
+    /** Progress through a book, 0..1, from the resume point or last page. */
+    progressFor(row) {
+      const total = row.page_count || 0;
+      if (!total) return 0;
+      const latest = selectHistoryLatest.get(row.id);
+      const page = latest ? latest.page : row.last_page;
+      if (!page) return 0;
+      return Math.max(0, Math.min(1, page / total));
+    },
+
+    totals() {
+      const r = db.prepare(`
+        SELECT COUNT(*) AS books, IFNULL(SUM(size_bytes), 0) AS bytes, IFNULL(SUM(page_count), 0) AS pages
+        FROM books
+      `).get();
+      return r;
     }
   };
 }

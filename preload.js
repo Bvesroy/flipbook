@@ -1,7 +1,16 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+// Menu commands the main process can push into the renderer.
+const MENU_CHANNELS = ['menu:settings', 'menu:import', 'menu:importFolder', 'menu:newCollection', 'menu:view',
+  'menu:toggleSidebar', 'menu:toggleInspector', 'menu:search', 'menu:openSelected', 'menu:toggleFavorite',
+  'menu:nextPage', 'menu:prevPage', 'menu:addBookmark', 'menu:editPages'];
+
 contextBridge.exposeInMainWorld('flipbook', {
+  platform: process.platform,
   ping: () => ipcRenderer.invoke('ping'),
   getAppPath: () => ipcRenderer.invoke('getAppPath'),
+
+  // library
   listBooks: (opts) => ipcRenderer.invoke('books:list', opts || {}),
   importBooks: () => ipcRenderer.invoke('books:import'),
   importFolder: () => ipcRenderer.invoke('books:importFolder'),
@@ -12,20 +21,40 @@ contextBridge.exposeInMainWorld('flipbook', {
   removeBook: (id) => ipcRenderer.invoke('books:remove', id),
   recentBooks: () => ipcRenderer.invoke('books:recent'),
   listFolders: () => ipcRenderer.invoke('folders:list'),
+  updateBook: (id, patch) => ipcRenderer.invoke('books:update', id, patch),
+  toggleFavorite: (id) => ipcRenderer.invoke('books:toggleFavorite', id),
+  createFolder: (name) => ipcRenderer.invoke('folders:create', name),
+  renameFolder: (id, name) => ipcRenderer.invoke('folders:rename', id, name),
+  deleteFolder: (id) => ipcRenderer.invoke('folders:delete', id),
+  assignCollection: (bookId, folderId) => ipcRenderer.invoke('folders:assign', bookId, folderId),
+  collectionBooks: (id, opts) => ipcRenderer.invoke('folders:books', id, opts || {}),
+
+  // home / browsing / search
+  libraryHome: () => ipcRenderer.invoke('library:home'),
+  libraryAll: (opts) => ipcRenderer.invoke('library:all', opts || {}),
+  librarySearch: (query, opts) => ipcRenderer.invoke('library:search', query, opts || {}),
+  libraryFavorites: () => ipcRenderer.invoke('library:favorites'),
+  libraryInProgress: (limit) => ipcRenderer.invoke('library:inProgress', limit),
+
+  // reading
   openBook: (id) => ipcRenderer.invoke('books:open', id),
   saveProgress: (id, page, sessionStartedAt) => ipcRenderer.invoke('books:saveProgress', id, page, sessionStartedAt),
   readingHistory: (id, limit) => ipcRenderer.invoke('books:readingHistory', id, limit),
   resumePoint: (id) => ipcRenderer.invoke('books:resumePoint', id),
   readFile: (id) => ipcRenderer.invoke('books:readFile', id),
+
+  // bookmarks / notes
   addBookmark: (bookId, page, label) => ipcRenderer.invoke('bookmarks:add', bookId, page, label),
   listBookmarks: (bookId) => ipcRenderer.invoke('bookmarks:list', bookId),
   removeBookmark: (id) => ipcRenderer.invoke('bookmarks:remove', id),
   listNotes: (bookId) => ipcRenderer.invoke('notes:list', bookId),
   addNote: (bookId, page, content) => ipcRenderer.invoke('notes:add', bookId, page, content),
+
   annotations: {
     load: (bookId) => ipcRenderer.invoke('annotations:load', bookId),
     save: (bookId, list) => ipcRenderer.invoke('annotations:save', bookId, list)
   },
+
   editor: {
     open: (id) => ipcRenderer.invoke('editor:open', id),
     listPages: (id) => ipcRenderer.invoke('editor:listPages', id),
@@ -35,5 +64,17 @@ contextBridge.exposeInMainWorld('flipbook', {
     extract: (id, pages) => ipcRenderer.invoke('editor:extract', id, pages),
     merge: (id, otherId) => ipcRenderer.invoke('editor:merge', id, otherId),
     backup: (id) => ipcRenderer.invoke('editor:backup', id)
-  }
+  },
+
+  // menu bridge
+  onMenu: (handler) => {
+    for (const ch of MENU_CHANNELS) {
+      ipcRenderer.on(ch, (_e, payload) => handler(ch.replace('menu:', ''), payload));
+    }
+  },
+  // main -> renderer notification that the window entered/left full screen
+  onFullScreen: (handler) => {
+    ipcRenderer.on('window:fullscreen', (_e, isFull) => handler(!!isFull));
+  },
+  windowControl: (action) => ipcRenderer.invoke('window:control', action)
 });

@@ -1,440 +1,665 @@
-pdfjsLib.GlobalWorkerOptions.workerSrc='vendor/pdf.worker.min.js';
+/* ============================================================================
+   Reader. Page-flip rendering, progress, resume, bookmarks, annotations and
+   full-screen chrome behaviour all preserved from the previous implementation;
+   what changed is the surface, the chrome and the keyboard model.
+   ========================================================================== */
+(() => {
+  const { $, toast, showLoading, setLoadingProgress, hideLoading, formatPages } = window.FB;
 
-let PDF=null,total=0,flip=null,aspect=1;
-let muted=false,audioCtx=null,dmMode=parseInt(localStorage.getItem('flipbookDM')||'0');
-const $=id=>document.getElementById(id);
-const US=$('us'),VW=$('vw'),LD=$('ld'),LT=$('lt'),PF=$('pf');
-const PI=$('pi'),TP=$('tp'),BB=$('bb');
-// BE is reassigned in closeReader because page-flip removes the container.
-let BE=$('book');
+  const reader = $('reader');
+  const stage = $('readerStage');
+  const titleEl = $('readerTitle');
+  const pageInput = $('readerPage');
+  const totalEl = $('readerTotal');
+  const scrub = $('readerScrub');
 
-function playFlipSound(){
-  if(muted)return;
-  try{
-    if(!audioCtx)audioCtx=new(window.AudioContext||window.webkitAudioContext)();
-    const d=audioCtx.createBuffer(1,audioCtx.sampleRate*0.12,audioCtx.sampleRate);
-    const b=d.getChannelData(0);
-    for(let i=0;i<b.length;i++)b[i]=(Math.random()*2-1)*Math.exp(-i/(audioCtx.sampleRate*0.02));
-    const s=audioCtx.createBufferSource();
-    s.buffer=d;
-    const f=audioCtx.createBiquadFilter();
-    f.type='bandpass';f.frequency.value=800;f.Q.value=0.5;
-    const g=audioCtx.createGain();
-    g.gain.value=0.3;
-    s.connect(f).connect(g).connect(audioCtx.destination);
-    s.start();
-  }catch(e){}
-}
+  let PDF = null;
+  let total = 0;
+  let flip = null;
+  let aspect = 1;
+  let BE = $('book');
 
-function setDMMode(mode){
-  dmMode=mode;
-  VW.classList.remove('dm-invert','dm-charcoal');
-  if(mode===1)VW.classList.add('dm-invert');
-  if(mode===2)VW.classList.add('dm-charcoal');
-  $('dmBtn').textContent=mode===0?'☀️':mode===1?'🌙':'🌘';
-  localStorage.setItem('flipbookDM',String(mode));
-}
+  let currentBookId = null;
+  let currentBook = null;
+  let saveTimer = null;
+  let pendingPage = null;
+  let sessionStartedAt = null;
+  let lastSavedPage = null;
 
-$('muteBtn').addEventListener('click',()=>{
-  muted=!muted;
-  $('muteBtn').textContent=muted?'🔇':'🔊';
-});
-$('dmBtn').addEventListener('click',()=>setDMMode((dmMode+1)%3));
+  let soundOn = localStorage.getItem('flipbook.pageSound') !== 'false';
+  let currentPaper = localStorage.getItem('flipbook.paper') || 'light';
+  let zoomPct = Number(localStorage.getItem('flipbook.readingZoom') || 100);
+  let audioCtx = null;
 
-if(dmMode)setDMMode(dmMode);
-else if(window.matchMedia('(prefers-color-scheme:dark)').matches)setDMMode(1);
+  // ------------------------------- sound ----------------------------------
 
-document.addEventListener('dragover',e=>e.preventDefault());
-document.addEventListener('drop',e=>{e.preventDefault();
-  if(VW.style.display!=='flex')return;
-  const f=e.dataTransfer.files[0];if(f&&f.type==='application/pdf')loadPDF(f).catch(()=>{})});
-$('dz').addEventListener('click',()=>$('fi').click());
-$('fi').addEventListener('change',e=>{if(e.target.files[0])loadPDF(e.target.files[0]).catch(()=>{})});
-$('dz').addEventListener('dragover',e=>{e.preventDefault();$('dz').classList.add('drag-over')});
-$('dz').addEventListener('dragleave',()=>$('dz').classList.remove('drag-over'));
-$('dz').addEventListener('drop',e=>{e.preventDefault();$('dz').classList.remove('drag-over');
-  const f=e.dataTransfer.files[0];if(f&&f.type==='application/pdf')loadPDF(f).catch(()=>{})});
-
-async function loadPDF(file){
-  const buf=await file.arrayBuffer();
-  return renderPDF(buf,{title:file.name});
-}
-
-async function loadBook(bookId){
-  const book=await window.flipbook.openBook(bookId);
-  if(!book)throw new Error('Book not found');
-  const buf=await window.flipbook.readFile(book.id);
-  return renderPDF(buf,book);
-}
-
-let currentBookId=null,saveTimer=null,pendingPage=null;
-let sessionStartedAt=null,lastSavedPage=null;
-
-function queueProgressSave(page){
-  if(currentBookId==null)return;
-  pendingPage=page;
-  clearTimeout(saveTimer);
-  saveTimer=setTimeout(()=>{
-    if(currentBookId!=null&&pendingPage!=null)flushProgressSave();
-  },1200);
-}
-
-function flushProgressSave(){
-  if(saveTimer){clearTimeout(saveTimer);saveTimer=null}
-  if(currentBookId!=null&&pendingPage!=null){
-    if(pendingPage!==lastSavedPage){
-      lastSavedPage=pendingPage;
-      window.flipbook.saveProgress(currentBookId,pendingPage,sessionStartedAt||undefined).catch(()=>{});
+  function playFlipSound() {
+    if (!soundOn) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const d = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.12, audioCtx.sampleRate);
+      const b = d.getChannelData(0);
+      for (let i = 0; i < b.length; i++) b[i] = (Math.random() * 2 - 1) * Math.exp(-i / (audioCtx.sampleRate * 0.02));
+      const s = audioCtx.createBufferSource();
+      s.buffer = d;
+      const f = audioCtx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 800;
+      f.Q.value = 0.5;
+      const g = audioCtx.createGain();
+      g.gain.value = 0.28;
+      s.connect(f).connect(g).connect(audioCtx.destination);
+      s.start();
+    } catch (err) {
+      /* audio unavailable: reading continues silently */
     }
   }
-  pendingPage=null;
-}
 
-async function renderPDF(buf,book){
-  currentBookId=book&&book.id!=null?book.id:null;
-  sessionStartedAt=new Date().toISOString();
-  lastSavedPage=null;
-  PF.style.width='0%';LD.classList.add('act');LT.textContent='Loading PDF...';
-  try{
-    if(flip){try{flip.destroy()}catch(e){}flip=null}
-    // page-flip's destroy() removes the container; make sure we have a live one.
-    BE=document.getElementById('book');
-    if(!BE){
-      BE=document.createElement('div');
-      BE.id='book';
-      const bc=document.getElementById('bc');
-      if(bc)bc.appendChild(BE);
+  // ------------------------------- paper ----------------------------------
+
+  function setPaper(paper) {
+    currentPaper = paper;
+    localStorage.setItem('flipbook.paper', paper);
+    reader.dataset.paper = paper;
+    document.querySelectorAll('.papertype').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.paper === paper);
+    });
+  }
+
+  function setZoom(pct) {
+    zoomPct = pct;
+    localStorage.setItem('flipbook.readingZoom', String(pct));
+    if (flip) refit();
+  }
+
+  function setSound(on) {
+    soundOn = on;
+    localStorage.setItem('flipbook.pageSound', String(on));
+    const btn = $('readerAudioBtn');
+    if (btn) {
+      btn.classList.toggle('is-active', !on);
+      btn.title = on ? 'Page Turn Sound On' : 'Page Turn Sound Off';
     }
-    BE.innerHTML='';
+  }
 
-    PDF=await pdfjsLib.getDocument({data:buf}).promise;
-    total=PDF.numPages;
-    TP.textContent=`/ ${total}`;PI.max=total;PI.value=1;
+  // ---------------------------- progress saving ---------------------------
 
-    const pg1=await PDF.getPage(1);
-    const vp1=pg1.getViewport({scale:1});
-    aspect=vp1.height/vp1.width;
+  function queueProgressSave(page) {
+    if (currentBookId == null) return;
+    pendingPage = page;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (currentBookId != null && pendingPage != null) flushProgressSave();
+    }, 1200);
+  }
 
-    // Render at (roughly) the on-screen size, not a fixed 2.5x. During a page
-    // flip the pages are composited as CSS-clipped transforms, so oversized
-    // canvases are re-rasterised at texture size every frame — that is what
-    // made turns stall on longer documents. Still oversample for HiDPI.
-    const dpr=Math.min(window.devicePixelRatio||1,2);
-    const targetCssWidth=Math.max(480,Math.min(900,Math.round(window.innerWidth*0.45)));
-    const renderScale=Math.min(2.2,Math.max(1.35,(targetCssWidth*dpr)/Math.max(1,vp1.width)));
-    const pageEls=[];
-    for(let i=0;i<total;i++){
-      PF.style.width=`${((i+1)/total)*100}%`;
-      if(i%5===0)LT.textContent=`Rendering ${i+1} of ${total}...`;
-      await new Promise(r=>setTimeout(r,0));
-      const pg=await PDF.getPage(i+1);
-      const vp=pg.getViewport({scale:renderScale});
-      const c=document.createElement('canvas');
-      c.width=Math.round(vp.width);c.height=Math.round(vp.height);
-      await pg.render({canvasContext:c.getContext('2d',{alpha:false}),viewport:vp}).promise;
+  function flushProgressSave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (currentBookId != null && pendingPage != null) {
+      if (pendingPage !== lastSavedPage) {
+        lastSavedPage = pendingPage;
+        window.flipbook.saveProgress(currentBookId, pendingPage, sessionStartedAt || undefined).catch(() => {});
+      }
+    }
+    pendingPage = null;
+  }
+
+  // ------------------------------ navigation ------------------------------
+
+  function goToPage(zeroBased) {
+    if (!flip) return;
+    const idx = Math.max(0, Math.min(zeroBased, total - 1));
+    if (typeof flip.flipToPage === 'function') flip.flipToPage(idx);
+    else if (typeof flip.flip === 'function') flip.flip(idx);
+    else if (typeof flip.turnToPage === 'function') flip.turnToPage(idx);
+  }
+
+  function goToPageNumber(page) {
+    if (!flip) return;
+    const p = Math.max(1, Math.min(parseInt(page, 10) || 1, total));
+    goToPage(p - 1);
+  }
+
+  function syncPageUI() {
+    if (!flip) return;
+    const idx = flip.getCurrentPageIndex();
+    const page = Math.min(idx + 1, total);
+    if (pageInput.value !== String(page)) pageInput.value = String(page);
+    if (scrub && scrub.max !== String(total)) scrub.max = String(total);
+    if (scrub) scrub.value = String(page);
+    if (currentBookId != null) queueProgressSave(page);
+  }
+
+  // ------------------------------- loading --------------------------------
+
+  async function openBook(bookId) {
+    reader.hidden = false;
+    showLoading('Opening book…');
+    try {
+      const book = await window.flipbook.openBook(bookId);
+      if (!book) throw new Error('Book not found');
+      currentBook = book;
+      currentBookId = book.id;
+      titleEl.textContent = book.title || 'Untitled';
+      const buf = await window.flipbook.readFile(book.id);
+      await renderPDF(buf, book);
+      hideLoading();
+      return true;
+    } catch (err) {
+      hideLoading();
+      close();
+      toast('Could not open that book: ' + err.message, { kind: 'error' });
+      return false;
+    }
+  }
+
+  /** Pick a render scale from the on-screen size. Oversized canvases are
+   *  re-rasterised every frame during a flip, which is what stalls page turns
+   *  on long documents. */
+  function renderScaleFor(viewport) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetCssWidth = Math.max(420, Math.min(900, Math.round(window.innerWidth * 0.45)));
+    return Math.min(2.2, Math.max(1.2, (targetCssWidth * dpr * (zoomPct / 100)) / Math.max(1, viewport.width)));
+  }
+
+  async function renderPDF(buf, book) {
+    sessionStartedAt = new Date().toISOString();
+    lastSavedPage = null;
+
+    if (flip) {
+      try {
+        flip.destroy();
+      } catch (err) {
+        /* already gone */
+      }
+      flip = null;
+    }
+
+    // page-flip's destroy() removes the container; recreate it if needed.
+    BE = document.getElementById('book');
+    if (!BE) {
+      BE = document.createElement('div');
+      BE.id = 'book';
+      BE.className = 'reader__book';
+      stage.appendChild(BE);
+    }
+    BE.innerHTML = '';
+
+    PDF = await pdfjsLib.getDocument({ data: buf }).promise;
+    total = PDF.numPages;
+    totalEl.textContent = `/ ${total}`;
+    pageInput.max = total;
+    pageInput.value = '1';
+    scrub.max = String(total);
+    scrub.value = '1';
+
+    const pg1 = await PDF.getPage(1);
+    const vp1 = pg1.getViewport({ scale: 1 });
+    aspect = vp1.height / vp1.width;
+
+    const renderScale = renderScaleFor(vp1);
+    const pageEls = [];
+
+    for (let i = 0; i < total; i++) {
+      setLoadingProgress((i + 1) / total, `Rendering ${i + 1} of ${total}…`);
+      await new Promise((r) => setTimeout(r, 0));
+      const pg = await PDF.getPage(i + 1);
+      const vp = pg.getViewport({ scale: renderScale });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      await pg.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise;
       pg.cleanup();
-      const div=document.createElement('div');
-      div.className='page';
-      if(i===0||i===total-1)div.dataset.density='hard';
+      const div = document.createElement('div');
+      div.className = 'page';
+      if (i === 0 || i === total - 1) div.dataset.density = 'hard';
       div.appendChild(c);
       BE.appendChild(div);
       pageEls.push(div);
     }
 
-    LT.textContent='Building flipbook...';await new Promise(r=>setTimeout(r,50));
+    setLoadingProgress(1, 'Building the book…');
+    await new Promise((r) => setTimeout(r, 40));
 
-    US.style.display='none';
-    VW.style.display='flex';
+    const rect = BE.getBoundingClientRect();
+    let bw = rect.width - 16;
+    let bh = rect.height;
+    if (bh / aspect > bw) bh = bw * aspect;
+    else bw = bh / aspect;
 
-    const rect=BE.getBoundingClientRect();
-    let bw=rect.width-20,bh=rect.height;
-    const r=aspect;
-    if(bh/r>bw)bh=bw*r;
-    else bw=bh/r;
-
-    flip=new St.PageFlip(BE,{
-      width:bw,height:bh,
-      size:'stretch',
-      drawShadow:true,
-      flippingTime:500,
-      startPage:0,
-      showCover:false,
-      swipeDistance:20,
-      clickEvent:true,
-      disableFlipByClick:false,
-      mobileScrollSupport:true,
-      usePortrait:false,
-      maxShadowOpacity:0.7,
-      minFlipWidth:40
+    flip = new St.PageFlip(BE, {
+      width: Math.max(200, bw),
+      height: Math.max(200, bh),
+      size: 'stretch',
+      drawShadow: true,
+      flippingTime: 500,
+      startPage: 0,
+      showCover: false,
+      swipeDistance: 20,
+      clickEvent: true,
+      disableFlipByClick: false,
+      mobileScrollSupport: true,
+      usePortrait: false,
+      maxShadowOpacity: 0.7,
+      minFlipWidth: 40
     });
 
     flip.loadFromHTML(BE.querySelectorAll('.page'));
 
-    let lastUI=null;
-    function syncPageUI(markDotsOnly=false){
-      if(!flip)return;
-      const p=flip.getCurrentPageIndex();
-      if(p===lastUI)return;
-      lastUI=p;
-      if(PI.value!==String(Math.min(p+1,total)))PI.value=Math.min(p+1,total);
-      updateDots(p);
-      if(currentBookId!=null)queueProgressSave(p+1);
-    }
-
-    flip.on('flip',()=>{
+    flip.on('flip', () => {
       playFlipSound();
       syncPageUI();
     });
+    flip.on('changeState', () => syncPageUI());
 
-    flip.on('changeState',()=>syncPageUI());
-
-    // Resume where reading stopped last time. book.resumePage comes from the
-    // reading_history log, falling back to books.last_page on the main side.
-    const resumePage=(book&&(book.resumePage||book.lastPage))||1;
-    if(resumePage>1){
-      const target=Math.min(resumePage,total);
-      setTimeout(()=>{
-        if(!flip)return;
-        goToPage(target-1);
-        LT.textContent=`Resumed at page ${target}`;
-        window.showToast&&window.showToast(`Resumed at page ${target}`);
-      },80);
+    // Resume where reading stopped last time.
+    const resumePage = (book && (book.resumePage || book.lastPage)) || 1;
+    if (resumePage > 1) {
+      const target = Math.min(resumePage, total);
+      setTimeout(() => {
+        if (!flip) return;
+        goToPage(target - 1);
+        toast(`Resumed at page ${target}`);
+      }, 80);
     }
 
-    LD.classList.remove('act');
-    dots();
-    if (currentBookId != null && window.Annotations && window.Annotations.open) {
+    syncPageUI();
+
+    if (window.Annotations && window.Annotations.open) {
       window.Annotations.open(currentBookId, pageEls);
-    } else if (window.Annotations && window.Annotations.align) {
-      window.Annotations.align();
     }
-  }catch(err){
-    LD.classList.remove('act');
-    window.showToast('Error: '+err.message);
-    console.error(err);
-    throw err;
   }
-}
 
-window.openReader=async function(bookId){
-  VW.style.display='flex';
-  try{
-    await loadBook(bookId);
-    if(typeof window.ReaderPanel==='object'&&window.ReaderPanel.open)window.ReaderPanel.open(bookId);
-    return true;
-  }catch(err){
-    VW.style.display='none';
-    return false;
+  // -------------------------------- close ---------------------------------
+
+  function close() {
+    flushProgressSave();
+    if (window.Annotations && window.Annotations.close) window.Annotations.close();
+    if (flip) {
+      try {
+        flip.destroy();
+      } catch (err) {
+        /* already gone */
+      }
+      flip = null;
+    }
+    const old = document.getElementById('book');
+    if (old) old.innerHTML = '';
+    else {
+      const fresh = document.createElement('div');
+      fresh.id = 'book';
+      fresh.className = 'reader__book';
+      stage.appendChild(fresh);
+    }
+    BE = document.getElementById('book');
+    total = 0;
+    PDF = null;
+    aspect = 1;
+    currentBookId = null;
+    currentBook = null;
+    reader.hidden = true;
+    reader.classList.remove('is-full', 'edge-top', 'edge-bottom', 'annotate');
+    $('readerPanel').classList.remove('is-open');
+    $('readerDisplayPop').hidden = true;
+    $('findBar').hidden = true;
+    if (window.Reader && window.Reader.resetPanel) window.Reader.resetPanel();
+    if (window.Library && window.Library.refresh) window.Library.refresh();
   }
-};
 
-window.closeReader=function(){
-  flushProgressSave();
-  if(window.Annotations&&window.Annotations.close)window.Annotations.close();
-  // St.PageFlip's destroy() removes the flip container element itself, so the
-  // #book node has to be recreated afterwards or the reader can never open a
-  // second book. Reset BE to the live node each time.
-  if(flip){try{flip.destroy()}catch(e){}flip=null}
-  const oldBook=document.getElementById('book');
-  if(oldBook){
-    oldBook.innerHTML='';
-  }else{
-    const fresh=document.createElement('div');
-    fresh.id='book';
-    const bc=document.getElementById('bc');
-    if(bc)bc.appendChild(fresh);
+  // ------------------------------- refitting ------------------------------
+
+  function refit() {
+    if (!flip) return;
+    const rect = BE.getBoundingClientRect();
+    let bw = rect.width - 16;
+    let bh = rect.height;
+    if (bh / aspect > bw) bh = bw * aspect;
+    else bw = bh / aspect;
+    if (bw > 0 && bh > 0) flip.update({ width: bw, height: bh });
   }
-  BE=document.getElementById('book');
-  total=0;PDF=null;aspect=1;
-  if(BB)BB.innerHTML='';
-  dotEls=[];dotsForTotal=-1;
-  currentBookId=null;
-  if(typeof window.ReaderPanel==='object'&&window.ReaderPanel.close)window.ReaderPanel.close();
-  if(typeof window.refreshLibrary==='function')window.refreshLibrary();
-  const libEl=document.getElementById('lib');
-  if(libEl)libEl.style.display='flex';
-  VW.style.display='none';
-};
 
-window.readerPage=function(){
-  return flip?flip.getCurrentPageIndex()+1:1;
-};
-
-// Page navigation shim. The bundled page-flip build exposes `flip(page)`;
-// other builds ship `flipToPage`. Resume, the dots, the page input and
-// Home/End all route through here so they work either way.
-function goToPage(zeroBasedIndex){
-  if(!flip)return;
-  const idx=Math.max(0,Math.min(zeroBasedIndex,total-1));
-  if(typeof flip.flipToPage==='function')flip.flipToPage(idx);
-  else if(typeof flip.flip==='function')flip.flip(idx);
-  else if(typeof flip.turnToPage==='function')flip.turnToPage(idx);
-}
-
-window.readerGoTo=function(page){
-  if(!flip)return;
-  const p=Math.max(1,Math.min(parseInt(page)||1,total));
-  goToPage(p-1);
-};
-
-$('backBtn').addEventListener('click',()=>window.closeReader());
-
-// Build the progress dots once per book, then only move the active class.
-// Rebuilding innerHTML on every flip tick forced a full layout during the
-// animation, which is what made page turns stutter.
-let dotEls=[];
-let dotsForTotal=-1;
-
-function buildDots(){
-  if(dotsForTotal===total)return;
-  dotsForTotal=total;
-  const n=Math.ceil(total/2);
-  if(n>120){
-    // Long books: a dot per spread becomes noise and costs layout. Hide them.
-    BB.innerHTML='';
-    dotEls=[];
-    return;
-  }
-  const frag=document.createDocumentFragment();
-  dotEls=[];
-  for(let i=0;i<n;i++){
-    const b=document.createElement('button');
-    b.className='td';
-    b.dataset.i=String(i);
-    frag.appendChild(b);
-    dotEls.push(b);
-  }
-  BB.innerHTML='';
-  BB.appendChild(frag);
-}
-
-BB.addEventListener('click',e=>{
-  const t=e.target.closest('.td');
-  if(!t||!flip)return;
-  goToPage(parseInt(t.dataset.i)*2);
-});
-
-function updateDots(idx){
-  buildDots();
-  if(!dotEls.length)return;
-  const cur=Math.floor(idx/2);
-  for(let i=0;i<dotEls.length;i++){
-    const on=i===cur;
-    if(dotEls[i].classList.contains('act')!==on)dotEls[i].classList.toggle('act',on);
-  }
-}
-
-function dots(){
-  if(!flip)return;
-  updateDots(flip.getCurrentPageIndex());
-}
-
-$('prevBtn').addEventListener('click',()=>flip&&flip.flipPrev());
-$('nextBtn').addEventListener('click',()=>flip&&flip.flipNext());
-$('navPrev').addEventListener('click',()=>flip&&flip.flipPrev());
-$('navNext').addEventListener('click',()=>flip&&flip.flipNext());
-$('uploadBtn').addEventListener('click',()=>$('fi').click());
-$('fitBtn').addEventListener('click',()=>{
-  if(!flip)return;
-  refit();
-});
-
-PI.addEventListener('change',()=>{
-  if(!flip)return;
-  const v=parseInt(PI.value);
-  if(!isNaN(v)&&v>=1&&v<=total)goToPage(v-1);
-});
-PI.addEventListener('focus',()=>PI.select());
-
-document.addEventListener('keydown',e=>{
-  if(VW.style.display==='none'||e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||!flip)return;
-  switch(e.key){
-    case'ArrowRight':case'ArrowDown':e.preventDefault();flip.flipNext();break;
-    case'ArrowLeft':case'ArrowUp':e.preventDefault();flip.flipPrev();break;
-    case'Home':e.preventDefault();goToPage(0);break;
-    case'End':e.preventDefault();goToPage(total-1);break;
-    case'f':fs();break;
-    case'Escape':if(document.fullscreenElement)document.exitFullscreen();break;
-  }
-});
-
-function fs(){
-  if(!document.fullscreenElement)document.documentElement.requestFullscreen().catch(()=>{});
-  else document.exitFullscreen().catch(()=>{});
-}
-$('fsBtn').addEventListener('click',fs);
-
-// Refit the flipbook whenever the available viewport changes (entering or
-// leaving fullscreen, window resize). Fullscreen reclaims the 52px top bar,
-// so without this the pages stayed at their windowed size.
-function refit(){
-  if(!flip)return;
-  const rect=BE.getBoundingClientRect();
-  let bw=rect.width-20,bh=rect.height;
-  if(bh/aspect>bw)bh=bw*aspect;
-  else bw=bh/aspect;
-  if(bw>0&&bh>0)flip.update({width:bw,height:bh});
-}
-
-document.addEventListener('fullscreenchange',()=>{
-  const on=!!document.fullscreenElement;
-  VW.classList.toggle('fs',on);
-  VW.classList.remove('edge-top','edge-bottom');
-  // Let the layout settle (padding removal) before refitting.
-  requestAnimationFrame(()=>{refit();setTimeout(refit,80)});
-  if(window.Annotations&&window.Annotations.align){
-    setTimeout(()=>window.Annotations.align(),120);
-  }
-});
-
-// Edge-triggered chrome reveal. The whole viewport no longer reacts to hover,
-// so toolbars stay hidden while reading and only appear from the top or bottom
-// edge band.
-let edgeTimer=null;
-VW.addEventListener('mousemove',e=>{
-  if(!VW.classList.contains('fs'))return;
-  const h=window.innerHeight;
-  const band=Math.max(48,Math.round(h*0.07));
-  const top=e.clientY<=band;
-  const bottom=e.clientY>=h-band;
-  const on=top||bottom;
-  if(on){
-    if(edgeTimer){clearTimeout(edgeTimer);edgeTimer=null}
-    VW.classList.toggle('edge-top',top);
-    VW.classList.toggle('edge-bottom',bottom);
-  }else if(!edgeTimer){
-    // Hide after a short grace period so moving along the bar does not flicker.
-    edgeTimer=setTimeout(()=>{
-      edgeTimer=null;
-      if(VW.classList.contains('fs'))VW.classList.remove('edge-top','edge-bottom');
-    },900);
-  }
-});
-
-// Keep the chrome open while the pointer is actually on it.
-['tb','bb'].forEach(id=>{
-  const el=$(id);
-  if(!el)return;
-  el.addEventListener('mouseenter',()=>{
-    if(edgeTimer){clearTimeout(edgeTimer);edgeTimer=null}
-    if(!VW.classList.contains('fs'))return;
-    VW.classList.toggle('edge-top',id==='tb');
-    VW.classList.toggle('edge-bottom',id==='bb');
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!flip) return;
+      refit();
+      if (window.Annotations && window.Annotations.align) window.Annotations.align();
+    }, 200);
   });
-});
 
-let rt;
-window.addEventListener('resize',()=>{
-  clearTimeout(rt);rt=setTimeout(()=>{
-    if(!flip)return;
-    refit();
-    if(window.Annotations&&window.Annotations.align)window.Annotations.align();
-  },200);
-});
+  // ------------------------------ full screen -----------------------------
 
-console.log('FlipBook ready — drop a PDF');
+  async function toggleFull() {
+    if (window.flipbook && window.flipbook.windowControl) {
+      await window.flipbook.windowControl('fullscreen');
+    }
+  }
 
-// Never lose the last position: flush the pending history write when the
-// window is closing.
-window.addEventListener('beforeunload',()=>{flushProgressSave()});
-window.addEventListener('blur',()=>{flushProgressSave()});
+  function onFullScreenChange(isFull) {
+    reader.classList.toggle('is-full', isFull);
+    reader.classList.remove('edge-top', 'edge-bottom');
+    requestAnimationFrame(() => {
+      refit();
+      setTimeout(refit, 80);
+    });
+    if (window.Annotations && window.Annotations.align) {
+      setTimeout(() => window.Annotations.align(), 120);
+    }
+  }
+
+  // Main process sends this on window enter/leave-full-screen.
+  window.addEventListener('flipbook:fullscreen', (e) => onFullScreenChange(!!e.detail));
+
+  // Edge-reveal chrome. Only the top and bottom bands wake the toolbars, so
+  // reading stays undisturbed until it is wanted.
+  let edgeTimer = null;
+  reader.addEventListener('mousemove', (e) => {
+    if (!reader.classList.contains('is-full')) return;
+    const h = window.innerHeight;
+    const band = Math.max(48, Math.round(h * 0.07));
+    const top = e.clientY <= band;
+    const bottom = e.clientY >= h - band;
+    if (top || bottom) {
+      if (edgeTimer) {
+        clearTimeout(edgeTimer);
+        edgeTimer = null;
+      }
+      reader.classList.toggle('edge-top', top);
+      reader.classList.toggle('edge-bottom', bottom);
+    } else if (!edgeTimer) {
+      edgeTimer = setTimeout(() => {
+        edgeTimer = null;
+        if (reader.classList.contains('is-full')) reader.classList.remove('edge-top', 'edge-bottom');
+      }, 900);
+    }
+  });
+
+  ['.reader__chrome--top', '.reader__chrome--bottom'].forEach((sel) => {
+    const el = reader.querySelector(sel);
+    if (!el) return;
+    el.addEventListener('mouseenter', () => {
+      if (edgeTimer) {
+        clearTimeout(edgeTimer);
+        edgeTimer = null;
+      }
+      if (!reader.classList.contains('is-full')) return;
+      reader.classList.toggle('edge-top', sel.includes('top'));
+      reader.classList.toggle('edge-bottom', sel.includes('bottom'));
+    });
+  });
+
+  // -------------------------------- wiring --------------------------------
+
+  $('readerBack').addEventListener('click', close);
+  $('readerClose').addEventListener('click', close);
+  $('readerNext').addEventListener('click', () => flip && flip.flipNext());
+  $('readerPrev').addEventListener('click', () => flip && flip.flipPrev());
+  $('navNext').addEventListener('click', () => flip && flip.flipNext());
+  $('navPrev').addEventListener('click', () => flip && flip.flipPrev());
+  $('readerFullBtn').addEventListener('click', toggleFull);
+  $('readerAudioBtn').addEventListener('click', () => setSound(!soundOn));
+
+  pageInput.addEventListener('change', () => goToPageNumber(pageInput.value));
+  pageInput.addEventListener('focus', () => pageInput.select());
+  scrub.addEventListener('input', () => {
+    if (!flip) return;
+    pageInput.value = scrub.value;
+  });
+  scrub.addEventListener('change', () => goToPageNumber(scrub.value));
+
+  // Reading appearance popover
+  const displayPop = $('readerDisplayPop');
+  $('readerDisplayBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    displayPop.hidden = !displayPop.hidden;
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (displayPop.hidden) return;
+    if (displayPop.contains(e.target) || e.target.closest('#readerDisplayBtn')) return;
+    displayPop.hidden = true;
+  });
+  document.querySelectorAll('.papertype').forEach((btn) => {
+    btn.addEventListener('click', () => setPaper(btn.dataset.paper));
+  });
+  const zoomSlider = $('readerZoom');
+  zoomSlider.addEventListener('input', () => setZoom(Number(zoomSlider.value)));
+
+  // Bookmarks and notes panel toggle
+  $('readerNotesBtn').addEventListener('click', () => {
+    const panel = $('readerPanel');
+    panel.classList.toggle('is-open');
+    if (panel.classList.contains('is-open') && window.Reader && window.Reader.refreshPanel) {
+      window.Reader.refreshPanel();
+    }
+  });
+  $('readerPanelClose').addEventListener('click', () => $('readerPanel').classList.remove('is-open'));
+
+  $('readerMarkBtn').addEventListener('click', () => {
+    if (window.Reader && window.Reader.addBookmark) window.Reader.addBookmark();
+  });
+
+  // Annotate mode
+  $('readerAnnotateBtn').addEventListener('click', () => {
+    reader.classList.toggle('annotate');
+    const on = reader.classList.contains('annotate');
+    $('anToolbar').hidden = !on;
+    $('readerAnnotateBtn').classList.toggle('is-active', on);
+    if (on && window.Annotations && window.Annotations.setMode) window.Annotations.setMode('highlight');
+  });
+  $('anDone').addEventListener('click', () => {
+    reader.classList.remove('annotate');
+    $('anToolbar').hidden = true;
+    $('readerAnnotateBtn').classList.remove('is-active');
+  });
+
+  // Contents button doubles as "go to page 1" when no outline is available.
+  $('readerTocBtn').addEventListener('click', () => {
+    goToPageNumber(1);
+  });
+
+  // ------------------------------- keyboard -------------------------------
+
+  function onKeyDown(e) {
+    if (reader.hidden) return;
+    const tag = e.target.tagName;
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+
+    // Find bar and page input own their keys.
+    if (typing && e.target.id === 'findInput') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (window.Find && window.Find.next) window.Find.next(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        $('findBar').hidden = true;
+        e.target.blur();
+      }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (reader.classList.contains('is-full')) {
+        toggleFull();
+      } else if (typing) {
+        e.target.blur();
+      } else {
+        close();
+      }
+      return;
+    }
+
+    if (typing) return;
+    if (!flip) return;
+
+    const meta = e.metaKey || e.ctrlKey;
+
+    if (meta && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      openFind();
+      return;
+    }
+    if (meta && e.shiftKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      if (window.Reader && window.Reader.addBookmark) window.Reader.addBookmark();
+      return;
+    }
+    if (meta && (e.key === '+' || e.key === '=')) {
+      e.preventDefault();
+      setZoom(Math.min(200, zoomPct + 10));
+      zoomSlider.value = String(zoomPct);
+      return;
+    }
+    if (meta && e.key === '-') {
+      e.preventDefault();
+      setZoom(Math.max(60, zoomPct - 10));
+      zoomSlider.value = String(zoomPct);
+      return;
+    }
+
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+      case 'PageDown':
+        e.preventDefault();
+        flip.flipNext();
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+      case 'PageUp':
+        e.preventDefault();
+        flip.flipPrev();
+        break;
+      case 'Home':
+        e.preventDefault();
+        goToPage(0);
+        break;
+      case 'End':
+        e.preventDefault();
+        goToPage(total - 1);
+        break;
+      case 'f':
+        toggleFull();
+        break;
+      default:
+        break;
+    }
+  }
+
+  document.addEventListener('keydown', onKeyDown);
+
+  // ---------------------------- find in document --------------------------
+
+  function openFind() {
+    const bar = $('findBar');
+    bar.hidden = false;
+    const input = $('findInput');
+    input.focus();
+    input.select();
+  }
+
+  $('findClose').addEventListener('click', () => {
+    $('findBar').hidden = true;
+    $('findCount').textContent = '';
+  });
+  $('findNext').addEventListener('click', () => window.Find && window.Find.next(1));
+  $('findPrev').addEventListener('click', () => window.Find && window.Find.next(-1));
+
+  // Text search inside the rendered book. pdf.js keeps the text layer separate
+  // from the canvas, so this walks the page text and reports which pages carry
+  // the query, then navigates to each.
+  let findMatches = [];
+  let findIndex = -1;
+  let findToken = 0;
+
+  async function runFind(query) {
+    findMatches = [];
+    findIndex = -1;
+    const countEl = $('findCount');
+    const q = query.trim().toLowerCase();
+    if (!q || !PDF) {
+      countEl.textContent = '';
+      return;
+    }
+    const token = ++findToken;
+    for (let i = 1; i <= total; i++) {
+      if (token !== findToken) return;
+      try {
+        const page = await PDF.getPage(i);
+        const text = await page.getTextContent();
+        const joined = text.items.map((it) => it.str).join(' ').toLowerCase();
+        if (joined.includes(q)) findMatches.push(i);
+      } catch (err) {
+        /* a page that fails to expose text simply cannot match */
+      }
+    }
+    if (findMatches.length) {
+      findIndex = 0;
+      countEl.textContent = `1 of ${findMatches.length}`;
+      goToPageNumber(findMatches[0]);
+    } else {
+      countEl.textContent = 'No matches';
+    }
+  }
+
+  let findTimer = null;
+  $('findInput').addEventListener('input', (e) => {
+    clearTimeout(findTimer);
+    const value = e.target.value;
+    findTimer = setTimeout(() => runFind(value), 220);
+  });
+
+  window.Find = {
+    next(dir = 1) {
+      if (!findMatches.length) return;
+      findIndex = (findIndex + dir + findMatches.length) % findMatches.length;
+      $('findCount').textContent = `${findIndex + 1} of ${findMatches.length}`;
+      goToPageNumber(findMatches[findIndex]);
+    }
+  };
+
+  // -------------------------------- public --------------------------------
+
+  window.Reader = {
+    openBook,
+    close,
+    setPaper,
+    setZoom,
+    setSound,
+    refit,
+    goToPageNumber,
+    page() {
+      return flip ? flip.getCurrentPageIndex() + 1 : 1;
+    },
+    get total() {
+      return total;
+    },
+    get bookId() {
+      return currentBookId;
+    },
+    get book() {
+      return currentBook;
+    },
+    isOpen() {
+      return !reader.hidden;
+    }
+  };
+
+  window.flipbook.onFullScreen((isFull) => {
+    if (window.__flipbookReader) window.__flipbookReader.onFullScreenChange(isFull);
+  });
+
+  // Restore saved reading preferences on boot.
+  setPaper(currentPaper);
+  setSound(soundOn);
+  zoomSlider.value = String(zoomPct);
+
+  window.addEventListener('beforeunload', () => flushProgressSave());
+  window.addEventListener('blur', () => flushProgressSave());
+
+  // Expose for the main process full-screen event bridge.
+  window.__flipbookReader = { onFullScreenChange };
+})();

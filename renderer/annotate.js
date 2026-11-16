@@ -1,12 +1,12 @@
 // renderer/annotate.js — annotation overlays in the reader
 // Tool: highlight / underline / freehand / sticky. Persisted as per-book sidecar JSON
 // via window.flipbook.annotations (IPC -> main/annotations.js). Coords are page-space 0..1.
+// The reader owns entering and leaving annotate mode; this module owns the drawing.
 (() => {
   const $ = (id) => document.getElementById(id);
   const TOOL = $('anToolbar');
-  const AN_BTN = $('annotateBtn');
   const COLOR = $('anColor');
-  const VW = $('vw');
+  const VW = $('reader');
 
   let bookId = null;
   let pageEls = [];          // .page divs, index = page-1
@@ -222,14 +222,11 @@
   }
 
   function openAnnotate() {
-    AN_BTN.style.display = 'none';
-    TOOL.style.display = 'flex';
+    TOOL.hidden = false;
     setMode(null);
-    window.showToast('Annotate: pick a tool to draw');
   }
   function closeAnnotate() {
-    AN_BTN.style.display = '';
-    TOOL.style.display = 'none';
+    TOOL.hidden = true;
     setMode(null);
     flush();
   }
@@ -238,11 +235,10 @@
     b.addEventListener('click', () => {
       const m = b.dataset.an;
       setMode(m === mode ? null : m);
+      TOOL.querySelectorAll('.an-tool').forEach((x) => x.classList.toggle('is-active', x.dataset.an === mode));
       if (m === 'sticky' && m === mode) window.showToast('Click a page to place a note');
     });
   });
-  $('anDone').addEventListener('click', closeAnnotate);
-  AN_BTN.addEventListener('click', openAnnotate);
   COLOR.addEventListener('input', () => { color = COLOR.value; });
   COLOR.addEventListener('change', () => {
     // recolor committed annotations that used default? No — only new ones. Keep simple.
@@ -323,7 +319,6 @@
         c.addEventListener('pointerdown', (e) => e.stopPropagation());
         c.addEventListener('click', (e) => e.stopPropagation());
       });
-      AN_BTN.style.display = '';
       alignOverlays();
       // Re-align once the flipbook has settled its first-frame layout.
       requestAnimationFrame(() => requestAnimationFrame(alignOverlays));
@@ -333,6 +328,13 @@
       }).catch(() => {});
     },
     align: alignOverlays,
+    setMode(m) {
+      setMode(m);
+      TOOL.querySelectorAll('.an-tool').forEach((x) => x.classList.toggle('is-active', x.dataset.an === m));
+    },
+    exit() {
+      closeAnnotate();
+    },
     close() {
       flush();
       bookId = null;

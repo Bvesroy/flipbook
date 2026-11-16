@@ -1,4 +1,701 @@
-document.getElementById('pingBtn').addEventListener('click', async () => {
-  const r = await window.flipbook.ping();
-  document.getElementById('status').textContent = r.ok ? 'IPC OK' : 'IPC FAIL';
-});
+/* ============================================================================
+   App controller: bootstraps the shell, owns data loading and wires every
+   command (toolbar, sidebar, keyboard, menu) to the same functions.
+   ========================================================================== */
+(() => {
+  const { $, toast, prompt: promptDialog, confirm: confirmDialog, formatPages } = window.FB;
+  const Store = window.Store;
+
+  const app = $('app');
+  const content = $('content');
+
+  // ------------------------------ data loading ----------------------------
+
+  async function loadHome() {
+    try {
+      const [home, collections] = await Promise.all([window.flipbook.libraryHome(), window.flipbook.listFolders()]);
+      Store.set({ home, collections });
+      return home;
+    } catch (err) {
+      toast('Could not load your library: ' + err.message, { kind: 'error' });
+      return null;
+    }
+  }
+
+  async function loadView() {
+    const s = Store.state;
+    try {
+      if (s.view === 'home') {
+        await loadHome();
+        return;
+      }
+      if (s.view === 'favorites') {
+        const books = await window.flipbook.libraryFavorites();
+        Store.set({ books });
+        return;
+      }
+      if (s.view === 'reading') {
+        const books = await window.flipbook.libraryInProgress(200);
+        Store.set({ books });
+        return;
+      }
+      if (s.view === 'collection') {
+        const books = await window.flipbook.collectionBooks(s.collectionId, { sort: s.sort });
+        Store.set({ books });
+        return;
+      }
+      if (s.query) {
+        const books = await window.flipbook.librarySearch(s.query);
+        Store.set({ books });
+        return;
+      }
+      const books = await window.flipbook.libraryAll({ sort: s.sort });
+      Store.set({ books });
+    } catch (err) {
+      toast('Could not load books: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function refresh() {
+    await loadView();
+    renderSidebar();
+    window.Library.render();
+    if (Store.state.inspectorOpen) {
+      window.Inspector.render(Store.selectedBook());
+    }
+  }
+
+  window.Library = window.Library || {};
+  window.Library.refresh = refresh;
+  window.Library.loadView = loadView;
+
+  // -------------------------------- sidebar -------------------------------
+
+  function navItem({ label, icon, count, active, onClick }) {
+    const btn = document.createElement('button');
+    btn.className = 'navitem' + (active ? ' is-active' : '');
+    btn.type = 'button';
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'navitem__icon';
+    iconWrap.appendChild(window.Icons.icon(icon, { size: 15 }));
+    const text = document.createElement('span');
+    text.className = 'navitem__label';
+    text.textContent = label;
+    btn.appendChild(iconWrap);
+    btn.appendChild(text);
+    if (count != null) {
+      const c = document.createElement('span');
+      c.className = 'navitem__count';
+      c.textContent = String(count);
+      btn.appendChild(c);
+    }
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  function renderSidebar() {
+    const s = Store.state;
+
+    document.querySelectorAll('[data-view]').forEach((el) => {
+      const view = el.dataset.view;
+      el.classList.toggle('is-active', s.view === view);
+    });
+
+    // Collections
+    const list = $('collectionList');
+    list.replaceChildren();
+    for (const col of s.collections) {
+      const btn = navItem({
+        label: col.name,
+        icon: 'folder',
+        count: col.count,
+        active: s.view === 'collection' && s.collectionId === col.id,
+        onClick: () => {
+          Store.navigate('collection', { collectionId: col.id });
+          loadView().then(() => {
+            renderSidebar();
+            window.Library.render();
+          });
+        }
+      });
+      btn.dataset.collection = String(col.id);
+      btn.addEventListener('contextmenu', (e) => collectionMenu(e, col));
+      list.appendChild(btn);
+    }
+    if (s.collections.length === 0) {
+      const hint = document.createElement('div');
+      hint.style.padding = '2px var(--space-3)';
+      hint.style.fontSize = 'var(--text-xs)';
+      hint.style.color = 'var(--fg-quaternary)';
+      hint.textContent = 'No collections yet';
+      list.appendChild(hint);
+    }
+
+    // Counts
+    if (s.home) {
+      $('countAll').textContent = s.home.totals.books ? String(s.home.totals.books) : '';
+    }
+  }
+
+  function collectionMenu(event, col) {
+    event.preventDefault();
+    event.stopPropagation();
+    const menu = document.createElement('div');
+    menu.className = 'popover popover--context';
+    menu.style.position = 'fixed';
+    menu.style.top = `${event.clientY}px`;
+    menu.style.left = `${event.clientX}px`;
+    menu.style.transformOrigin = 'top left';
+
+    const items = [
+      { label: 'Rename…', run: () => renameCollection(col) },
+      { label: 'Delete Collection…', danger: true, run: () => deleteCollection(col) }
+    ];
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.className = 'menuitem';
+      btn.type = 'button';
+      btn.textContent = item.label;
+      if (item.danger) btn.style.color = 'var(--danger)';
+      btn.addEventListener('click', () => {
+        menu.remove();
+        item.run();
+      });
+      menu.appendChild(btn);
+    }
+    document.body.appendChild(menu);
+    const close = (e) => {
+      if (!menu.contains(e.target)) {
+        menu.remove();
+        document.removeEventListener('mousedown', close, true);
+      }
+    };
+    setTimeout(() => document.addEventListener('mousedown', close, true), 0);
+  }
+
+  // ------------------------------- commands -------------------------------
+
+  async function newCollection() {
+    const name = await promptDialog('New Collection', '', { confirm: 'Create' });
+    if (!name || !name.trim()) return;
+    try {
+      await window.flipbook.createFolder(name.trim());
+      await loadHome();
+      renderSidebar();
+      toast(`Created “${name.trim()}”`);
+    } catch (err) {
+      toast('Could not create that collection: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function renameCollection(col) {
+    const name = await promptDialog('Rename Collection', col.name, { confirm: 'Rename' });
+    if (!name || !name.trim() || name.trim() === col.name) return;
+    try {
+      await window.flipbook.renameFolder(col.id, name.trim());
+      await loadHome();
+      renderSidebar();
+      toast('Collection renamed');
+    } catch (err) {
+      toast('Could not rename that collection: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function deleteCollection(col) {
+    const ok = await confirmDialog(
+      `Delete “${col.name}”?`,
+      'The books stay in your library. Only the collection is removed.',
+      { confirm: 'Delete Collection', danger: true }
+    );
+    if (!ok) return;
+    try {
+      await window.flipbook.deleteFolder(col.id);
+      if (Store.state.view === 'collection' && Store.state.collectionId === col.id) {
+        Store.navigate('home');
+      }
+      await refresh();
+      toast('Collection deleted');
+    } catch (err) {
+      toast('Could not delete that collection: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function assignCollection(book) {
+    const s = Store.state;
+    if (s.collections.length === 0) {
+      const name = await promptDialog('New Collection', '', { confirm: 'Create' });
+      if (!name || !name.trim()) return;
+      try {
+        const id = await window.flipbook.createFolder(name.trim());
+        await window.flipbook.assignCollection(book.id, id);
+        await refresh();
+        toast(`Moved to “${name.trim()}”`);
+      } catch (err) {
+        toast('Could not create that collection: ' + err.message, { kind: 'error' });
+      }
+      return;
+    }
+
+    const choice = await new Promise((resolve) => {
+      const scrim = document.createElement('div');
+      scrim.className = 'modal-scrim';
+      const box = document.createElement('div');
+      box.className = 'modal';
+
+      const h = document.createElement('h2');
+      h.className = 'modal__title';
+      h.textContent = 'Add to Collection';
+
+      const list = document.createElement('div');
+      list.className = 'menu';
+      const options = [{ id: null, name: 'None (All Books)' }, ...s.collections];
+      for (const col of options) {
+        const btn = document.createElement('button');
+        btn.className = 'menuitem' + (book.folder_id === col.id ? ' is-active' : '');
+        btn.type = 'button';
+        btn.textContent = col.name;
+        btn.addEventListener('click', () => {
+          scrim.remove();
+          resolve(col.id);
+        });
+        list.appendChild(btn);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'modal__actions';
+      const cancel = document.createElement('button');
+      cancel.className = 'btn btn--quiet';
+      cancel.type = 'button';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', () => {
+        scrim.remove();
+        resolve(undefined);
+      });
+      actions.appendChild(cancel);
+
+      box.appendChild(h);
+      box.appendChild(list);
+      box.appendChild(actions);
+      scrim.appendChild(box);
+      document.body.appendChild(scrim);
+    });
+
+    if (choice === undefined) return;
+    try {
+      await window.flipbook.assignCollection(book.id, choice);
+      await refresh();
+      toast('Collection updated');
+    } catch (err) {
+      toast('Could not update the collection: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function importBooks() {
+    try {
+      const res = await window.flipbook.importBooks();
+      reportImport(res);
+    } catch (err) {
+      toast('Import failed: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function importFolder() {
+    try {
+      toast('Scanning folder…');
+      const res = await window.flipbook.importFolder();
+      reportImport(res);
+    } catch (err) {
+      toast('Import failed: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  function reportImport(res) {
+    const imported = Array.isArray(res) ? res.length : res.imported.length;
+    const failed = Array.isArray(res) ? 0 : res.failed;
+    if (imported === 0 && failed === 0) {
+      toast('Nothing new to import');
+    } else {
+      const bits = [`Imported ${imported} ${imported === 1 ? 'book' : 'books'}`];
+      if (failed) bits.push(`${failed} failed`);
+      toast(bits.join(' · '));
+    }
+    refresh();
+  }
+
+  async function openSelected() {
+    const book = Store.selectedBook();
+    if (book) openBook(book);
+  }
+
+  async function toggleFavorite(book) {
+    const target = book || Store.selectedBook();
+    if (!target) return;
+    try {
+      const on = await window.flipbook.toggleFavorite(target.id);
+      target.is_favorite = on ? 1 : 0;
+      toast(on ? 'Added to Favorites' : 'Removed from Favorites');
+      await refresh();
+    } catch (err) {
+      toast('Could not update favorites: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function removeBook(book) {
+    const target = book || Store.selectedBook();
+    if (!target) return;
+    const confirmDelete = localStorage.getItem('flipbook.confirmDelete') !== 'false';
+    if (confirmDelete) {
+      const ok = await confirmDialog(
+        `Remove “${target.title}”?`,
+        'The book file is deleted from Flipbook’s library folder. Your original file is untouched.',
+        { confirm: 'Remove', danger: true }
+      );
+      if (!ok) return;
+    }
+    try {
+      await window.flipbook.removeBook(target.id);
+      Store.closeInspector();
+      await refresh();
+      toast('Removed from library');
+    } catch (err) {
+      toast('Could not remove that book: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function openBook(book) {
+    const ok = await window.Reader.openBook(book.id);
+    if (ok) {
+      $('reader').classList.remove('annotate');
+      $('anToolbar').hidden = true;
+    }
+  }
+
+  function setQuery(query) {
+    Store.set({ query });
+    updateSearchUI();
+    if (Store.state.view === 'home') {
+      if (query) {
+        Store.set({ view: 'all' });
+        renderSidebar();
+      }
+    }
+    loadView().then(() => {
+      window.Library.render();
+      renderSidebar();
+    });
+  }
+
+  function updateSearchUI() {
+    const input = $('searchInput');
+    const clear = $('searchClear');
+    if (input.value !== Store.state.query) input.value = Store.state.query;
+    clear.hidden = !Store.state.query;
+  }
+
+  // -------------------------------- wiring --------------------------------
+
+  // Sidebar navigation
+  document.querySelectorAll('[data-view]').forEach((el) => {
+    el.addEventListener('click', () => {
+      Store.navigate(el.dataset.view);
+      refresh();
+    });
+  });
+
+  $('newCollectionBtn').addEventListener('click', newCollection);
+  $('settingsBtn').addEventListener('click', () => window.Settings.open());
+
+  // Sidebar toggle
+  $('sidebarToggle').addEventListener('click', () => Store.toggleSidebar());
+
+  // Layout switch
+  document.querySelectorAll('[data-layout]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Store.setLayout(btn.dataset.layout);
+      document.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      window.Library.render();
+    });
+  });
+
+  // Sort and filter popover
+  const sortPop = $('sortPop');
+  const sortBtn = $('sortBtn');
+  sortBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    sortPop.hidden = !sortPop.hidden;
+    sortBtn.setAttribute('aria-expanded', String(!sortPop.hidden));
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (sortPop.hidden) return;
+    if (sortPop.contains(e.target) || e.target.closest('#sortBtn')) return;
+    sortPop.hidden = true;
+    sortBtn.setAttribute('aria-expanded', 'false');
+  });
+
+  document.querySelectorAll('[data-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Store.setSort(btn.dataset.sort);
+      syncSortMenus();
+      sortPop.hidden = true;
+      loadView().then(() => window.Library.render());
+    });
+  });
+  document.querySelectorAll('[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Store.setFilter(btn.dataset.filter);
+      syncSortMenus();
+      window.Library.render();
+    });
+  });
+
+  function syncSortMenus() {
+    document.querySelectorAll('[data-sort]').forEach((b) => b.classList.toggle('is-active', b.dataset.sort === Store.state.sort));
+    document.querySelectorAll('[data-filter]').forEach((b) => b.classList.toggle('is-active', b.dataset.filter === Store.state.filter));
+  }
+
+  // Import
+  $('importBtn').addEventListener('click', importBooks);
+
+  // Search
+  const searchInput = $('searchInput');
+  const searchWrap = $('searchWrap');
+  let searchTimer = null;
+
+  searchInput.addEventListener('focus', () => searchWrap.classList.add('is-focused'));
+  searchInput.addEventListener('blur', () => searchWrap.classList.remove('is-focused'));
+  searchInput.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    const value = searchInput.value;
+    searchTimer = setTimeout(() => setQuery(value), 160);
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      searchInput.value = '';
+      setQuery('');
+      searchInput.blur();
+    }
+  });
+  $('searchClear').addEventListener('click', () => {
+    searchInput.value = '';
+    setQuery('');
+    searchInput.focus();
+  });
+
+  // Drag and drop import
+  let dragDepth = 0;
+  document.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.types.includes('Files')) return;
+    dragDepth++;
+    if (dragDepth === 1) content.classList.add('is-drop-target');
+  });
+  document.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) content.classList.remove('is-drop-target');
+  });
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    content.classList.remove('is-drop-target');
+    if (!window.Reader.isOpen()) {
+      const files = [...(e.dataTransfer ? e.dataTransfer.files : [])].filter((f) => f.name.toLowerCase().endsWith('.pdf'));
+      if (!files.length) return;
+      toast(`Importing ${files.length} ${files.length === 1 ? 'file' : 'files'}…`);
+      let imported = 0;
+      let failed = 0;
+      for (const f of files) {
+        try {
+          const r = await window.flipbook.importPaths(f);
+          imported += r.imported.length;
+          failed += r.failed;
+        } catch (err) {
+          failed++;
+        }
+      }
+      toast(`Imported ${imported}${failed ? `, ${failed} failed` : ''}`);
+      refresh();
+    }
+  });
+
+  // Content: clicking empty space clears the selection
+  content.addEventListener('mousedown', (e) => {
+    if (e.target === content) Store.closeInspector();
+  });
+
+  // Inspector follows the selection
+  Store.subscribe((s) => {
+    app.classList.toggle('inspector-open', s.inspectorOpen);
+    app.classList.toggle('sidebar-hidden', !s.sidebarVisible);
+    $('inspector').setAttribute('aria-hidden', String(!s.inspectorOpen));
+    window.Library.syncSelection();
+    if (s.inspectorOpen) window.Inspector.render(Store.selectedBook());
+  });
+
+  // ------------------------------ keyboard --------------------------------
+
+  function focusSearch() {
+    searchInput.focus();
+    searchInput.select();
+  }
+
+  const isTyping = (e) => {
+    const t = e.target;
+    return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  };
+
+  document.addEventListener('keydown', (e) => {
+    const meta = e.metaKey || e.ctrlKey;
+
+    if (meta && e.key.toLowerCase() === 'f' && !window.Reader.isOpen()) {
+      e.preventDefault();
+      focusSearch();
+      return;
+    }
+    if (meta && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      if (e.shiftKey) importFolder();
+      else importBooks();
+      return;
+    }
+    if (meta && e.key.toLowerCase() === 'n' && !isTyping(e)) {
+      e.preventDefault();
+      newCollection();
+      return;
+    }
+    if (meta && e.key === ',') {
+      e.preventDefault();
+      window.Settings.open();
+      return;
+    }
+    if (meta && e.shiftKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      Store.set({ inspectorOpen: !Store.state.inspectorOpen });
+      if (Store.state.inspectorOpen) window.Inspector.render(Store.selectedBook());
+      return;
+    }
+    if (meta && e.ctrlKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      Store.toggleSidebar();
+      return;
+    }
+    if (e.key === 'Escape' && !window.Reader.isOpen()) {
+      if (!$('modalScrim').hidden || !$('settingsScrim').hidden || !$('editor').hidden) return;
+      if (Store.state.query) {
+        setQuery('');
+        searchInput.value = '';
+      } else if (Store.state.inspectorOpen) {
+        Store.closeInspector();
+      }
+      return;
+    }
+
+    if (isTyping(e)) return;
+
+    // Arrow-key traversal of the book grid.
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && !window.Reader.isOpen()) {
+      if (!content.contains(e.target) && !Store.state.selectionId) return;
+      const books = window.Store.applyFilter(Store.state.books);
+      if (!books.length) return;
+      const idx = books.findIndex((b) => b.id === Store.state.selectionId);
+      const cols = gridColumnCount();
+      let next = idx;
+      if (e.key === 'ArrowRight') next = Math.min(books.length - 1, idx + 1);
+      else if (e.key === 'ArrowLeft') next = Math.max(0, idx - 1);
+      else if (e.key === 'ArrowDown') next = Math.min(books.length - 1, idx + cols);
+      else if (e.key === 'ArrowUp') next = Math.max(0, idx - cols);
+      if (idx === -1) next = 0;
+      e.preventDefault();
+      Store.select(books[next].id, true);
+      scrollSelectionIntoView();
+    }
+  });
+
+  function gridColumnCount() {
+    const first = content.querySelector('.bookgrid, .booklist');
+    if (!first) return 1;
+    if (first.classList.contains('booklist')) return 1;
+    const style = getComputedStyle(first);
+    const cols = style.gridTemplateColumns.split(' ').filter(Boolean).length;
+    return Math.max(1, cols);
+  }
+
+  function scrollSelectionIntoView() {
+    const el = content.querySelector('.book.is-selected, .bookrow.is-selected');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+
+  // -------------------------------- menu ---------------------------------
+
+  window.flipbook.onMenu((action, payload) => {
+    switch (action) {
+      case 'settings':
+        window.Settings.open();
+        break;
+      case 'import':
+        importBooks();
+        break;
+      case 'importFolder':
+        importFolder();
+        break;
+      case 'newCollection':
+        newCollection();
+        break;
+      case 'view':
+        Store.navigate(payload);
+        refresh();
+        break;
+      case 'toggleSidebar':
+        Store.toggleSidebar();
+        break;
+      case 'toggleInspector':
+        Store.set({ inspectorOpen: !Store.state.inspectorOpen });
+        if (Store.state.inspectorOpen) window.Inspector.render(Store.selectedBook());
+        break;
+      case 'search':
+        focusSearch();
+        break;
+      case 'openSelected':
+        openSelected();
+        break;
+      case 'toggleFavorite':
+        toggleFavorite();
+        break;
+      case 'editPages':
+        if (Store.selectedBook()) window.Library.editBook(Store.selectedBook());
+        break;
+      default:
+        break;
+    }
+  });
+
+  // -------------------------------- boot ---------------------------------
+
+  function boot() {
+    window.Icons.hydrate(document);
+    document.querySelectorAll('[data-layout]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.layout === Store.state.layout);
+    });
+    syncSortMenus();
+    updateSearchUI();
+    content.focus();
+
+    loadHome().then(() => {
+      renderSidebar();
+      window.Library.render();
+    });
+  }
+
+  // Public command surface used by other modules.
+  window.Library.importBooks = importBooks;
+  window.Library.importFolder = importFolder;
+  window.Library.openBook = openBook;
+  window.Library.toggleFavorite = toggleFavorite;
+  window.Library.removeBook = removeBook;
+  window.Library.newCollection = newCollection;
+  window.Library.assignCollection = assignCollection;
+  window.Library.setQuery = setQuery;
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

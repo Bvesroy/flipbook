@@ -1,0 +1,78 @@
+/* ============================================================================
+   Icons — inline SVG, one visual language.
+   Drawn on a 16x16 grid with a 1.5px stroke to match SF Symbols' regular weight
+   at our 13px text size. Never an emoji: emoji render in the wrong colour, at
+   the wrong weight, and by the wrong font on every machine.
+   ========================================================================== */
+(() => {
+  const P = {
+    house: '<path d="M2.5 6.6 8 2.2l5.5 4.4V13a.9.9 0 0 1-.9.9H3.4a.9.9 0 0 1-.9-.9V6.6Z"/><path d="M6.4 13.9V9.3h3.2v4.6"/>',
+    books: '<path d="M2.6 3.2h3.1v10.6H2.6z"/><path d="M5.7 3.2h3.1v10.6H5.7z"/><path d="m9.9 3.6 2.9-.8 2 9.9-2.9.8z"/>',
+    bookmark: '<path d="M4.2 2.6h7.6v11.1L8 10.4l-3.8 3.3V2.6Z"/>',
+    heart: '<path d="M8 13.4S2.6 10.2 2.6 6.6a2.9 2.9 0 0 1 5.4-1.4 2.9 2.9 0 0 1 5.4 1.4c0 3.6-5.4 6.8-5.4 6.8Z"/>',
+    plus: '<path d="M8 3.4v9.2M3.4 8h9.2"/>',
+    gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6"/>',
+    sidebar: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M6.2 3v10"/>',
+    search: '<circle cx="7.1" cy="7.1" r="4.3"/><path d="m10.4 10.4 3 3"/>',
+    xmark: '<path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6"/>',
+    grid: '<rect x="2.2" y="2.6" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.6" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="8.6" width="4.8" height="4.8" rx="1"/><rect x="9" y="8.6" width="4.8" height="4.8" rx="1"/>',
+    'grid-compact': '<rect x="2.2" y="2.8" width="3" height="3" rx=".7"/><rect x="6.5" y="2.8" width="3" height="3" rx=".7"/><rect x="10.8" y="2.8" width="3" height="3" rx=".7"/><rect x="2.2" y="7.4" width="3" height="3" rx=".7"/><rect x="6.5" y="7.4" width="3" height="3" rx=".7"/><rect x="10.8" y="7.4" width="3" height="3" rx=".7"/><rect x="2.2" y="12" width="3" height="2" rx=".7"/><rect x="6.5" y="12" width="3" height="2" rx=".7"/><rect x="10.8" y="12" width="3" height="2" rx=".7"/>',
+    list: '<path d="M5.4 4.2h8.4M5.4 8h8.4M5.4 11.8h8.4"/><circle cx="2.9" cy="4.2" r=".85" fill="currentColor" stroke="none"/><circle cx="2.9" cy="8" r=".85" fill="currentColor" stroke="none"/><circle cx="2.9" cy="11.8" r=".85" fill="currentColor" stroke="none"/>',
+    'list-detail': '<path d="M6.2 3.6h7.6M6.2 6.6h7.6M6.2 11h4.6"/><rect x="2.2" y="2.4" width="2.6" height="3.4" rx=".7"/><path d="M2.6 9.6h6.8M2.6 12.2h6.8"/>',
+    sort: '<path d="M4.6 2.8v10.4M2.2 10.8l2.4 2.4 2.4-2.4"/><path d="M11.4 13.2V2.8M9 5.2l2.4-2.4 2.4 2.4"/>',
+    'chevron-left': '<path d="M9.9 3.4 5.3 8l4.6 4.6"/>',
+    'chevron-right': '<path d="M6.1 3.4 10.7 8 6.1 12.6"/>',
+    'chevron-up': '<path d="M3.4 10.1 8 5.5l4.6 4.6"/>',
+    'chevron-down': '<path d="M3.4 5.9 8 10.5l4.6-4.6"/>',
+    note: '<path d="M2.8 2.8h10.4v7.6L9.6 13.2H2.8z"/><path d="M13.2 10.4H9.6v3.6"/>',
+    pen: '<path d="m2.6 13.4.8-3 7.3-7.3a1.3 1.3 0 0 1 1.9 1.9L5.3 12.3l-2.7 1.1Z"/>',
+    highlight: '<path d="M3.2 10.6 9.4 4.4l2.2 2.2-6.2 6.2H3.2v-2.2Z"/><path d="M2.6 13.8h10.8"/>',
+    underline: '<path d="M4.4 2.8v4.6a3.6 3.6 0 0 0 7.2 0V2.8"/><path d="M3 13.4h10"/>',
+    pin: '<path d="M8 2.4a3.4 3.4 0 0 0-3.4 3.4c0 2.6 3.4 7.2 3.4 7.2s3.4-4.6 3.4-7.2A3.4 3.4 0 0 0 8 2.4Z"/><circle cx="8" cy="5.8" r="1.2"/>',
+    speaker: '<path d="M3.4 6.2h2.2L9 3.4v9.2L5.6 9.8H3.4z"/><path d="M11.4 5.8a3 3 0 0 1 0 4.4"/>',
+    textformat: '<path d="M2.8 12.6 6.5 3.4h1L11.2 12.6"/><path d="M4.4 9.6h5.2"/>',
+    expand: '<path d="M6 2.6H2.6V6M10 2.6h3.4V6M6 13.4H2.6V10M10 13.4h3.4V10"/>',
+    trash: '<path d="M2.8 4.6h10.4"/><path d="M6.2 4.6V2.8h3.6v1.8"/><path d="M4.4 4.6 5 13.2h6l.6-8.6"/>',
+    pencil: '<path d="m3 13 .6-2.6 6.6-6.6a1.15 1.15 0 0 1 1.6 1.6L5.2 12 3 13Z"/>',
+    folder: '<path d="M2.2 4.2a1 1 0 0 1 1-1h3l1.4 1.8h5.2a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V4.2Z"/>',
+    check: '<path d="m3.4 8.4 3 3 6.2-6.6"/>',
+    ellipsis: '<circle cx="3.4" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.6" cy="8" r="1" fill="currentColor" stroke="none"/>',
+    info: '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.2v3.6M8 5.3v.1"/>',
+    clock: '<circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.3 1.4"/>',
+    doc: '<path d="M3.4 2.6h9.2v10.8H3.4z"/><path d="M5.8 6h4.4M5.8 8.4h4.4M5.8 10.8h2.6"/>',
+    arrowLeft: '<path d="M13.4 8H2.6M6.6 4l-4 4 4 4"/>'
+  };
+
+  const NS = 'http://www.w3.org/2000/svg';
+
+  /** Render a named icon as an inline <svg> element. */
+  function icon(name, { size = 16, className = '' } = {}) {
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.5');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.classList.add('icon');
+    if (className) svg.classList.add(...className.split(' ').filter(Boolean));
+    svg.innerHTML = P[name] || P.doc;
+    return svg;
+  }
+
+  /** Replace every `[data-icon]` placeholder inside root with a real icon. */
+  function hydrate(root = document) {
+    root.querySelectorAll('[data-icon]').forEach((el) => {
+      if (el.dataset.iconDone === '1') return;
+      const size = Number(el.dataset.iconSize || 16);
+      el.dataset.iconDone = '1';
+      el.appendChild(icon(el.dataset.icon, { size }));
+    });
+  }
+
+  window.Icons = { icon, hydrate, names: Object.keys(P) };
+})();
