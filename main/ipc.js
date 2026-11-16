@@ -6,10 +6,36 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { createStore } = require('./store');
-const { importPdf, removePdf, getBooksDir, extractMetadata, placeholderCover, writeAtomic } = require('./books');
+const {
+  importPdf,
+  removePdf,
+  getBooksDir,
+  getOfflineDir,
+  offlinePathFor,
+  extractMetadata,
+  placeholderCover,
+  writeAtomic
+} = require('./books');
+const {
+  isCloud,
+  exists,
+  removeEntry,
+  deleteEntry,
+  removeOfflineCopy,
+  capabilitiesFor,
+  cacheKey
+} = require('./library-files');
 const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, listPages } = require('./editor');
 const { loadAnnotations, saveAnnotations } = require('./annotations');
 const { openRemote, normalizeShareUrl, probe, pdfSource, listDriveFolder } = require('./stream');
+const {
+  createOfflineDownloader,
+  revalidateAll,
+  removeOfflineCopy: removeOfflineCache,
+  offlineUsage,
+  offlineDirFor
+} = require('./offline');
+const { describeStorage, resolveReadPath } = require('./storage');
 
 function walkPdfs(dir) {
   const out = [];
@@ -43,6 +69,34 @@ function registerIpc({ quiet = false } = {}) {
   // bytes are released as soon as the reader closes the book.
   const remoteDocs = new Map();
   const invalidateThumbs = (id) => thumbCache.delete(id);
+
+  // Offline copies of cloud books live in <project>/.flipbook/offline, kept
+  // apart from the library's own book store and from application code. This
+  // downloader is the only writer of the offline_* columns.
+  const offlineDir = offlineDirFor(path.resolve(__dirname, '..'));
+
+  const broadcast = (channel, payload) => {
+    for (const win of require('electron').BrowserWindow.getAllWindows()) {
+      if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  };
+
+  const offline = createOfflineDownloader({
+    dir: offlineDir,
+    onProgress: (payload) => broadcast('storage:progress', payload),
+    onChange: (bookId, row) => {
+      if (!row) return;
+      broadcast('storage:changed', { bookId, storage: describeStorage(row) });
+    }
+  });
+
+  // Reconcile at startup: a copy deleted in Finder, a file that changed size,
+  // or a download cut short by a crash must never read as available offline.
+  try {
+    revalidateAll({ store, dir: offlineDir, isDownloading: offline.isDownloading });
+  } catch (err) {
+    if (!quiet) console.error('offline reconcile failed:', err.message);
+  }
 
   const assertBook = (id) => {
     const row = store.getBook(id);
@@ -106,7 +160,167 @@ function registerIpc({ quiet = false } = {}) {
     }
     return { imported, failed };
   });
+  // Legacy path kept for callers of the old channel; it now routes through the
+  // same guarded implementation as the two explicit operations below.
   ipcMain.handle('books:remove', (e, id) => removePdf(store, id));
+  // ---------- removing and deleting ----------
+  // Two operations, two channels, one guard. `library:remove` drops the entry;
+  // `library:delete` moves the file to the macOS Trash and then drops it. A
+  // cloud book is refused by both, in the main process, from its own row.
+
+  const offlinePath = (id) => offlinePathFor(userData, id);
+  const trashedCopy = (p) => shell.trashItem(p);
+
+  /** What this book can do, so the UI offers only actions that would succeed. */
+  ipcMain.handle('library:capabilities', (e, id) => {
+    const row = store.getBook(id);
+    if (!row) throw new Error('Book not found: ' + id);
+    return capabilitiesFor(row, booksDir, offlinePath(id));
+  });
+
+  ipcMain.handle('library:remove', (e, id) => {
+    const row = store.getBook(id);
+    if (isCloud(row)) {
+      throw new Error(
+        'This book streams from a link. Removing it would remove the only reference to a file that does not live on this Mac.'
+      );
+    }
+    // A book the reader still has open is closed first, so nothing is left
+    // holding a handle to a file we are about to remove.
+    closeStreamFor(id);
+    invalidateThumbs(id);
+    const result = removeEntry({ store, booksDir, row });
+    notifyLibraryChanged();
+    return result;
+  });
+
+  ipcMain.handle('library:delete', async (e, id) => {
+    const row = store.getBook(id);
+    if (isCloud(row)) {
+      throw new Error(
+        'A cloud original is never deleted from Flipbook. Remove the entry, or discard the offline copy, instead.'
+      );
+    }
+    closeStreamFor(id);
+    const result = await deleteEntry({ store, booksDir, row, trash: trashedCopy });
+    invalidateThumbs(id);
+    notifyLibraryChanged();
+    if (result.trashed.length) {
+      lastTrashed = { id: row.id, title: row.title, paths: result.trashed, at: Date.now() };
+    }
+    return result;
+  });
+
+  /** Take the cached copy of a cloud book back off this Mac. */
+  ipcMain.handle('library:removeOffline', (e, id) => {
+    const row = store.getBook(id);
+    if (!isCloud(row)) throw new Error('That book is not streamed');
+    closeStreamFor(id);
+    const result = removeOfflineCopy({ store, row, cachePath: offlinePath(id) });
+    notifyLibraryChanged();
+    return result;
+  });
+
+  /**
+   * Download a cloud book so it reads without a connection.
+   *
+   * The bytes land in `offline/`, beside the database rather than in `books/`,
+   * so a cached cloud file is never confused with an imported one. Progress is
+   * pushed to the window as it arrives; the download is never silent because a
+   * large book over a slow link is exactly when a person wonders if it worked.
+   */
+  ipcMain.handle('library:downloadOffline', async (e, id) => {
+    const row = assertBook(id);
+    if (!isCloud(row)) throw new Error('That book is already on this Mac');
+
+    const sender = e.sender;
+    const total = row.size_bytes || 0;
+    const progress = (received) => {
+      if (sender.isDestroyed()) return;
+      sender.send('library:offlineProgress', {
+        id,
+        received,
+        total,
+        done: total > 0 && received >= total
+      });
+    };
+
+    const dest = offlinePath(id);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+
+    try {
+      progress(0);
+      const entry = remoteDocs.get(id);
+      let bytes;
+      if (entry) {
+        // Already open in the reader: reuse its buffer rather than fetching twice.
+        bytes = await entry.doc.getBytes(0, entry.doc.length);
+      } else {
+        const { doc } = await openRemote(row.remote_url);
+        try {
+          bytes = await doc.getBytes(0, doc.length);
+          store.updateBook(id, { sizeBytes: doc.length });
+        } finally {
+          doc.close();
+        }
+      }
+      const buf = Buffer.from(bytes.buffer ? bytes : Buffer.from(bytes));
+      writeAtomic(dest, (tmp) => fs.writeFileSync(tmp, buf));
+      store.setState(cacheKey(id), dest);
+      progress(buf.length);
+      notifyLibraryChanged();
+      return { ok: true, id, path: dest, sizeBytes: buf.length };
+    } catch (err) {
+      // A partial write must never be treated as a usable copy.
+      try {
+        fs.unlinkSync(dest);
+      } catch (e2) {
+        /* nothing was written */
+      }
+      store.setState(cacheKey(id), '');
+      throw new Error(`That book could not be downloaded: ${err.message}`);
+    }
+  });
+
+  /** Read the cached copy of a cloud book, for a reader with no connection. */
+  ipcMain.handle('library:readOffline', (e, id) => {
+    const row = assertBook(id);
+    if (!isCloud(row)) throw new Error('That book is not streamed');
+    const p = offlinePath(id);
+    if (!exists(p)) throw new Error('There is no offline copy of that book on this Mac');
+    return fs.promises.readFile(p);
+  });
+
+  /**
+   * File state for a list of books, in one round trip.
+   * The library asks once per render instead of once per card.
+   */
+  ipcMain.handle('library:fileStates', (e, ids) => {
+    const out = {};
+    for (const id of Array.isArray(ids) ? ids : []) {
+      const row = store.getBook(id);
+      if (!row) continue;
+      const caps = capabilitiesFor(row, booksDir, offlinePath(id));
+      out[id] = { state: caps.state, ...caps };
+    }
+    return out;
+  });
+
+  ipcMain.handle('library:lastTrashed', () => lastTrashed);
+
+  ipcMain.handle('library:revealInFinder', (e, id) => {
+    const row = assertBook(id);
+    if (isCloud(row)) {
+      const p = offlinePath(id);
+      if (!exists(p)) throw new Error('There is no offline copy to show');
+      shell.showItemInFolder(p);
+      return true;
+    }
+    if (!exists(row.path)) throw new Error('That file is no longer at its original location');
+    shell.showItemInFolder(row.path);
+    return true;
+  });
+
   ipcMain.handle('books:recent', () => store.getRecent(8));
   ipcMain.handle('folders:list', () => store.listFoldersWithCounts());
 
@@ -162,6 +376,12 @@ function registerIpc({ quiet = false } = {}) {
   ipcMain.handle('books:open', (e, id) => {
     const row = assertBook(id);
     const resume = store.resumePoint(id);
+
+    // Offline-first: when a validated copy is on disk it is the read path,
+    // whether or not the network is up. Anything else streams.
+    const storage = describeStorage(row);
+    const readPath = resolveReadPath(row, storage);
+    const offlineRead = !!(readPath && readPath.via === 'offline-copy');
     return {
       id: row.id,
       path: row.path,
@@ -171,9 +391,12 @@ function registerIpc({ quiet = false } = {}) {
       resumePage: resume.page,
       resumeFrom: resume.from,
       resumeRecordedAt: resume.recordedAt,
-      // The reader branches on this: a remote book streams instead of reading
-      // a local file.
-      source: row.source || 'local'
+      // The reader branches on readVia. `source` is kept for older callers.
+      source: offlineRead ? 'local' : (row.source || 'local'),
+      origin: storage.origin,
+      availability: storage.availability,
+      readVia: readPath ? readPath.via : 'stream',
+      offlineState: storage.offlineState
     };
   });
   ipcMain.handle('books:saveProgress', (e, id, page, sessionStartedAt) => {
@@ -185,10 +408,16 @@ function registerIpc({ quiet = false } = {}) {
   ipcMain.handle('books:resumePoint', (e, id) => store.resumePoint(id));
   ipcMain.handle('books:readFile', async (e, id) => {
     const row = assertBook(id);
-    if (row.source === 'remote') {
-      throw new Error('This book streams; open it with books:openRemote');
+    // The offline copy is read like any local file, so nothing downstream has
+    // to know where the bytes came from.
+    const readPath = resolveReadPath(row);
+    if (!readPath) {
+      throw new Error('This book has no readable file. Make it available offline, or check its link.');
     }
-    return fs.promises.readFile(row.path);
+    if (readPath.via === 'stream') {
+      throw new Error('This book streams and has no offline copy yet. Use “Make Available Offline” first.');
+    }
+    return fs.promises.readFile(readPath.path);
   });
 
   // ---------- cloud streaming ----------
@@ -334,9 +563,13 @@ function registerIpc({ quiet = false } = {}) {
   // pdf.js asks the main process for byte windows through this channel.
   ipcMain.handle('stream:readRange', async (e, id, begin, end) => {
     const entry = remoteDocs.get(id);
-    if (!entry) throw new Error('That streamed book is not open');
-    const bytes = await entry.doc.getBytes(begin, end);
-    return bytes;
+    if (!entry) {
+      // pdf.js can still ask for a window while the reader is tearing down.
+      // Answer with nothing rather than logging an error for a book the user
+      // has already closed.
+      return new Uint8Array(0);
+    }
+    return entry.doc.getBytes(begin, end);
   });
 
   ipcMain.handle('stream:stats', (e, id) => {
@@ -362,6 +595,46 @@ function registerIpc({ quiet = false } = {}) {
     const row = store.getBook(id);
     return !!(row && row.source === 'remote');
   });
+
+  // ---------- offline copies ----------
+  // "Make Available Offline": pull the cloud file once into
+  // <project>/.flipbook/offline and map it to the library entry.
+  ipcMain.handle('offline:download', async (e, id) => {
+    const row = assertBook(id);
+    const updated = await offline.downloadOffline({ store, dir: offlineDir }, id);
+    return updated || store.getBook(id);
+  });
+  ipcMain.handle('offline:cancel', (e, id) => {
+    assertBook(id);
+    return offline.cancelDownload(id);
+  });
+  ipcMain.handle('offline:remove', (e, id) => {
+    assertBook(id);
+    // Only the cached bytes go: the cloud original, the row and everything
+    // anchored to it are left exactly as they were.
+    const result = removeOfflineCache(
+      { store, dir: offlineDir, cancelDownload: offline.cancelDownload },
+      id
+    );
+    return { ...result, book: store.getBook(id) };
+  });
+  ipcMain.handle('offline:usage', () => offlineUsage(store));
+  ipcMain.handle('offline:status', (e, id) => {
+    const row = assertBook(id);
+    const storage = describeStorage(row);
+    return {
+      bookId: row.id,
+      state: storage.offlineState,
+      availability: storage.availability,
+      hasOfflineCopy: storage.hasOfflineCopy,
+      downloading: offline.isDownloading(row.id),
+      bytes: row.offline_copy_bytes || null,
+      path: row.offline_copy_path || null,
+      at: row.offline_copy_at || null,
+      error: row.offline_error || null
+    };
+  });
+  ipcMain.handle('offline:dir', () => offlineDir);
 
   // ---------- bookmarks, notes, annotations ----------
   ipcMain.handle('bookmarks:add', (e, bookId, page, label) => store.addBookmark(bookId, page, label));
@@ -475,6 +748,9 @@ function registerIpc({ quiet = false } = {}) {
       }
     }
     remoteDocs.clear();
+    // In-flight downloads are aborted and their partials removed: a .part that
+    // survives a quit would boot as a phantom download.
+    offline.shutdown();
   };
   app.on('before-quit', closeAllStreams);
   app.on('window-all-closed', closeAllStreams);

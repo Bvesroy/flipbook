@@ -276,7 +276,11 @@
       currentBook = book;
       currentBookId = book.id;
       titleEl.textContent = book.title || 'Untitled';
-      if (book.source === 'remote') {
+      // readVia is the branch: a validated offline copy takes precedence over
+      // streaming, so a downloaded book reads with no network at all. `source`
+      // is the fallback for older payloads.
+      const via = book.readVia || (book.source === 'remote' ? 'stream' : 'local');
+      if (via === 'stream') {
         await renderRemotePDF(book);
       } else {
         const buf = await window.flipbook.readFile(book.id);
@@ -473,13 +477,11 @@
 
   function close() {
     flushProgressSave();
-    // Drop the streamed document so its bytes leave memory immediately.
-    if (remoteStreamId != null) {
-      const id = remoteStreamId;
-      remoteStreamId = null;
-      window.flipbook.closeStream(id).catch(() => {});
-    }
     if (window.Annotations && window.Annotations.close) window.Annotations.close();
+
+    // Tear down the reader's own view of the document *before* releasing the
+    // stream. pdf.js asks for byte windows while it is being destroyed, so
+    // closing the stream first makes those reads fail against a dead handle.
     if (flip) {
       try {
         flip.destroy();
@@ -487,6 +489,23 @@
         /* already gone */
       }
       flip = null;
+    }
+    const destroyDoc = PDF;
+    PDF = null;
+    if (destroyDoc && destroyDoc.destroy) {
+      try {
+        const p = destroyDoc.destroy();
+        if (p && p.catch) p.catch(() => {});
+      } catch (err) {
+        /* already gone */
+      }
+    }
+
+    // Only now drop the streamed bytes from memory.
+    if (remoteStreamId != null) {
+      const id = remoteStreamId;
+      remoteStreamId = null;
+      window.flipbook.closeStream(id).catch(() => {});
     }
     const old = document.getElementById('book');
     if (old) old.innerHTML = '';
