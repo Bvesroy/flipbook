@@ -159,38 +159,117 @@ function decodeEntities(str) {
 }
 
 /**
+ * Extract a direct download URL from Google Drive HTML warning/interstitial pages
+ * (e.g. virus scan warnings for large files).
+ */
+function extractDriveDownloadUrl(html, baseUrl) {
+  if (!html || typeof html !== 'string') return null;
+
+  // 1. Direct download button or link
+  const linkMatch = html.match(/id=["']uc-download-link["'][^>]*href=["']([^"']+)["']/i) ||
+                    html.match(/href=["']([^"']+)["'][^>]*id=["']uc-download-link["']/i);
+  if (linkMatch && linkMatch[1]) {
+    try {
+      return new URL(decodeEntities(linkMatch[1]), baseUrl).toString();
+    } catch (_) {}
+  }
+
+  // 2. Form submission (common on virus scan warning pages)
+  const formMatch = html.match(/<form[^>]*action=["']([^"']+)["'][^>]*>([\s\S]*?)<\/form>/i);
+  if (formMatch) {
+    const action = decodeEntities(formMatch[1]);
+    const formBody = formMatch[2];
+    const inputs = {};
+    const inputRe = /<input[^>]*name=["']([^"']+)["'][^>]*value=["']([^"']*)["']/gi;
+    let im;
+    while ((im = inputRe.exec(formBody)) !== null) {
+      inputs[im[1]] = decodeEntities(im[2]);
+    }
+    try {
+      const u = new URL(action, baseUrl);
+      for (const [k, v] of Object.entries(inputs)) {
+        u.searchParams.set(k, v);
+      }
+      return u.toString();
+    } catch (_) {}
+  }
+
+  // 3. Confirm token in HTML
+  const confirmMatch = html.match(/name=["']confirm["'][^>]*value=["']([^"']+)["']/i) ||
+                       html.match(/confirm=([A-Za-z0-9_-]+)/i);
+  if (confirmMatch) {
+    try {
+      const u = new URL(baseUrl);
+      u.searchParams.set('confirm', confirmMatch[1]);
+      return u.toString();
+    } catch (_) {}
+  }
+
+  return null;
+}
+
+/**
  * Probe a URL once: does it support Range, what is its length, what is it?
  * Returns a small descriptor; never reads the whole body.
  */
 async function probe(url, { signal } = {}) {
-  const head = await fetch(url, { method: 'HEAD', redirect: 'follow', signal });
-  const finalUrl = head.url || url;
-  const acceptRanges = (head.headers.get('accept-ranges') || '').toLowerCase();
-  const lenRaw = head.headers.get('content-length');
-  const contentType = (head.headers.get('content-type') || '').toLowerCase();
-  let length = lenRaw ? Number(lenRaw) : null;
+  let head = null;
+  let finalUrl = url;
+  let headers = new Headers();
 
-  // A 2-byte GET is the reliable way to learn whether Range works, because many
-  // hosts advertise nothing on HEAD.
+  try {
+    head = await fetch(url, { method: 'HEAD', redirect: 'follow', signal });
+    finalUrl = head.url || url;
+    headers = head.headers;
+  } catch (err) {
+    // Some hosts fail HEAD requests completely. Fall through to GET.
+  }
+
+  const acceptRanges = (headers.get('accept-ranges') || '').toLowerCase();
+  const lenRaw = headers.get('content-length');
+  let contentType = (headers.get('content-type') || '').toLowerCase();
+  let length = lenRaw ? Number(lenRaw) : null;
   let supportsRange = acceptRanges.includes('bytes');
-  if (!supportsRange) {
+
+  // If HEAD failed, or didn't confirm Range, or returned HTML (e.g. Google Drive interstitial):
+  if (!supportsRange || contentType.includes('text/html') || !head || !head.ok) {
     try {
       const r = await fetch(finalUrl, { headers: { Range: 'bytes=0-1' }, redirect: 'follow', signal });
-      supportsRange = r.status === 206;
-      const cr = r.headers.get('content-range');
-      if (cr) {
-        const m = cr.match(/\/(\d+)/);
-        if (m) length = Number(m[1]);
-      }
-      if (r.body) {
-        try {
-          await r.body.cancel();
-        } catch (err) {
-          /* already closed */
+      finalUrl = r.url || finalUrl;
+      const getContentType = (r.headers.get('content-type') || '').toLowerCase();
+
+      if (getContentType.includes('text/html')) {
+        const text = await r.text();
+        const directUrl = extractDriveDownloadUrl(text, finalUrl);
+        if (directUrl && directUrl !== url && directUrl !== finalUrl) {
+          return probe(directUrl, { signal });
+        }
+        contentType = getContentType;
+      } else {
+        contentType = getContentType || contentType;
+        supportsRange = r.status === 206;
+        const cr = r.headers.get('content-range');
+        if (cr) {
+          const m = cr.match(/\/(\d+)/);
+          if (m) length = Number(m[1]);
+        } else {
+          const cl = r.headers.get('content-length');
+          if (cl) length = Number(cl);
+        }
+        if (r.headers.get('etag')) {
+          headers.set('etag', r.headers.get('etag'));
+        }
+        if (r.headers.get('content-disposition')) {
+          headers.set('content-disposition', r.headers.get('content-disposition'));
         }
       }
+      if (r.body && !r.bodyUsed) {
+        try {
+          await r.body.cancel();
+        } catch (_) {}
+      }
     } catch (err) {
-      supportsRange = false;
+      if (!head) throw err;
     }
   }
 
@@ -199,8 +278,8 @@ async function probe(url, { signal } = {}) {
     supportsRange,
     length: Number.isFinite(length) ? length : null,
     contentType,
-    etag: head.headers.get('etag') || null,
-    fileName: guessName(head.headers, finalUrl)
+    etag: headers.get('etag') || null,
+    fileName: guessName(headers, finalUrl)
   };
 }
 
@@ -239,10 +318,22 @@ class RemoteDocument {
       redirect: 'follow',
       signal: this.signal
     });
+    if (r.status === 416) {
+      // Range Not Satisfiable (e.g. read past EOF)
+      return Buffer.alloc(0);
+    }
     if (r.status !== 206 && r.status !== 200) {
       throw new Error(`Range request failed (HTTP ${r.status})`);
     }
     const buf = Buffer.from(await r.arrayBuffer());
+    if (r.status === 200) {
+      // Server returned the full file rather than a partial range
+      this.full = buf;
+      this.descriptor.length = buf.length;
+      this.descriptor.supportsRange = false;
+      this.bytesFetched += buf.length;
+      return buf.subarray(start, Math.min(end + 1, buf.length));
+    }
     this.bytesFetched += buf.length;
     return buf;
   }
@@ -272,6 +363,10 @@ class RemoteDocument {
       return new Uint8Array(this.full.subarray(start, Math.min(end, this.full.length)));
     }
 
+    if (this.descriptor.length != null && start >= this.descriptor.length) {
+      return new Uint8Array(0);
+    }
+
     if (!this.descriptor.supportsRange) {
       // Check the cap before pulling anything: a link that cannot do ranges
       // means the whole file lands in RAM.
@@ -293,6 +388,9 @@ class RemoteDocument {
     }
 
     const buf = await this.fetchRange(start, stop);
+    if (this.full) {
+      return new Uint8Array(this.full.subarray(start, Math.min(end, this.full.length)));
+    }
     this.chunks.push({ start, end: start + buf.length, buffer: buf });
     this.trimCache();
     return new Uint8Array(buf.subarray(0, Math.min(end - start, buf.length)));
