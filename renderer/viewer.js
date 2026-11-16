@@ -316,6 +316,7 @@
         const bytes = await window.flipbook.readStreamRange(book.id, begin, end);
         transport.onDataRange(begin, bytes);
       } catch (err) {
+        transport.onDataRange(begin, new Uint8Array(0));
         transport.onDataProgress?.(0);
         toast('A part of the book could not be read: ' + err.message, { kind: 'error' });
       }
@@ -327,7 +328,7 @@
       disableRange: false,
       disableStream: false,
       // pdf.js consults this to decide whether ranges are viable.
-      rangeChunkSize: 65536
+      rangeChunkSize: 262144
     };
 
     remoteStreamId = book.id;

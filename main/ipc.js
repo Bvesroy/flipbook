@@ -707,7 +707,7 @@ function registerIpc({ quiet = false } = {}) {
 
   async function assertFetchable(url) {
     const info = await probe(url);
-    if (!info.length) {
+    if (info.length === 0) {
       throw new Error(
         'That link returned no file. Check the share setting is "Anyone with the link".'
       );
@@ -998,7 +998,7 @@ function registerIpc({ quiet = false } = {}) {
     if (!requested) throw new Error('No file was named.');
 
     if (folder.provider) {
-      const url = `https://drive.google.com/uc?export=download&id=${requested}`;
+      const url = `https://drive.google.com/uc?export=download&id=${requested}&confirm=t`;
       return addRemoteBook({
         url,
         provider: folder.provider,

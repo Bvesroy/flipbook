@@ -4,6 +4,28 @@ Notable changes to Flipbook. Entries are grouped by the phase of work that produ
 
 ## Unreleased
 
+### Visual Indicators
+- Universal online-only indicator: small green circular indicator positioned directly at the end of filenames for files requiring an internet connection.
+- Works consistently across Grid view, List view, Compact view, Detail view, Continue Reading, Folder contents, Search results, and Inspector panel.
+- Hover tooltip: "Online only — Internet connection required", with ARIA `role="status"` and accessible labels.
+- Native macOS design with light and dark mode tokens (`--indicator-online`), flex/inline layout alignment, and seamless real-time status transitions.
+
+### Offline Availability
+- Make Available Offline: download cloud books to `.flipbook/offline/` with background streaming, abort signals, and progress reporting.
+- SHA-256 and byte-count integrity validation prior to publication; automatic cleanup of partial `.part` files on failure or quit.
+- Reader automatically reads the verified offline copy via buffer path without network dependency, identical to local files.
+- Cache management: inspect offline usage, remove individual offline copies, or enforce cache quotas.
+
+### Folder Browsing
+- Browse local directories and Google Drive cloud folders in place without copying files into the library.
+- History navigation with back/forward controls and deep breadcrumb trails (`/`).
+- Distinguishes empty folders, permission denied errors, and missing/moved folders with dedicated recovery options (Locate / Try Again).
+
+### File Management & Deletion Safety
+- Strict separation between removing library references and moving local files to the macOS Trash (`library:remove` vs `library:delete`).
+- Cloud originals are protected: destructive operations are refused, offering offline cache removal instead.
+- Rollback safety on failure: if any file fails to move to Trash, the operation stops and the library entry is preserved.
+
 ### Streaming
 - Open a PDF from a share link without importing it: Google Drive, OneDrive, Dropbox and direct https URLs are normalised to their raw bytes.
 - Add a public Google Drive folder as a whole: its PDFs are listed from the embedded folder view and added one at a time, so a single bad file does not fail the batch.

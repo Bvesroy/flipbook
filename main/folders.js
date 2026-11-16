@@ -244,7 +244,7 @@ async function listCloudFolder(folder, { listDriveFolder } = {}) {
         name: e.name || `drive-${String(e.id).slice(0, 8)}.pdf`,
         provider: 'gdrive',
         remoteId: e.id,
-        url: `https://drive.google.com/uc?export=download&id=${e.id}`,
+        url: `https://drive.google.com/uc?export=download&id=${e.id}&confirm=t`,
         sizeBytes: null,
         readable: !e.name || /\.pdf$/i.test(e.name),
         image: false,
