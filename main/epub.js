@@ -58,8 +58,12 @@ function parseEpub(epubPath) {
 
 function buildPaginationFiles(epubPath, outDir) {
   const parsed = parseEpub(epubPath);
+  const root = path.resolve(outDir);
   for (const [key, data] of Object.entries(parsed.entries)) {
-    const dest = path.join(outDir, key);
+    const dest = path.resolve(root, key);
+    // Archive entry names are attacker-controlled. Refuse anything that resolves
+    // outside the pagination directory rather than trusting a lexical normalise.
+    if (dest !== root && !dest.startsWith(root + path.sep)) continue;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, data);
   }
