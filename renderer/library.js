@@ -44,6 +44,14 @@
       wrap.appendChild(fallbackCover(book));
     }
 
+    if (book.source === 'remote') {
+      const cloud = document.createElement('span');
+      cloud.className = 'book__cloud';
+      cloud.title = 'Streams from a link, not stored on this Mac';
+      cloud.appendChild(window.Icons.icon('cloud', { size: 11 }));
+      wrap.appendChild(cloud);
+    }
+
     if (book.is_favorite) {
       const fav = document.createElement('span');
       fav.className = 'book__fav is-on';

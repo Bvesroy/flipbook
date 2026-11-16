@@ -171,6 +171,21 @@ async function run() {
       await shot('reader-05-dark');
       await js(`window.Reader.setPaper('light'); return true;`);
 
+      // one-click paper toggle must flip light <-> dark and stay in sync
+      await js(`document.getElementById('readerThemeBtn').click(); return true;`);
+      await wait(600);
+      await shot('reader-07-theme-toggle-dark');
+      await js(`document.getElementById('readerThemeBtn').click(); return true;`);
+      await wait(600);
+      await shot('reader-08-theme-toggle-light');
+
+      // page overview: every page gets a thumbnail
+      await js(`document.getElementById('readerTocBtn').click(); return true;`);
+      await wait(2500);
+      await shot('reader-09-page-overview');
+      await js(`document.getElementById('pageViewClose').click(); return true;`);
+      await wait(400);
+
       // pinch-zoom surface
       await js(`
         const stage = document.getElementById('readerStage');
@@ -236,6 +251,27 @@ async function run() {
     }
     await js(`document.body.querySelector('.sheet__close, #settingsClose')?.click(); return true;`);
     await wait(400);
+  }
+
+  // cloud link dialog
+  if (want('link')) {
+    await js(`window.FB.applyTheme('light'); window.Store.navigate('all'); await window.Library.refresh(); return true;`);
+    await wait(400);
+    await js(`window.Library.addFromLink(); return true;`);
+    await wait(600);
+    await shot('cloud-01-link-dialog');
+    await js(`
+      const scrim = document.querySelector('.modal-scrim');
+      if (scrim) scrim.remove();
+      return true;
+    `);
+    await wait(300);
+
+    await js(`document.getElementById('importBtn').click(); return true;`);
+    await wait(400);
+    await shot('cloud-02-import-menu');
+    await js(`document.querySelectorAll('.popover--context').forEach(p => p.remove()); return true;`);
+    await wait(200);
   }
 
   // window-size checks at the smallest supported width

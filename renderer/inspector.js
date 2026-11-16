@@ -149,6 +149,7 @@
       metaRow('Pages', book.page_count ? book.page_count.toLocaleString() : ''),
       metaRow('Format', (book.format || 'pdf').toUpperCase()),
       metaRow('File Size', formatBytes(book.size_bytes)),
+      book.source === 'remote' ? metaRow('Storage', 'Streamed, not saved') : null,
       metaRow('Added', formatDate(book.created_at, { relative: false })),
       metaRow('Last Opened', formatDate(book.last_opened_at)),
       metaRow('Collection', (window.Store.state.collections.find((c) => c.id === book.folder_id) || {}).name)

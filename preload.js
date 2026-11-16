@@ -43,6 +43,14 @@ contextBridge.exposeInMainWorld('flipbook', {
   resumePoint: (id) => ipcRenderer.invoke('books:resumePoint', id),
   readFile: (id) => ipcRenderer.invoke('books:readFile', id),
 
+  // cloud streaming: books added by share link, read in place, never stored
+  addStreamLinks: (links) => ipcRenderer.invoke('stream:addLinks', links),
+  openStream: (id) => ipcRenderer.invoke('stream:open', id),
+  readStreamRange: (id, begin, end) => ipcRenderer.invoke('stream:readRange', id, begin, end),
+  streamStats: (id) => ipcRenderer.invoke('stream:stats', id),
+  closeStream: (id) => ipcRenderer.invoke('stream:close', id),
+  isRemote: (id) => ipcRenderer.invoke('stream:isRemote', id),
+
   // bookmarks / notes
   addBookmark: (bookId, page, label) => ipcRenderer.invoke('bookmarks:add', bookId, page, label),
   listBookmarks: (bookId) => ipcRenderer.invoke('bookmarks:list', bookId),

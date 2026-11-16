@@ -21,7 +21,12 @@ CREATE TABLE IF NOT EXISTS books (
   published_at TEXT,
   description TEXT,
   is_favorite INTEGER NOT NULL DEFAULT 0,
-  genre TEXT
+  genre TEXT,
+  source TEXT NOT NULL DEFAULT 'local',
+  remote_url TEXT,
+  remote_id TEXT,
+  remote_provider TEXT,
+  remote_etag TEXT
 );
 CREATE TABLE IF NOT EXISTS folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,6 +95,11 @@ const COLUMN_MAP = {
   paginatedAt: 'paginated_at',
   seriesIndex: 'series_index',
   isFavorite: 'is_favorite',
+  source: 'source',
+  remoteUrl: 'remote_url',
+  remoteId: 'remote_id',
+  remoteProvider: 'remote_provider',
+  remoteEtag: 'remote_etag',
   publisher: 'publisher',
   publishedAt: 'published_at',
   description: 'description',
@@ -126,6 +136,13 @@ function migrate(db) {
   addIfMissing('description', 'TEXT');
   addIfMissing('genre', 'TEXT');
   addIfMissing('is_favorite', 'INTEGER NOT NULL DEFAULT 0');
+  // Cloud-streamed books: `source` is 'local' or 'remote'. Remote rows keep a
+  // share URL instead of a file on disk and are never materialised locally.
+  addIfMissing('source', "TEXT NOT NULL DEFAULT 'local'");
+  addIfMissing('remote_url', 'TEXT');
+  addIfMissing('remote_id', 'TEXT');
+  addIfMissing('remote_provider', 'TEXT');
+  addIfMissing('remote_etag', 'TEXT');
 }
 
 function createStore(dbPath) {

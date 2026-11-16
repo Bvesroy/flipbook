@@ -9,6 +9,7 @@ const { createStore } = require('./store');
 const { importPdf, removePdf, getBooksDir, extractMetadata, placeholderCover, writeAtomic } = require('./books');
 const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, listPages } = require('./editor');
 const { loadAnnotations, saveAnnotations } = require('./annotations');
+const { openRemote, normalizeShareUrl, probe, pdfSource } = require('./stream');
 
 function walkPdfs(dir) {
   const out = [];
@@ -37,6 +38,10 @@ function registerIpc({ quiet = false } = {}) {
   const store = createStore(path.join(userData, 'flipbook.db'));
 
   const thumbCache = new Map();
+
+  // Open remote documents, keyed by book id. Only live handles live here; the
+  // bytes are released as soon as the reader closes the book.
+  const remoteDocs = new Map();
   const invalidateThumbs = (id) => thumbCache.delete(id);
 
   const assertBook = (id) => {
@@ -165,7 +170,10 @@ function registerIpc({ quiet = false } = {}) {
       lastPage: row.last_page || 1,
       resumePage: resume.page,
       resumeFrom: resume.from,
-      resumeRecordedAt: resume.recordedAt
+      resumeRecordedAt: resume.recordedAt,
+      // The reader branches on this: a remote book streams instead of reading
+      // a local file.
+      source: row.source || 'local'
     };
   });
   ipcMain.handle('books:saveProgress', (e, id, page, sessionStartedAt) => {
@@ -177,7 +185,115 @@ function registerIpc({ quiet = false } = {}) {
   ipcMain.handle('books:resumePoint', (e, id) => store.resumePoint(id));
   ipcMain.handle('books:readFile', async (e, id) => {
     const row = assertBook(id);
+    if (row.source === 'remote') {
+      throw new Error('This book streams; open it with books:openRemote');
+    }
     return fs.promises.readFile(row.path);
+  });
+
+  // ---------- cloud streaming ----------
+  // Add one or more share links as streamable books. Nothing is downloaded
+  // beyond a probe, and no file is written to disk.
+  ipcMain.handle('stream:addLinks', async (e, links) => {
+    const list = (Array.isArray(links) ? links : [links]).filter(Boolean);
+    const added = [];
+    const failed = [];
+    for (const raw of list) {
+      try {
+        const normalized = normalizeShareUrl(raw);
+        const info = await probe(normalized.url);
+        if (!info.length) throw new Error('Link returned no data (check it is shared publicly)');
+
+        // Re-adding the same link should not duplicate the row.
+        const existing = store.listAll({}).find(
+          (b) => b.source === 'remote' && b.remote_url === normalized.url
+        );
+        if (existing) {
+          added.push(existing);
+          continue;
+        }
+
+        const title = info.fileName.replace(/\.pdf$/i, '') || 'Streamed book';
+        const id = store.addBook({
+          title,
+          path: normalized.url,      // a URL, never a local file
+          pageCount: null,
+          sizeBytes: info.length,
+          format: 'pdf'
+        });
+        store.updateBook(id, {
+          source: 'remote',
+          remoteUrl: normalized.url,
+          remoteProvider: normalized.provider,
+          remoteId: normalized.remoteId,
+          remoteEtag: info.etag || null
+        });
+        added.push(store.getBook(id));
+      } catch (err) {
+        failed.push({ url: String(raw), error: err.message });
+      }
+    }
+    return { added, failed };
+  });
+
+  // Open (or re-attach to) a streamed book and hand the renderer a source it
+  // can pass straight to pdf.js.
+  ipcMain.handle('stream:open', async (e, id) => {
+    const row = assertBook(id);
+    if (row.source !== 'remote') throw new Error('That book is stored locally');
+    if (!row.remote_url) throw new Error('This book has no link stored');
+
+    // Drop any previous handle for this book so a reopened file starts clean.
+    const prev = remoteDocs.get(id);
+    if (prev) {
+      prev.doc.close();
+      remoteDocs.delete(id);
+    }
+
+    const { doc, descriptor } = await openRemote(row.remote_url);
+    remoteDocs.set(id, { doc, descriptor, openedAt: Date.now() });
+
+    // Only plain values may cross IPC; the renderer assembles the pdf.js source
+    // from these and calls stream:readRange for each window.
+    return {
+      id,
+      length: doc.length,
+      supportsRange: descriptor.supportsRange,
+      fileName: descriptor.fileName,
+      contentType: descriptor.contentType
+    };
+  });
+
+  // pdf.js asks the main process for byte windows through this channel.
+  ipcMain.handle('stream:readRange', async (e, id, begin, end) => {
+    const entry = remoteDocs.get(id);
+    if (!entry) throw new Error('That streamed book is not open');
+    const bytes = await entry.doc.getBytes(begin, end);
+    return bytes;
+  });
+
+  ipcMain.handle('stream:stats', (e, id) => {
+    const entry = remoteDocs.get(id);
+    if (!entry) return null;
+    return {
+      bytesFetched: entry.doc.fetched,
+      cached: entry.doc.full ? entry.doc.full.length : entry.doc.chunks.reduce((n, c) => n + c.buffer.length, 0),
+      supportsRange: entry.descriptor.supportsRange
+    };
+  });
+
+  ipcMain.handle('stream:close', (e, id) => {
+    const entry = remoteDocs.get(id);
+    if (entry) {
+      entry.doc.close();
+      remoteDocs.delete(id);
+    }
+    return true;
+  });
+
+  ipcMain.handle('stream:isRemote', (e, id) => {
+    const row = store.getBook(id);
+    return !!(row && row.source === 'remote');
   });
 
   // ---------- bookmarks, notes, annotations ----------
@@ -283,7 +399,20 @@ function registerIpc({ quiet = false } = {}) {
     return false;
   });
 
-  return { store, booksDir, userData };
+  const closeAllStreams = () => {
+    for (const [, entry] of remoteDocs) {
+      try {
+        entry.doc.close();
+      } catch (err) {
+        /* already closed */
+      }
+    }
+    remoteDocs.clear();
+  };
+  app.on('before-quit', closeAllStreams);
+  app.on('window-all-closed', closeAllStreams);
+
+  return { store, booksDir, userData, closeAllStreams };
 }
 
 module.exports = { registerIpc, walkPdfs };

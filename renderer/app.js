@@ -453,8 +453,165 @@
     document.querySelectorAll('[data-filter]').forEach((b) => b.classList.toggle('is-active', b.dataset.filter === Store.state.filter));
   }
 
-  // Import
-  $('importBtn').addEventListener('click', importBooks);
+  // Import. A small menu keeps the three sources one click apart without
+  // turning the toolbar into a row of buttons.
+  function importMenu(anchor) {
+    const menu = document.createElement('div');
+    menu.className = 'popover popover--context';
+    const r = anchor.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.top = `${Math.round(r.bottom + 6)}px`;
+    menu.style.left = `${Math.round(r.right - 210)}px`;
+    menu.style.width = '210px';
+
+    const items = [
+      { label: 'PDF Files…', hint: '⌘O', run: importBooks },
+      { label: 'Folder…', hint: '⌘⇧O', run: importFolder },
+      { label: 'From a Link…', hint: '', run: () => addFromLink() }
+    ];
+
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.className = 'menuitem';
+      btn.type = 'button';
+      const label = document.createElement('span');
+      label.textContent = item.label;
+      btn.appendChild(label);
+      if (item.hint) {
+        const hint = document.createElement('span');
+        hint.className = 'metarow__key';
+        hint.textContent = item.hint;
+        btn.appendChild(hint);
+      }
+      btn.addEventListener('click', () => {
+        menu.remove();
+        item.run();
+      });
+      menu.appendChild(btn);
+    }
+
+    document.body.appendChild(menu);
+    const close = (e) => {
+      if (!menu.contains(e.target)) {
+        menu.remove();
+        document.removeEventListener('mousedown', close, true);
+      }
+    };
+    setTimeout(() => document.addEventListener('mousedown', close, true), 0);
+  }
+
+  async function addFromLink() {
+    const links = await linkDialog();
+    if (!links || !links.length) return;
+    toast(`Adding ${links.length === 1 ? 'link' : links.length + ' links'}…`);
+    try {
+      const res = await window.flipbook.addStreamLinks(links);
+      const ok = res.added.length;
+      const bad = res.failed.length;
+      if (ok) toast(`Added ${ok} ${ok === 1 ? 'book' : 'books'} from ${ok === 1 ? 'a link' : 'links'}`);
+      for (const f of res.failed) toast(f.error, { kind: 'error' });
+      if (bad && !ok) toast('Nothing could be added', { kind: 'error' });
+      await refresh();
+    } catch (err) {
+      toast('Could not add that link: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  /** Paste one or more share links. Each line is treated as one link. */
+  function linkDialog() {
+    return new Promise((resolve) => {
+      const scrim = document.createElement('div');
+      scrim.className = 'modal-scrim';
+      const box = document.createElement('div');
+      box.className = 'modal';
+      box.style.width = '460px';
+
+      const h = document.createElement('h2');
+      h.className = 'modal__title';
+      h.textContent = 'Add from a Link';
+
+      const help = document.createElement('p');
+      help.className = 'modal__body';
+      help.textContent =
+        'Paste a Google Drive, OneDrive, Dropbox or direct PDF link shared as “anyone with the link”. The book streams when you open it and is never saved to this Mac.';
+
+      const field = document.createElement('textarea');
+      field.className = 'panel-field';
+      field.style.minHeight = '88px';
+      field.style.fontFamily = 'var(--font-ui)';
+      field.style.fontSize = 'var(--text-base)';
+      field.placeholder = 'https://drive.google.com/file/d/…/view   (one per line)';
+      field.setAttribute('aria-label', 'Share links');
+
+      const status = document.createElement('div');
+      // Only takes space once there is something to say.
+      status.className = 'modal__body';
+      status.style.display = 'none';
+      status.style.color = 'var(--danger)';
+
+      const actions = document.createElement('div');
+      actions.className = 'modal__actions';
+      const cancel = document.createElement('button');
+      cancel.className = 'btn btn--quiet';
+      cancel.type = 'button';
+      cancel.textContent = 'Cancel';
+      const add = document.createElement('button');
+      add.className = 'btn btn--primary';
+      add.type = 'button';
+      add.textContent = 'Add';
+
+      const close = (value) => {
+        scrim.remove();
+        document.removeEventListener('keydown', onKey, true);
+        resolve(value);
+      };
+      const submit = () => {
+        const lines = field.value
+          .split(/[\n\s]+/)
+          .map((x) => x.trim())
+          .filter((x) => /^https?:\/\//i.test(x));
+        if (!lines.length) {
+          status.textContent = 'Paste at least one http(s) link.';
+          status.style.display = '';
+          field.focus();
+          return;
+        }
+        close(lines);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close(null);
+        } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          submit();
+        }
+      };
+
+      cancel.addEventListener('click', () => close(null));
+      add.addEventListener('click', submit);
+      scrim.addEventListener('mousedown', (e) => {
+        if (e.target === scrim) close(null);
+      });
+      document.addEventListener('keydown', onKey, true);
+
+      actions.appendChild(cancel);
+      actions.appendChild(add);
+      box.appendChild(h);
+      box.appendChild(help);
+      box.appendChild(field);
+      box.appendChild(status);
+      box.appendChild(actions);
+      scrim.appendChild(box);
+      document.body.appendChild(scrim);
+      requestAnimationFrame(() => field.focus());
+    });
+  }
+
+  $('importBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    importMenu(e.currentTarget);
+  });
 
   // Search
   const searchInput = $('searchInput');
@@ -688,6 +845,7 @@
 
   // Public command surface used by other modules.
   window.Library.importBooks = importBooks;
+  window.Library.addFromLink = addFromLink;
   window.Library.importFolder = importFolder;
   window.Library.openBook = openBook;
   window.Library.toggleFavorite = toggleFavorite;

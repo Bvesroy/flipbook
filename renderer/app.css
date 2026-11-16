@@ -1047,6 +1047,28 @@ body {
 }
 
 /* Favourite marker: the one fixed colour with meaning. */
+/* Streamed book: a quiet cloud mark so it reads differently from a local file
+   without shouting. Sits opposite the favourite badge. */
+.book__cloud {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+.book__cloud .icon {
+  width: 11px;
+  height: 11px;
+}
+
 .book__fav {
   position: absolute;
   top: var(--space-2);
@@ -2746,5 +2768,169 @@ body {
   }
   .home__title {
     font-size: var(--text-2xl);
+  }
+}
+
+/* ============================================================================
+   Page overview
+   A thumbnail of every page in the open book. Doubles as the "jump anywhere"
+   surface that the Contents button opens; clicking a page closes it and seeks.
+   ========================================================================== */
+
+.pageview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-8);
+  background: var(--bg-scrim);
+  animation: pop-in var(--duration-fast) var(--ease-out) both;
+}
+
+.pageview[hidden] {
+  display: none;
+}
+
+.pageview__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 100%);
+  max-height: 100%;
+  border-radius: var(--radius-xl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  animation: modal-in var(--duration-base) var(--ease-spring) both;
+}
+
+.pageview__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-raised);
+}
+
+.pageview__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-snug);
+  color: var(--text-primary);
+}
+
+.pageview__count {
+  margin-right: auto;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pageview__body {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: var(--space-4);
+  padding: var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pageview__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.pageview__thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  background: var(--bg-cover-plate);
+  border: 1.5px solid var(--border-soft);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.pageview__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #fff;
+}
+
+/* The canvas is rasterised at a fixed width for retina crispness; contain it
+   inside the plate so an oversized bitmap can never widen the grid column. */
+.pageview__thumb canvas {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  background: #fff;
+}
+
+.pageview__thumb img,
+.pageview__thumb canvas {
+  flex: 0 0 auto;
+}
+
+.pageview__item:hover .pageview__thumb {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-cover);
+  transform: translateY(-2px);
+}
+
+.pageview__item.is-current .pageview__thumb {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-subtle), var(--shadow-cover);
+}
+
+.pageview__label {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pageview__item.is-current .pageview__label {
+  color: var(--accent-fg);
+  font-weight: var(--weight-medium);
+}
+
+.pageview__item:focus-visible {
+  outline: none;
+}
+
+.pageview__item:focus-visible .pageview__thumb {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  .pageview {
+    padding: var(--space-4);
+  }
+
+  .pageview__body {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: var(--space-3);
+    padding: var(--space-4);
   }
 }

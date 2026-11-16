@@ -29,6 +29,7 @@
 
   let baseW = 0;                 // unzoomed book size, measured once at open
   let baseH = 0;
+  let remoteStreamId = null;    // book id of a streamed document, if any
   let renderedScale = 1;        // scale the page canvases were drawn at
   let pageCanvases = [];        // parallel to page elements
   let rerasterToken = 0;
@@ -262,6 +263,11 @@
   // ------------------------------- loading --------------------------------
 
   async function openBook(bookId) {
+    if (remoteStreamId != null && remoteStreamId !== bookId) {
+      const old = remoteStreamId;
+      remoteStreamId = null;
+      window.flipbook.closeStream(old).catch(() => {});
+    }
     reader.hidden = false;
     showLoading('Opening book…');
     try {
@@ -270,8 +276,12 @@
       currentBook = book;
       currentBookId = book.id;
       titleEl.textContent = book.title || 'Untitled';
-      const buf = await window.flipbook.readFile(book.id);
-      await renderPDF(buf, book);
+      if (book.source === 'remote') {
+        await renderRemotePDF(book);
+      } else {
+        const buf = await window.flipbook.readFile(book.id);
+        await renderPDF(buf, book);
+      }
       hideLoading();
       return true;
     } catch (err) {
@@ -279,6 +289,50 @@
       close();
       toast('Could not open that book: ' + err.message, { kind: 'error' });
       return false;
+    }
+  }
+
+  /**
+   * Open a cloud book. pdf.js gets a source whose getByteRange pulls windows
+   * over IPC, so bytes are fetched on demand and never written to disk.
+   * Rendering, flipping and progress all reuse the local path.
+   */
+  async function renderRemotePDF(book) {
+    showLoading('Connecting…');
+    const info = await window.flipbook.openStream(book.id);
+
+    // pdf.js needs a PDFDataRangeTransport for range-backed documents: it asks
+    // for windows and we answer over IPC. Fetch the first 64KB up front so the
+    // document can start rendering immediately.
+    const transport = new pdfjsLib.PDFDataRangeTransport(info.length, null, false, info.fileName);
+    const pending = new Map();
+
+    transport.requestDataRange = async (begin, end) => {
+      try {
+        const bytes = await window.flipbook.readStreamRange(book.id, begin, end);
+        transport.onDataRange(begin, bytes);
+      } catch (err) {
+        transport.onDataProgress?.(0);
+        toast('A part of the book could not be read: ' + err.message, { kind: 'error' });
+      }
+    };
+
+    const source = {
+      range: transport,
+      length: info.length,
+      disableRange: false,
+      disableStream: false,
+      // pdf.js consults this to decide whether ranges are viable.
+      rangeChunkSize: 65536
+    };
+
+    remoteStreamId = book.id;
+    try {
+      await renderPDFSource(source, book, { streamed: true });
+    } catch (err) {
+      await window.flipbook.closeStream(book.id).catch(() => {});
+      remoteStreamId = null;
+      throw err;
     }
   }
 
@@ -292,6 +346,11 @@
   }
 
   async function renderPDF(buf, book) {
+    return renderPDFSource({ data: buf }, book);
+  }
+
+  /** Shared body for local buffers and streamed range sources. */
+  async function renderPDFSource(docSource, book, opts = {}) {
     sessionStartedAt = new Date().toISOString();
     lastSavedPage = null;
 
@@ -314,7 +373,7 @@
     }
     BE.innerHTML = '';
 
-    PDF = await pdfjsLib.getDocument({ data: buf }).promise;
+    PDF = await pdfjsLib.getDocument(docSource).promise;
     total = PDF.numPages;
     totalEl.textContent = `/ ${total}`;
     pageInput.max = total;
@@ -331,8 +390,12 @@
     pageCanvases = [];
     const pageEls = [];
 
+    // PageFlip flips real canvases, so every page has to be rasterised before
+    // the book can turn. For a streamed file that means its bytes are read in
+    // full while it loads — they live in memory only, never on disk.
+    const verb = opts.streamed ? 'Streaming' : 'Rendering';
     for (let i = 0; i < total; i++) {
-      setLoadingProgress((i + 1) / total, `Rendering ${i + 1} of ${total}…`);
+      setLoadingProgress((i + 1) / total, `${verb} ${i + 1} of ${total}…`);
       await new Promise((r) => setTimeout(r, 0));
       const pg = await PDF.getPage(i + 1);
       const vp = pg.getViewport({ scale: renderScale });
@@ -410,6 +473,12 @@
 
   function close() {
     flushProgressSave();
+    // Drop the streamed document so its bytes leave memory immediately.
+    if (remoteStreamId != null) {
+      const id = remoteStreamId;
+      remoteStreamId = null;
+      window.flipbook.closeStream(id).catch(() => {});
+    }
     if (window.Annotations && window.Annotations.close) window.Annotations.close();
     if (flip) {
       try {

@@ -1,0 +1,274 @@
+// Streams PDFs from a share link without writing them to disk.
+//
+// pdf.js wants random access, so the ideal is HTTP Range requests: fetch only
+// the byte windows it asks for and keep them in memory for the session. Not
+// every host honours Range (a Google Drive `uc?export=download` link often
+// returns 200 with the whole body and no Accept-Ranges), so each source is
+// probed once and falls back to a single full fetch held in memory.
+//
+// Nothing here ever touches the filesystem. When the book is closed the buffer
+// is dropped and the memory is released.
+
+const MAX_FULL_FETCH = 512 * 1024 * 1024; // refuse to pull a whole file beyond this into RAM
+
+/**
+ * Normalise a share URL into something fetchable.
+ * Google Drive and OneDrive share links are HTML pages by default; these
+ * rewrites point them at the raw bytes.
+ */
+function normalizeShareUrl(rawUrl) {
+  let url;
+  try {
+    url = new URL(String(rawUrl).trim());
+  } catch (err) {
+    throw new Error('That does not look like a link');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error('Only http and https links are supported');
+  }
+
+  const host = url.hostname.replace(/^www\./, '');
+
+  // Google Drive: /file/d/<id>/view, open?id=<id>, or uc?id=<id>
+  if (host === 'drive.google.com' || host === 'docs.google.com') {
+    let id = null;
+    const fileMatch = url.pathname.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
+    if (fileMatch) id = fileMatch[1];
+    if (!id) id = url.searchParams.get('id');
+    if (id) {
+      return {
+        url: `https://drive.google.com/uc?export=download&id=${id}`,
+        provider: 'gdrive',
+        remoteId: id
+      };
+    }
+  }
+
+  // OneDrive / SharePoint: a `download=1` query gets the bytes.
+  if (host.endsWith('onedrive.live.com') || host.endsWith('1drv.ms') || host.endsWith('sharepoint.com')) {
+    const u = new URL(url.toString());
+    u.searchParams.set('download', '1');
+    return { url: u.toString(), provider: 'onedrive', remoteId: url.pathname.split('/').pop() || null };
+  }
+
+  if (host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
+    const u = new URL(url.toString());
+    u.searchParams.set('dl', '1');
+    return { url: u.toString(), provider: 'dropbox', remoteId: null };
+  }
+
+  return { url: url.toString(), provider: host, remoteId: null };
+}
+
+function fileNameFromUrl(url) {
+  try {
+    const u = new URL(url);
+    const last = decodeURIComponent(u.pathname.split('/').pop() || '');
+    if (last && last.includes('.')) return last;
+    const id = u.searchParams.get('id');
+    if (id) return `drive-${id.slice(0, 8)}.pdf`;
+  } catch (err) {
+    /* fall through */
+  }
+  return 'streamed.pdf';
+}
+
+/**
+ * Probe a URL once: does it support Range, what is its length, what is it?
+ * Returns a small descriptor; never reads the whole body.
+ */
+async function probe(url, { signal } = {}) {
+  const head = await fetch(url, { method: 'HEAD', redirect: 'follow', signal });
+  const finalUrl = head.url || url;
+  const acceptRanges = (head.headers.get('accept-ranges') || '').toLowerCase();
+  const lenRaw = head.headers.get('content-length');
+  const contentType = (head.headers.get('content-type') || '').toLowerCase();
+  let length = lenRaw ? Number(lenRaw) : null;
+
+  // A 2-byte GET is the reliable way to learn whether Range works, because many
+  // hosts advertise nothing on HEAD.
+  let supportsRange = acceptRanges.includes('bytes');
+  if (!supportsRange) {
+    try {
+      const r = await fetch(finalUrl, { headers: { Range: 'bytes=0-1' }, redirect: 'follow', signal });
+      supportsRange = r.status === 206;
+      const cr = r.headers.get('content-range');
+      if (cr) {
+        const m = cr.match(/\/(\d+)/);
+        if (m) length = Number(m[1]);
+      }
+      if (r.body) {
+        try {
+          await r.body.cancel();
+        } catch (err) {
+          /* already closed */
+        }
+      }
+    } catch (err) {
+      supportsRange = false;
+    }
+  }
+
+  return {
+    finalUrl,
+    supportsRange,
+    length: Number.isFinite(length) ? length : null,
+    contentType,
+    etag: head.headers.get('etag') || null,
+    fileName: guessName(head.headers, finalUrl)
+  };
+}
+
+function guessName(headers, url) {
+  const cd = headers.get('content-disposition') || '';
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
+  if (m && m[1]) return decodeURIComponent(m[1]);
+  return fileNameFromUrl(url);
+}
+
+/**
+ * An in-memory byte store with optional range fetching.
+ * `getBytes(start, end)` resolves with exactly the requested window.
+ */
+class RemoteDocument {
+  constructor(descriptor, { signal } = {}) {
+    this.descriptor = descriptor;
+    this.signal = signal;
+    this.full = null;          // Buffer when the whole file is held
+    this.chunks = [];          // [{ start, end, buffer }] for ranged reads
+    this.bytesFetched = 0;
+    this.closed = false;
+  }
+
+  get length() {
+    return this.full ? this.full.length : this.descriptor.length;
+  }
+
+  get fetched() {
+    return this.bytesFetched;
+  }
+
+  async fetchRange(start, end) {
+    const r = await fetch(this.descriptor.finalUrl, {
+      headers: { Range: `bytes=${start}-${end}` },
+      redirect: 'follow',
+      signal: this.signal
+    });
+    if (r.status !== 206 && r.status !== 200) {
+      throw new Error(`Range request failed (HTTP ${r.status})`);
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    this.bytesFetched += buf.length;
+    return buf;
+  }
+
+  async fetchAll() {
+    if (this.full) return this.full;
+    if (this.descriptor.length && this.descriptor.length > MAX_FULL_FETCH) {
+      throw new Error(
+        `This file is ${Math.round(this.descriptor.length / 1048576)} MB and the link does not support partial downloads, so it cannot be streamed.`
+      );
+    }
+    const r = await fetch(this.descriptor.finalUrl, { redirect: 'follow', signal: this.signal });
+    if (!r.ok) throw new Error(`Download failed (HTTP ${r.status})`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    this.bytesFetched += buf.length;
+    this.full = buf;
+    this.descriptor.length = buf.length;
+    return buf;
+  }
+
+  /** Read [start, end) bytes, fetching only what is missing. */
+  async getBytes(start, end) {
+    if (this.closed) throw new Error('Document closed');
+    const stop = end - 1;
+
+    if (this.full) {
+      return new Uint8Array(this.full.subarray(start, Math.min(end, this.full.length)));
+    }
+
+    if (!this.descriptor.supportsRange) {
+      // Check the cap before pulling anything: a link that cannot do ranges
+      // means the whole file lands in RAM.
+      if (this.descriptor.length && this.descriptor.length > MAX_FULL_FETCH) {
+        throw new Error(
+          `This file is ${Math.round(this.descriptor.length / 1048576)} MB and the link does not support partial downloads, so it cannot be streamed.`
+        );
+      }
+      const all = await this.fetchAll();
+      return new Uint8Array(all.subarray(start, Math.min(end, all.length)));
+    }
+
+    // Serve from cache when the whole window is already present.
+    for (const c of this.chunks) {
+      if (c.start <= start && c.end >= stop) {
+        const offset = start - c.start;
+        return new Uint8Array(c.buffer.subarray(offset, offset + (end - start)));
+      }
+    }
+
+    const buf = await this.fetchRange(start, stop);
+    this.chunks.push({ start, end: start + buf.length, buffer: buf });
+    this.trimCache();
+    return new Uint8Array(buf.subarray(0, Math.min(end - start, buf.length)));
+  }
+
+  /** Keep the in-memory footprint bounded during long reading sessions. */
+  trimCache() {
+    let total = this.chunks.reduce((n, c) => n + c.buffer.length, 0);
+    const CAP = 64 * 1024 * 1024;
+    while (total > CAP && this.chunks.length > 1) {
+      const dropped = this.chunks.shift();
+      total -= dropped.buffer.length;
+    }
+  }
+
+  close() {
+    this.closed = true;
+    this.full = null;
+    this.chunks = [];
+    this.bytesFetched = 0;
+  }
+}
+
+/**
+ * Build an object pdf.js can consume directly. pdf.js accepts an object with
+ * `length` and `getByteRange` (or a plain array). Using getByteRange keeps
+ * fetching lazy, so opening a 200 MB PDF does not read 200 MB.
+ */
+function pdfSource(doc) {
+  const src = {
+    length: doc.length,
+    async getByteRange(begin, end) {
+      const bytes = await doc.getBytes(begin, end);
+      return bytes;
+    }
+  };
+  return src;
+}
+
+/** Open a streamed document from a share link. */
+async function openRemote(rawUrl, { signal } = {}) {
+  const normalized = normalizeShareUrl(rawUrl);
+  const descriptor = await probe(normalized.url, { signal });
+  if (descriptor.length === 0) {
+    throw new Error('That link returned no data. Check it is shared as "anyone with the link".');
+  }
+  if (descriptor.contentType && !descriptor.contentType.includes('pdf') && !descriptor.contentType.includes('octet')) {
+    if (descriptor.contentType.includes('text/html')) {
+      throw new Error('That link points at a web page, not a PDF. Use a direct file share link.');
+    }
+  }
+  const doc = new RemoteDocument(descriptor, { signal });
+  return { doc, provider: normalized.provider, remoteId: normalized.remoteId, descriptor };
+}
+
+module.exports = {
+  normalizeShareUrl,
+  fileNameFromUrl,
+  probe,
+  openRemote,
+  pdfSource,
+  RemoteDocument,
+  MAX_FULL_FETCH
+};
