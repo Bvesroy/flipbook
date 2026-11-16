@@ -78,6 +78,113 @@
     document.querySelectorAll('.papertype').forEach((b) => {
       b.classList.toggle('is-active', b.dataset.paper === paper);
     });
+    syncThemeButton();
+  }
+
+  /** Keep the one-click toggle's glyph and label honest about the current paper. */
+  function syncThemeButton() {
+    const btn = $('readerThemeBtn');
+    if (!btn) return;
+    const isDark = currentPaper === 'dark';
+    const slot = btn.querySelector('[data-icon]');
+    if (slot && slot.dataset.icon !== (isDark ? 'sun' : 'moon')) {
+      slot.dataset.icon = isDark ? 'sun' : 'moon';
+      slot.dataset.iconDone = '0';
+      slot.replaceChildren();
+      if (window.Icons && window.Icons.hydrate) window.Icons.hydrate(btn);
+    }
+    btn.classList.toggle('is-active', isDark);
+    btn.title = isDark ? 'Switch to Light Paper' : 'Switch to Dark Paper';
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  // --------------------------- page overview ------------------------------
+
+  let pageViewToken = 0;
+
+  function closePageView() {
+    const pv = $('readerPageView');
+    if (!pv || pv.hidden) return;
+    pv.hidden = true;
+    pv.classList.remove('is-open');
+    // Invalidate in-flight thumbnail work so a slow render cannot paint into
+    // a closed (and possibly reopened for another book) overlay.
+    pageViewToken++;
+  }
+
+  async function openPageView() {
+    if (!flip || !PDF) return;
+    const pv = $('readerPageView');
+    const body = $('pageViewBody');
+    const token = ++pageViewToken;
+
+    $('pageViewCount').textContent = `${total} page${total === 1 ? '' : 's'}`;
+    body.replaceChildren();
+    pv.hidden = false;
+    pv.classList.add('is-open');
+    if (window.Icons && window.Icons.hydrate) window.Icons.hydrate(pv);
+
+    const currentIdx = flip.getCurrentPageIndex();
+
+    for (let i = 0; i < total; i++) {
+      if (token !== pageViewToken) return;
+
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'pageview__item' + (i === currentIdx ? ' is-current' : '');
+      item.dataset.page = String(i + 1);
+      item.setAttribute('aria-label', `Go to page ${i + 1}`);
+
+      const thumb = document.createElement('div');
+      thumb.className = 'pageview__thumb';
+
+      const label = document.createElement('div');
+      label.className = 'pageview__label';
+      label.textContent = String(i + 1);
+
+      item.append(thumb, label);
+      body.appendChild(item);
+
+      item.addEventListener('click', () => {
+        goToPage(i);
+        closePageView();
+      });
+    }
+
+    // Render thumbnails after the grid is in the DOM so the overlay paints
+    // immediately and pages fill in progressively.
+    renderPageThumbs(token, currentIdx);
+
+    const current = body.querySelector('.pageview__item.is-current');
+    if (current && current.scrollIntoView) {
+      current.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  async function renderPageThumbs(token, currentIdx) {
+    const items = $('pageViewBody').querySelectorAll('.pageview__item');
+    for (let i = 0; i < items.length; i++) {
+      if (token !== pageViewToken) return;
+      const thumb = items[i].querySelector('.pageview__thumb');
+      if (!thumb) continue;
+      try {
+        const pg = await PDF.getPage(i + 1);
+        if (token !== pageViewToken) return;
+        const base = pg.getViewport({ scale: 1 });
+        // Width of the plate is CSS-driven; scale to a fixed 220px render width
+        // so thumbnails stay crisp on retina without a layout read per page.
+        const vp = pg.getViewport({ scale: 220 / base.width });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        await pg.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: vp }).promise;
+        if (token !== pageViewToken) return;
+        thumb.replaceChildren(canvas);
+      } catch (err) {
+        // A single unrenderable page must not abort the whole overview.
+        thumb.textContent = '';
+      }
+    }
   }
 
   function setZoom(pct) {
@@ -330,6 +437,7 @@
     reader.classList.remove('is-full', 'edge-top', 'edge-bottom', 'annotate');
     $('readerPanel').classList.remove('is-open');
     $('readerDisplayPop').hidden = true;
+    closePageView();
     $('findBar').hidden = true;
     if (window.Reader && window.Reader.resetPanel) window.Reader.resetPanel();
     if (window.Library && window.Library.refresh) window.Library.refresh();
@@ -550,6 +658,21 @@
     return ZOOM_SENSITIVITY[zoomSensitivity] || ZOOM_SENSITIVITY.normal;
   }
 
+  // How far a two-finger scroll pans a zoomed page, as a multiple of the
+  // trackpad's own delta. 1 leaves macOS's native feel untouched.
+  const SCROLL_SENSITIVITY = { slow: 0.5, normal: 1, fast: 2 };
+  let scrollSensitivity = localStorage.getItem('flipbook.scrollSensitivity') || 'normal';
+  if (!SCROLL_SENSITIVITY[scrollSensitivity]) scrollSensitivity = 'normal';
+
+  function setScrollSensitivity(level) {
+    scrollSensitivity = SCROLL_SENSITIVITY[level] ? level : 'normal';
+    localStorage.setItem('flipbook.scrollSensitivity', scrollSensitivity);
+  }
+
+  function scrollFactor() {
+    return SCROLL_SENSITIVITY[scrollSensitivity] || 1;
+  }
+
   function scheduleRerasterize() {
     clearTimeout(rerasterTimer);
     rerasterTimer = setTimeout(() => {
@@ -561,7 +684,17 @@
   stage.addEventListener(
     'wheel',
     (e) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey) {
+        // Two fingers scrolling a zoomed page: pan by the trackpad delta scaled
+        // by the chosen sensitivity. Handled here rather than by native
+        // scrolling so Slow, Normal and Fast all behave consistently.
+        if (!flip || !stage.classList.contains('is-zoomed')) return;
+        e.preventDefault();
+        const factor = scrollFactor();
+        stage.scrollLeft += e.deltaX * factor;
+        stage.scrollTop += e.deltaY * factor;
+        return;
+      }
       e.preventDefault();
       if (!flip) return;
 
@@ -609,9 +742,17 @@
     $('readerAnnotateBtn').classList.remove('is-active');
   });
 
-  // Contents button doubles as "go to page 1" when no outline is available.
-  $('readerTocBtn').addEventListener('click', () => {
-    goToPageNumber(1);
+  // Contents button opens a thumbnail overview of every page.
+  $('readerTocBtn').addEventListener('click', () => openPageView());
+  $('pageViewClose').addEventListener('click', () => closePageView());
+  $('readerPageView').addEventListener('click', (e) => {
+    if (e.target === $('readerPageView')) closePageView();
+  });
+
+  // One-click paper toggle. Cycles light <-> dark and mirrors the popover's
+  // segmented control, so both stay in sync.
+  $('readerThemeBtn').addEventListener('click', () => {
+    setPaper(currentPaper === 'dark' ? 'light' : 'dark');
   });
 
   // ------------------------------- keyboard -------------------------------
@@ -635,6 +776,12 @@
     }
 
     if (e.key === 'Escape') {
+      // The overview sits above the reader, so it consumes Escape first.
+      if (!$('readerPageView').hidden) {
+        e.preventDefault();
+        closePageView();
+        return;
+      }
       if (reader.classList.contains('is-full')) {
         toggleFull();
       } else if (typing) {
@@ -782,7 +929,9 @@
     setPaper,
     setZoom,
     setZoomSensitivity,
+    setScrollSensitivity,
     get zoomSensitivity() { return zoomSensitivity; },
+    get scrollSensitivity() { return scrollSensitivity; },
     setSound,
     refit,
     goToPageNumber,

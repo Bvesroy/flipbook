@@ -14,6 +14,7 @@
   const PREF_KEYS = {
     pageSound: 'flipbook.pageSound',
     zoomSensitivity: 'flipbook.zoomSensitivity',
+    scrollSensitivity: 'flipbook.scrollSensitivity',
     paper: 'flipbook.paper',
     readingZoom: 'flipbook.readingZoom',
     defaultLayout: 'flipbook.layout',
@@ -245,6 +246,26 @@
           (value) => {
             pref.set(PREF_KEYS.zoomSensitivity, value);
             if (window.Reader && window.Reader.setZoomSensitivity) window.Reader.setZoomSensitivity(value);
+          }
+        )
+      )
+    );
+    motion.appendChild(
+      row(
+        'Scroll sensitivity',
+        'How fast two fingers pan a zoomed-in page.',
+        segmented(
+          [
+            { label: 'Slow', value: 'slow' },
+            { label: 'Normal', value: 'normal' },
+            { label: 'Fast', value: 'fast' }
+          ],
+          pref.get(PREF_KEYS.scrollSensitivity, 'normal'),
+          (value) => {
+            pref.set(PREF_KEYS.scrollSensitivity, value);
+            if (window.Reader && window.Reader.setScrollSensitivity) {
+              window.Reader.setScrollSensitivity(value);
+            }
           }
         )
       )
