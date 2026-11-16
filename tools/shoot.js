@@ -171,6 +171,19 @@ async function run() {
       await shot('reader-05-dark');
       await js(`window.Reader.setPaper('light'); return true;`);
 
+      // pinch-zoom surface
+      await js(`
+        const stage = document.getElementById('readerStage');
+        for (let i = 0; i < 14; i++) {
+          stage.dispatchEvent(new WheelEvent('wheel', { deltaY: -8, ctrlKey: true, bubbles: true, cancelable: true }));
+        }
+        return true;
+      `);
+      await wait(900);
+      await shot('reader-06-zoomed');
+      await js(`window.Reader.setZoom(100); return true;`);
+      await wait(400);
+
       await js(`window.Reader.close(); return true;`);
       await wait(400);
     }

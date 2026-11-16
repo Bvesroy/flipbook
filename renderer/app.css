@@ -1525,6 +1525,20 @@ body {
   padding: var(--space-1) var(--space-2);
 }
 
+.popover__label--split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.popover__label--split span:last-child {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-secondary);
+}
+
 .popover__hint {
   font-size: var(--text-xs);
   color: var(--fg-tertiary);
@@ -2047,6 +2061,25 @@ body {
   justify-content: center;
   padding: calc(var(--toolbar-height) + var(--space-4)) var(--space-8) calc(var(--toolbar-height) + var(--space-4));
   transition: padding var(--duration-slow) var(--ease-in-out);
+}
+
+/* Zoomed past the viewport: the spread outgrows the stage and can be panned.
+   Overflow stays hidden while the book fits, so nothing scrolls at 100%. */
+.reader__stage.is-zoomed {
+  overflow: auto;
+  overscroll-behavior: contain;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: var(--space-6);
+}
+
+.reader__stage.is-zoomed .reader__book {
+  width: max-content;
+  height: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  align-items: flex-start;
+  justify-content: flex-start;
 }
 
 .reader__book {

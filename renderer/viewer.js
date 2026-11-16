@@ -8,6 +8,7 @@
 
   const reader = $('reader');
   const stage = $('readerStage');
+  const zoomSlider = $('readerZoom');
   const titleEl = $('readerTitle');
   const pageInput = $('readerPage');
   const totalEl = $('readerTotal');
@@ -25,6 +26,12 @@
   let pendingPage = null;
   let sessionStartedAt = null;
   let lastSavedPage = null;
+
+  let baseW = 0;                 // unzoomed book size, measured once at open
+  let baseH = 0;
+  let renderedScale = 1;        // scale the page canvases were drawn at
+  let pageCanvases = [];        // parallel to page elements
+  let rerasterToken = 0;
 
   let soundOn = localStorage.getItem('flipbook.pageSound') !== 'false';
   let currentPaper = localStorage.getItem('flipbook.paper') || 'light';
@@ -67,8 +74,13 @@
   }
 
   function setZoom(pct) {
-    zoomPct = pct;
-    localStorage.setItem('flipbook.readingZoom', String(pct));
+    const next = Math.max(60, Math.min(200, Math.round(pct)));
+    if (next === zoomPct) return;
+    zoomPct = next;
+    localStorage.setItem('flipbook.readingZoom', String(zoomPct));
+    if (zoomSlider) zoomSlider.value = String(zoomPct);
+    const label = $('readerZoomValue');
+    if (label) label.textContent = `${zoomPct}%`;
     if (flip) refit();
   }
 
@@ -201,6 +213,8 @@
     aspect = vp1.height / vp1.width;
 
     const renderScale = renderScaleFor(vp1);
+    renderedScale = renderScale;
+    pageCanvases = [];
     const pageEls = [];
 
     for (let i = 0; i < total; i++) {
@@ -219,16 +233,15 @@
       div.appendChild(c);
       BE.appendChild(div);
       pageEls.push(div);
+      pageCanvases.push({ canvas: c, scale: renderScale });
     }
 
     setLoadingProgress(1, 'Building the book…');
     await new Promise((r) => setTimeout(r, 40));
 
-    const rect = BE.getBoundingClientRect();
-    let bw = rect.width - 16;
-    let bh = rect.height;
-    if (bh / aspect > bw) bh = bw * aspect;
-    else bw = bh / aspect;
+    measureBase();
+    const bw = baseW;
+    const bh = baseH;
 
     flip = new St.PageFlip(BE, {
       width: Math.max(200, bw),
@@ -266,6 +279,7 @@
       }, 80);
     }
 
+    refit();
     syncPageUI();
 
     if (window.Annotations && window.Annotations.open) {
@@ -311,14 +325,80 @@
 
   // ------------------------------- refitting ------------------------------
 
-  function refit() {
-    if (!flip) return;
+  /** Measure the unzoomed book box. Called at open and on window resize only,
+   *  never from the zoom path, so a pinch cannot feed back into its own size. */
+  function measureBase() {
     const rect = BE.getBoundingClientRect();
     let bw = rect.width - 16;
     let bh = rect.height;
+    // `size: 'stretch'` splits this width across the two visible pages, so this
+    // is the single-page box the flipbook expects, not the spread width.
     if (bh / aspect > bw) bh = bw * aspect;
     else bw = bh / aspect;
-    if (bw > 0 && bh > 0) flip.update({ width: bw, height: bh });
+    if (bw <= 0 || bh <= 0) {
+      bw = Math.max(200, stage.getBoundingClientRect().width / 2);
+      bh = bw * aspect;
+    }
+    baseW = bw;
+    baseH = bh;
+  }
+
+  function refit() {
+    if (!flip || !baseW || !baseH) return;
+    const zoom = zoomPct / 100;
+    const bw = baseW * zoom;
+    const bh = baseH * zoom;
+    if (bw > 0 && bh > 0) {
+      // Drive the container size from JS. A percentage width would clamp the
+      // book to the stage and swallow the zoom.
+      const zoomed = zoom > 1.001;
+      stage.classList.toggle('is-zoomed', zoomed);
+      BE.style.width = zoomed ? `${Math.round(bw * 2 + 16)}px` : '100%';
+      BE.style.height = zoomed ? `${Math.round(bh)}px` : '100%';
+      BE.style.flex = zoomed ? 'none' : '';
+      flip.update({ width: bw, height: bh });
+    }
+  }
+
+  /**
+   * Redraw the visible pages at the current zoom so a magnified page is sharp
+   * rather than an upscaled bitmap. Only the pages near the current spread are
+   * redrawn; the rest keep their original canvases until they come into view.
+   */
+  async function rerasterizeForZoom() {
+    if (!flip || !PDF) return;
+    const pg1 = await PDF.getPage(1);
+    const target = renderScaleFor(pg1.getViewport({ scale: 1 }));
+    const scale = Math.max(renderedScale, target);
+    if (scale <= renderedScale * 1.01) return;
+
+    const token = ++rerasterToken;
+    const current = flip.getCurrentPageIndex();
+    const from = Math.max(0, current - 1);
+    const to = Math.min(total - 1, current + 2);
+
+    for (let i = from; i <= to; i++) {
+      if (token !== rerasterToken) return;
+      const entry = pageCanvases[i];
+      if (!entry || entry.scale >= scale * 0.99) continue;
+      try {
+        const pg = await PDF.getPage(i + 1);
+        const vp = pg.getViewport({ scale });
+        const c = document.createElement('canvas');
+        c.width = Math.round(vp.width);
+        c.height = Math.round(vp.height);
+        await pg.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise;
+        pg.cleanup();
+        if (token !== rerasterToken) return;
+        const old = entry.canvas;
+        if (old && old.parentNode) old.parentNode.replaceChild(c, old);
+        entry.canvas = c;
+        entry.scale = scale;
+      } catch (err) {
+        /* leave the existing canvas in place if a page fails to redraw */
+      }
+    }
+    if (token === rerasterToken) renderedScale = Math.min(scale, 2.2);
   }
 
   let resizeTimer = null;
@@ -326,6 +406,8 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (!flip) return;
+      stage.classList.remove('is-zoomed');
+      measureBase();
       refit();
       if (window.Annotations && window.Annotations.align) window.Annotations.align();
     }, 200);
@@ -425,8 +507,42 @@
   document.querySelectorAll('.papertype').forEach((btn) => {
     btn.addEventListener('click', () => setPaper(btn.dataset.paper));
   });
-  const zoomSlider = $('readerZoom');
   zoomSlider.addEventListener('input', () => setZoom(Number(zoomSlider.value)));
+
+  // Pinch to zoom. macOS delivers a trackpad pinch as a wheel event with
+  // ctrlKey set, which is also what ⌘-scroll sends; one handler covers both.
+  // Two-finger scroll without ctrl is left alone so the stage can pan a
+  // zoomed-in book.
+  let pinchAccum = 0;
+  let rerasterTimer = null;
+
+  function scheduleRerasterize() {
+    clearTimeout(rerasterTimer);
+    rerasterTimer = setTimeout(() => rerasterizeForZoom(), 260);
+  }
+
+  stage.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      if (!flip) return;
+
+      // Trackpads emit many small deltas; accumulate so a pinch feels
+      // continuous instead of stepping once per notch.
+      pinchAccum += e.deltaY;
+      const STEP = 8;
+      if (Math.abs(pinchAccum) >= STEP) {
+        const steps = Math.trunc(pinchAccum / STEP);
+        pinchAccum -= steps * STEP;
+        setZoom(zoomPct - steps * 2);
+      }
+
+      // Re-rasterise once the gesture settles so a zoomed page is sharp again.
+      scheduleRerasterize();
+    },
+    { passive: false }
+  );
 
   // Bookmarks and notes panel toggle
   $('readerNotesBtn').addEventListener('click', () => {
@@ -509,14 +625,14 @@
     }
     if (meta && (e.key === '+' || e.key === '=')) {
       e.preventDefault();
-      setZoom(Math.min(200, zoomPct + 10));
-      zoomSlider.value = String(zoomPct);
+      setZoom(zoomPct + 10);
+      scheduleRerasterize();
       return;
     }
     if (meta && e.key === '-') {
       e.preventDefault();
-      setZoom(Math.max(60, zoomPct - 10));
-      zoomSlider.value = String(zoomPct);
+      setZoom(zoomPct - 10);
+      scheduleRerasterize();
       return;
     }
 
@@ -656,6 +772,8 @@
   setPaper(currentPaper);
   setSound(soundOn);
   zoomSlider.value = String(zoomPct);
+  const bootZoomLabel = $('readerZoomValue');
+  if (bootZoomLabel) bootZoomLabel.textContent = `${zoomPct}%`;
 
   window.addEventListener('beforeunload', () => flushProgressSave());
   window.addEventListener('blur', () => flushProgressSave());
