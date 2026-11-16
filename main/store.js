@@ -26,12 +26,38 @@ CREATE TABLE IF NOT EXISTS books (
   remote_url TEXT,
   remote_id TEXT,
   remote_provider TEXT,
-  remote_etag TEXT
+  remote_etag TEXT,
+  origin TEXT NOT NULL DEFAULT 'local',
+  storage_status TEXT NOT NULL DEFAULT 'unknown',
+  storage_checked_at TEXT,
+  offline_copy_path TEXT,
+  offline_copy_at TEXT,
+  offline_copy_bytes INTEGER,
+  offline_validator TEXT,
+  offline_state TEXT NOT NULL DEFAULT 'none',
+  offline_error TEXT
 );
+CREATE TABLE IF NOT EXISTS book_assets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  path TEXT NOT NULL,
+  size_bytes INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (book_id, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_assets_book ON book_assets(book_id);
 CREATE TABLE IF NOT EXISTS folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  parent_id INTEGER REFERENCES folders(id) ON DELETE CASCADE
+  parent_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'collection',
+  path TEXT,
+  bookmark TEXT,
+  provider TEXT,
+  remote_id TEXT,
+  added_at TEXT,
+  last_opened_at TEXT
 );
 CREATE TABLE IF NOT EXISTS tags (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,6 +97,10 @@ CREATE TABLE IF NOT EXISTS reading_history (
   session_started_at TEXT NOT NULL,
   recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS library_state (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_books_folder ON books(folder_id);
 CREATE INDEX IF NOT EXISTS idx_books_recent ON books(last_opened_at);
 CREATE INDEX IF NOT EXISTS idx_history_book ON reading_history(book_id, recorded_at DESC);
@@ -103,7 +133,19 @@ const COLUMN_MAP = {
   publisher: 'publisher',
   publishedAt: 'published_at',
   description: 'description',
-  genre: 'genre'
+  genre: 'genre',
+  origin: 'origin',
+  storageStatus: 'storage_status',
+  storageCheckedAt: 'storage_checked_at',
+  offlineCopyPath: 'offline_copy_path',
+  offlineCopyAt: 'offline_copy_at',
+  offlineCopyBytes: 'offline_copy_bytes',
+  offlineValidator: 'offline_validator',
+  offlineState: 'offline_state',
+  // Why the last offline download stopped (network, disk, integrity). Additive
+  // to the storage contract: it is what lets a failed download still read as
+  // "Download failed" after a restart, instead of silently reverting.
+  offlineError: 'offline_error'
 };
 
 const SORTS = {
@@ -143,6 +185,40 @@ function migrate(db) {
   addIfMissing('remote_id', 'TEXT');
   addIfMissing('remote_provider', 'TEXT');
   addIfMissing('remote_etag', 'TEXT');
+  // Storage model (docs/flipbook-feature-contract.md): `origin` is where the
+  // canonical bytes live; the offline_* columns describe a cached copy of a
+  // remote book. Existing remote rows become origin='remote'; everything else
+  // stays a managed local file.
+  addIfMissing('origin', "TEXT NOT NULL DEFAULT 'local'");
+  addIfMissing('storage_status', "TEXT NOT NULL DEFAULT 'unknown'");
+  addIfMissing('storage_checked_at', 'TEXT');
+  addIfMissing('offline_copy_path', 'TEXT');
+  addIfMissing('offline_copy_at', 'TEXT');
+  addIfMissing('offline_copy_bytes', 'INTEGER');
+  addIfMissing('offline_validator', 'TEXT');
+  addIfMissing('offline_state', "TEXT NOT NULL DEFAULT 'none'");
+  addIfMissing('offline_error', 'TEXT');
+  db.exec("UPDATE books SET origin = 'remote' WHERE source = 'remote' AND origin != 'remote'");
+
+  // Folders gained a real directory identity: kind, absolute path, the
+  // security-scoped bookmark needed to reopen it across launches, and the
+  // provider id for cloud folders. Rows created before this change are
+  // collections (a named group of books) and keep behaving exactly as before,
+  // because every new column stays null and `kind` defaults to 'collection'.
+  const hasFolders = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'folders'").all().length > 0;
+  if (hasFolders) {
+    const fcols = db.prepare('PRAGMA table_info(folders)').all().map((c) => c.name);
+    const addFolderIfMissing = (name, type) => {
+      if (!fcols.includes(name)) db.exec(`ALTER TABLE folders ADD COLUMN ${name} ${type}`);
+    };
+    addFolderIfMissing('kind', "TEXT NOT NULL DEFAULT 'collection'");
+    addFolderIfMissing('path', 'TEXT');
+    addFolderIfMissing('bookmark', 'TEXT');
+    addFolderIfMissing('provider', 'TEXT');
+    addFolderIfMissing('remote_id', 'TEXT');
+    addFolderIfMissing('added_at', 'TEXT');
+    addFolderIfMissing('last_opened_at', 'TEXT');
+  }
 }
 
 function createStore(dbPath) {
@@ -251,6 +327,49 @@ function createStore(dbPath) {
       return deleteBook.run(id).changes > 0;
     },
 
+    /**
+     * Clear everything that hung off a book row.
+     *
+     * The foreign keys declare ON DELETE CASCADE, but a database file written
+     * by an older build may predate them, and a stray bookmark or reading
+     * session would then outlive its book. Removing the dependants explicitly
+     * makes the promise independent of how the file was created.
+     */
+    forgetBookRelations(id) {
+      const tables = ['book_tags', 'bookmarks', 'notes', 'annotations', 'reading_history'];
+      const run = db.transaction((bookId) => {
+        for (const t of tables) db.prepare(`DELETE FROM ${t} WHERE book_id = ?`).run(bookId);
+      });
+      run(id);
+    },
+
+    // ---------- small key/value store ----------
+    // Used for facts about the library that are not about a single column, such
+    // as where the offline copy of a streamed book was cached.
+    setState(key, value) {
+      if (value == null || value === '') {
+        db.prepare('DELETE FROM library_state WHERE key = ?').run(String(key));
+        return null;
+      }
+      db.prepare(
+        'INSERT INTO library_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+      ).run(String(key), String(value));
+      return String(value);
+    },
+
+    getState(key) {
+      const row = db.prepare('SELECT value FROM library_state WHERE key = ?').get(String(key));
+      return row ? row.value : null;
+    },
+
+    /** Every key starting with a prefix, as a plain object. */
+    statePrefix(prefix) {
+      const rows = db.prepare("SELECT key, value FROM library_state WHERE key LIKE ? ESCAPE '\\'").all(
+        String(prefix).replace(/[%_]/g, (m) => '\\' + m) + '%'
+      );
+      return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    },
+
     listFolders() {
       return selectFolders.all();
     },
@@ -333,6 +452,90 @@ function createStore(dbPath) {
     addFolder(name, parentId = null) {
       const info = insertFolder.run(name, parentId);
       return Number(info.lastInsertRowid);
+    },
+
+    /**
+     * Register a real directory as a browseable folder.
+     *
+     * A folder is stored once per absolute path (or per cloud folder id) so
+     * adding the same directory twice focuses the existing entry instead of
+     * creating a duplicate. Re-adding also refreshes the bookmark, which is
+     * what keeps access alive when macOS rotates it.
+     */
+    addFolderLink({ name, path, bookmark = null, provider = null, remoteId = null, kind = 'local', parentId = null }) {
+      const cleanName = String(name || '').trim() || 'Folder';
+      const existing = provider
+        ? db.prepare('SELECT * FROM folders WHERE provider = ? AND remote_id = ?').get(provider, remoteId)
+        : db.prepare('SELECT * FROM folders WHERE kind = ? AND path = ?').get(kind, path);
+      if (existing) {
+        db.prepare('UPDATE folders SET bookmark = COALESCE(?, bookmark), name = ? WHERE id = ?')
+          .run(bookmark, cleanName, existing.id);
+        return { id: existing.id, created: false };
+      }
+      const info = db.prepare(`
+        INSERT INTO folders (name, parent_id, kind, path, bookmark, provider, remote_id, added_at)
+        VALUES (@name, @parentId, @kind, @path, @bookmark, @provider, @remoteId, @addedAt)
+      `).run({
+        name: cleanName,
+        parentId,
+        kind,
+        path: path || null,
+        bookmark: bookmark || null,
+        provider: provider || null,
+        remoteId: remoteId || null,
+        addedAt: new Date().toISOString()
+      });
+      return { id: Number(info.lastInsertRowid), created: true };
+    },
+
+    getFolder(id) {
+      return db.prepare('SELECT * FROM folders WHERE id = ?').get(id);
+    },
+
+    /** Root-level folders only: those with no parent to climb to. */
+    listRootFolders() {
+      return db.prepare("SELECT * FROM folders WHERE parent_id IS NULL ORDER BY name COLLATE NOCASE ASC").all();
+    },
+
+    listChildFolders(parentId) {
+      if (parentId == null) return this.listRootFolders();
+      return db.prepare('SELECT * FROM folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE ASC').all(parentId);
+    },
+
+    updateFolder(id, patch) {
+      const allowed = { name: 'name', path: 'path', bookmark: 'bookmark', provider: 'provider', remote_id: 'remote_id', kind: 'kind', parent_id: 'parent_id' };
+      const cols = [];
+      const params = { id };
+      for (const [k, v] of Object.entries(patch || {})) {
+        if (allowed[k]) {
+          cols.push(`${allowed[k]} = @${allowed[k]}`);
+          params[allowed[k]] = v;
+        }
+      }
+      if (!cols.length) return this.getFolder(id);
+      db.prepare(`UPDATE folders SET ${cols.join(', ')} WHERE id = @id`).run(params);
+      return this.getFolder(id);
+    },
+
+    touchFolder(id) {
+      db.prepare('UPDATE folders SET last_opened_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+    },
+
+    /**
+     * The chain from the root folder down to `id`, inclusive.
+     * Used for breadcrumbs; guarded against a parent cycle so a corrupt row can
+     * never hang the renderer.
+     */
+    folderTrail(id) {
+      const trail = [];
+      const seen = new Set();
+      let cur = id == null ? null : this.getFolder(id);
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        trail.unshift(cur);
+        cur = cur.parent_id == null ? null : this.getFolder(cur.parent_id);
+      }
+      return trail;
     },
 
     renameFolder(id, name) {

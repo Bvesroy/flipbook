@@ -148,3 +148,4 @@ function removePdf(store, id) {
 }
 
 module.exports = { importPdf, removePdf, getBooksDir, placeholderCover, extractMetadata, writeAtomic };
+

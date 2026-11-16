@@ -7,8 +7,11 @@
   const listeners = new Set();
 
   const state = {
-    view: 'home', // home | all | reading | favorites | collection | author
+    view: 'home', // home | all | reading | favorites | collection | folder
     collectionId: null,
+    folderId: null,          // root folder entry being browsed
+    folderStack: [],         // trail of resolved folder listings, newest last
+    folderListing: null,     // the listing currently displayed
     authorName: null,
     layout: localStorage.getItem('flipbook.layout') || 'grid',
     sort: localStorage.getItem('flipbook.sort') || 'created_at',
@@ -17,6 +20,11 @@
     books: [],
     home: null,
     collections: [],
+    // bookId -> { state, canRemove, canDelete, ... } from the main process.
+    // The one place the UI learns whether a book's file is here, in the cloud,
+    // cached offline, or gone missing.
+    fileStates: {},
+    folders: [],             // registered folder entries shown in the sidebar
     selectionId: null,
     inspectorOpen: false,
     sidebarVisible: localStorage.getItem('flipbook.sidebar') !== 'hidden'
@@ -79,24 +87,131 @@
 
   function selectedBook() {
     if (state.selectionId == null) return null;
+    const home = state.home || { inProgress: [], recent: [], added: [], favorites: [] };
     return (
       state.books.find((b) => b.id === state.selectionId) ||
-      (state.home ? [...state.home.inProgress, ...state.home.recent, ...state.home.added].find((b) => b.id === state.selectionId) : null) ||
+      [...(home.inProgress || []), ...(home.recent || []), ...(home.added || []), ...(home.favorites || [])].find(
+        (b) => b.id === state.selectionId
+      ) ||
       null
     );
   }
 
+  // ------------------------------ file states -----------------------------
+
+  /** Remember what each visible book's bytes are, so views can render badges. */
+  function setFileStates(patch) {
+    set({ fileStates: { ...state.fileStates, ...patch } });
+  }
+
+  function fileStateOf(bookOrId) {
+    const id = typeof bookOrId === 'object' && bookOrId ? bookOrId.id : bookOrId;
+    return state.fileStates[id] || null;
+  }
+
   // -------------------------------- navigation ----------------------------
 
+  // Browser-style history so back and forward behave the way they do in
+  // Finder: entering a subfolder pushes, going back pops to the exact listing
+  // you came from rather than recomputing it.
+  const backStack = [];
+  const forwardStack = [];
+
+  /** Snapshot the parts of state a back/forward jump must restore. */
+  function snapshot() {
+    return {
+      view: state.view,
+      collectionId: state.collectionId,
+      folderId: state.folderId,
+      folderStack: state.folderStack.slice(),
+      folderListing: state.folderListing,
+      authorName: state.authorName,
+      query: state.query
+    };
+  }
+
+  function restore(snap) {
+    set({ ...snap, selectionId: null, inspectorOpen: false });
+  }
+
   function navigate(view, opts = {}) {
+    const snap = snapshot();
+    // Any deliberate navigation invalidates the forward trail.
+    backStack.push(snap);
+    if (backStack.length > 60) backStack.shift();
+    forwardStack.length = 0;
+
     set({
       view,
       collectionId: opts.collectionId ?? null,
+      folderId: opts.folderId ?? null,
+      folderStack: opts.folderStack ?? [],
+      folderListing: opts.folderListing ?? null,
       authorName: opts.authorName ?? null,
-      query: '',
+      query: opts.query ?? '',
       selectionId: null,
       inspectorOpen: false
     });
+  }
+
+  /** Push a folder listing onto the current browsing session. */
+  function enterFolder(listing, { reset = false } = {}) {
+    const snap = snapshot();
+    backStack.push(snap);
+    if (backStack.length > 60) backStack.shift();
+    forwardStack.length = 0;
+    const sameRoot = !reset && state.view === 'folder' && state.folderId != null && state.folderId === (listing.folderId ?? state.folderId);
+    const newStack = sameRoot ? [...state.folderStack, listing] : [listing];
+    set({
+      view: 'folder',
+      folderId: listing.folderId ?? state.folderId,
+      folderStack: newStack,
+      folderListing: listing,
+      selectionId: null,
+      inspectorOpen: false
+    });
+  }
+
+  /**
+   * Jump to a depth in the folder trail (a breadcrumb click).
+   * Depth 0 is the root entry, so `goToTrailDepth(0)` shows the root listing.
+   */
+  function goToTrailDepth(depth) {
+    const stack = state.folderStack.slice(0, depth + 1);
+    if (!stack.length) return false;
+    const snap = snapshot();
+    backStack.push(snap);
+    forwardStack.length = 0;
+    set({
+      view: 'folder',
+      folderStack: stack,
+      folderListing: stack[stack.length - 1],
+      selectionId: null,
+      inspectorOpen: false
+    });
+    return true;
+  }
+
+  function canGoBack() {
+    return backStack.length > 0;
+  }
+
+  function canGoForward() {
+    return forwardStack.length > 0;
+  }
+
+  function goBack() {
+    if (!backStack.length) return false;
+    forwardStack.push(snapshot());
+    restore(backStack.pop());
+    return true;
+  }
+
+  function goForward() {
+    if (!forwardStack.length) return false;
+    backStack.push(snapshot());
+    restore(forwardStack.pop());
+    return true;
   }
 
   // -------------------------------- filtering -----------------------------
@@ -129,7 +244,15 @@
     select,
     closeInspector,
     selectedBook,
+    setFileStates,
+    fileStateOf,
     navigate,
+    enterFolder,
+    goToTrailDepth,
+    goBack,
+    goForward,
+    canGoBack,
+    canGoForward,
     applyFilter,
     isFinished
   };

@@ -1,7 +1,7 @@
 // Registers every IPC handler Flipbook exposes to the renderer.
 // Extracted from main.js so the visual-QA harness (tools/shoot.js) can drive the
 // real UI through the same code path instead of stubbing anything.
-const { app, ipcMain, dialog } = require('electron');
+const { app, ipcMain, dialog, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -10,34 +10,36 @@ const {
   importPdf,
   removePdf,
   getBooksDir,
-  getOfflineDir,
-  offlinePathFor,
   extractMetadata,
   placeholderCover,
   writeAtomic
 } = require('./books');
 const {
   isCloud,
+  isCloudFolder,
   exists,
   removeEntry,
   deleteEntry,
-  removeOfflineCopy,
+  removeFolderEntry,
+  deleteFolderEntry,
   capabilitiesFor,
-  cacheKey
+  folderCapabilitiesFor,
+  describeState
 } = require('./library-files');
 const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, listPages } = require('./editor');
 const { loadAnnotations, saveAnnotations } = require('./annotations');
 const { openRemote, normalizeShareUrl, probe, pdfSource, listDriveFolder } = require('./stream');
+const { resolveFolder, resolveChildFolder, listLocalFolder, encodeBookmark, isReadable } = require('./folders');
 const {
   createOfflineDownloader,
   revalidateAll,
-  removeOfflineCopy: removeOfflineCache,
+  removeOfflineCopy,
   offlineUsage,
   offlineDirFor
 } = require('./offline');
 const { describeStorage, resolveReadPath } = require('./storage');
 
-function walkPdfs(dir) {
+function walkPdfs(dir, { recursive = true, all = false } = {}) {
   const out = [];
   let entries;
   try {
@@ -48,10 +50,35 @@ function walkPdfs(dir) {
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
     const p = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walkPdfs(p));
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith('.pdf')) out.push(p);
+    if (entry.isDirectory()) {
+      if (recursive) out.push(...walkPdfs(p, { recursive, all }));
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const lower = entry.name.toLowerCase();
+    if (all ? isReadable(entry.name) : lower.endsWith('.pdf')) out.push(p);
   }
   return out;
+}
+
+/**
+ * Does this build support security-scoped bookmarks?
+ *
+ * Electron only returns bookmark blobs from a native dialog when the app runs
+ * as a Mac App Store build on macOS; elsewhere `securityScopedBookmarks`
+ * yields nothing and asking for it does not help. Detection, not optimism: we
+ * only request bookmarks when they can actually be produced, and fall back to
+ * the plain path otherwise (which is what works in a normal build).
+ */
+function supportsScopedBookmarks() {
+  if (process.platform !== 'darwin') return false;
+  if (process.mas !== true) return false;
+  try {
+    const { app } = require('electron');
+    return typeof app.startAccessingSecurityScopedResource === 'function';
+  } catch (err) {
+    return false;
+  }
 }
 
 /**
@@ -102,6 +129,30 @@ function registerIpc({ quiet = false } = {}) {
     const row = store.getBook(id);
     if (!row) throw new Error('Book not found: ' + id);
     return row;
+  };
+
+  // What the last delete moved to the Trash, so a mistake can be described
+  // precisely (and found in Finder) instead of just reported as "deleted".
+  let lastTrashed = null;
+
+  /** Release any live streamed handle for a book before its row goes away. */
+  const closeStreamFor = (id) => {
+    const entry = remoteDocs.get(id);
+    if (entry) {
+      try {
+        entry.doc.close();
+      } catch (err) {
+        /* already closed */
+      }
+      remoteDocs.delete(id);
+    }
+  };
+
+  /** Tell the window the library changed underneath it. */
+  const notifyLibraryChanged = () => {
+    for (const win of require('electron').BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('library:changed');
+    }
   };
 
   function backupBook(id) {
@@ -168,14 +219,13 @@ function registerIpc({ quiet = false } = {}) {
   // `library:delete` moves the file to the macOS Trash and then drops it. A
   // cloud book is refused by both, in the main process, from its own row.
 
-  const offlinePath = (id) => offlinePathFor(userData, id);
   const trashedCopy = (p) => shell.trashItem(p);
 
   /** What this book can do, so the UI offers only actions that would succeed. */
   ipcMain.handle('library:capabilities', (e, id) => {
     const row = store.getBook(id);
     if (!row) throw new Error('Book not found: ' + id);
-    return capabilitiesFor(row, booksDir, offlinePath(id));
+    return capabilitiesFor(row);
   });
 
   ipcMain.handle('library:remove', (e, id) => {
@@ -211,84 +261,14 @@ function registerIpc({ quiet = false } = {}) {
     return result;
   });
 
-  /** Take the cached copy of a cloud book back off this Mac. */
-  ipcMain.handle('library:removeOffline', (e, id) => {
-    const row = store.getBook(id);
-    if (!isCloud(row)) throw new Error('That book is not streamed');
-    closeStreamFor(id);
-    const result = removeOfflineCopy({ store, row, cachePath: offlinePath(id) });
-    notifyLibraryChanged();
-    return result;
-  });
-
-  /**
-   * Download a cloud book so it reads without a connection.
-   *
-   * The bytes land in `offline/`, beside the database rather than in `books/`,
-   * so a cached cloud file is never confused with an imported one. Progress is
-   * pushed to the window as it arrives; the download is never silent because a
-   * large book over a slow link is exactly when a person wonders if it worked.
-   */
+  /** Download a cloud book so it reads with no connection. */
   ipcMain.handle('library:downloadOffline', async (e, id) => {
     const row = assertBook(id);
-    if (!isCloud(row)) throw new Error('That book is already on this Mac');
-
-    const sender = e.sender;
-    const total = row.size_bytes || 0;
-    const progress = (received) => {
-      if (sender.isDestroyed()) return;
-      sender.send('library:offlineProgress', {
-        id,
-        received,
-        total,
-        done: total > 0 && received >= total
-      });
-    };
-
-    const dest = offlinePath(id);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-
-    try {
-      progress(0);
-      const entry = remoteDocs.get(id);
-      let bytes;
-      if (entry) {
-        // Already open in the reader: reuse its buffer rather than fetching twice.
-        bytes = await entry.doc.getBytes(0, entry.doc.length);
-      } else {
-        const { doc } = await openRemote(row.remote_url);
-        try {
-          bytes = await doc.getBytes(0, doc.length);
-          store.updateBook(id, { sizeBytes: doc.length });
-        } finally {
-          doc.close();
-        }
-      }
-      const buf = Buffer.from(bytes.buffer ? bytes : Buffer.from(bytes));
-      writeAtomic(dest, (tmp) => fs.writeFileSync(tmp, buf));
-      store.setState(cacheKey(id), dest);
-      progress(buf.length);
-      notifyLibraryChanged();
-      return { ok: true, id, path: dest, sizeBytes: buf.length };
-    } catch (err) {
-      // A partial write must never be treated as a usable copy.
-      try {
-        fs.unlinkSync(dest);
-      } catch (e2) {
-        /* nothing was written */
-      }
-      store.setState(cacheKey(id), '');
-      throw new Error(`That book could not be downloaded: ${err.message}`);
-    }
-  });
-
-  /** Read the cached copy of a cloud book, for a reader with no connection. */
-  ipcMain.handle('library:readOffline', (e, id) => {
-    const row = assertBook(id);
-    if (!isCloud(row)) throw new Error('That book is not streamed');
-    const p = offlinePath(id);
-    if (!exists(p)) throw new Error('There is no offline copy of that book on this Mac');
-    return fs.promises.readFile(p);
+    if (!isCloud(row)) throw new Error('That book is already stored on this Mac.');
+    const updated = await offline.downloadOffline({ store, dir: offlineDir }, id);
+    if (updated && updated.offline_error) throw new Error(updated.offline_error);
+    notifyLibraryChanged();
+    return { ok: true, id, bytes: updated ? updated.offline_copy_bytes : null };
   });
 
   /**
@@ -300,8 +280,7 @@ function registerIpc({ quiet = false } = {}) {
     for (const id of Array.isArray(ids) ? ids : []) {
       const row = store.getBook(id);
       if (!row) continue;
-      const caps = capabilitiesFor(row, booksDir, offlinePath(id));
-      out[id] = { state: caps.state, ...caps };
+      out[id] = describeState(row);
     }
     return out;
   });
@@ -311,9 +290,10 @@ function registerIpc({ quiet = false } = {}) {
   ipcMain.handle('library:revealInFinder', (e, id) => {
     const row = assertBook(id);
     if (isCloud(row)) {
-      const p = offlinePath(id);
-      if (!exists(p)) throw new Error('There is no offline copy to show');
-      shell.showItemInFolder(p);
+      if (!row.offline_copy_path || !exists(row.offline_copy_path)) {
+        throw new Error('There is no offline copy to show');
+      }
+      shell.showItemInFolder(row.offline_copy_path);
       return true;
     }
     if (!exists(row.path)) throw new Error('That file is no longer at its original location');
@@ -371,6 +351,263 @@ function registerIpc({ quiet = false } = {}) {
   ipcMain.handle('folders:delete', (e, id) => store.deleteFolder(id));
   ipcMain.handle('folders:assign', (e, bookId, folderId) => store.setBookFolders(bookId, folderId));
   ipcMain.handle('folders:books', (e, id, opts) => store.listBooks({ folderId: id, sort: (opts && opts.sort) || 'created_at' }));
+
+  // ---------- folder links: real directories, not static entries ----------
+  //
+  // Adding a folder makes it a library entry with a saved location, so it can
+  // be opened, browsed and re-read on the next launch. The bookmark is what
+  // survives a restart on macOS, where a path alone is not permission to read
+  // Documents, Desktop or Downloads.
+
+  /** Register one filesystem path as a browseable folder entry. */
+  async function addLocalFolderLink(targetPath, { bookmark = null, parentId = null } = {}) {
+    const resolved = path.resolve(String(targetPath));
+    const stat = await fs.promises.stat(resolved);
+    if (!stat.isDirectory()) {
+      throw new Error('That is a file, not a folder. Add it as a book instead.');
+    }
+
+    let encoded = bookmark;
+    if (!encoded) encoded = makeBookmarkForPath(resolved);
+
+    const { id, created } = store.addFolderLink({
+      name: path.basename(resolved) || resolved,
+      path: resolved,
+      bookmark: encoded,
+      kind: 'local',
+      parentId
+    });
+
+    // Prove the folder is readable right now. A folder the app cannot read is
+    // still added — the user chose it — but they are told immediately instead
+    // of discovering a permission wall on first click.
+    const probeListing = await listLocalFolder(store.getFolder(id));
+    return {
+      folder: store.getFolder(id),
+      created,
+      state: probeListing.state,
+      message: probeListing.message,
+      itemCount: (probeListing.folders || []).length + (probeListing.files || []).length
+    };
+  }
+
+  /**
+   * Create a security-scoped bookmark for a path.
+   * Electron only exposes this on macOS; elsewhere the plain path is enough.
+   */
+  function makeBookmarkForPath(targetPath) {
+    // A bookmark can only be minted by the native picker (see
+    // folders:addFromDialog). For a path we were handed there is nothing to
+    // create, so the path is stored and used directly; a permission wall
+    // surfaces as `denied` with a Relocate action rather than a silent failure.
+    void targetPath;
+    return null;
+  }
+
+  ipcMain.handle('folders:addLink', async (e, input) => {
+    const raw = String(input == null ? '' : input).trim();
+    if (!raw) throw new Error('Paste a folder path or a folder link.');
+
+    // A pasted https:// Drive folder link becomes a cloud folder entry.
+    if (/^https?:\/\//i.test(raw)) {
+      const normalized = normalizeShareUrl(raw);
+      if (normalized.kind !== 'folder') {
+        throw new Error('That is a file link, not a folder link. Add it from Import → From a Link.');
+      }
+      if (normalized.provider !== 'gdrive-folder') {
+        throw new Error('Only Google Drive folders can be added as a link.');
+      }
+      const remoteId = normalized.remoteId;
+      const { id, created } = store.addFolderLink({
+        name: 'Drive folder',
+        provider: 'gdrive',
+        remoteId,
+        kind: 'cloud'
+      });
+      // One request both proves access and tells us what is inside, so the
+      // entry is never shown as an empty folder that later turns out to hold
+      // books.
+      const listing = await resolveFolder(store.getFolder(id));
+      return {
+        folder: store.getFolder(id),
+        created,
+        state: listing.state,
+        message: listing.message,
+        itemCount: (listing.folders || []).length + (listing.files || []).length
+      };
+    }
+
+    // A filesystem path.
+    const cleaned = raw.startsWith('file://') ? require('node:url').fileURLToPath(raw) : raw;
+    return addLocalFolderLink(cleaned);
+  });
+
+  /** Open the native folder picker and register the chosen directory. */
+  ipcMain.handle('folders:addFromDialog', async () => {
+    const wantBookmark = supportsScopedBookmarks();
+    const r = await dialog.showOpenDialog({
+      properties: ['openDirectory', 'createDirectory'],
+      title: 'Add a Folder to Your Library',
+      buttonLabel: 'Add Folder',
+      // Only requested where it works; see supportsScopedBookmarks().
+      securityScopedBookmarks: wantBookmark
+    });
+    if (r.canceled || !r.filePaths.length) return null;
+
+    // The picker is the only place macOS will mint a bookmark for a location,
+    // so when one comes back we store it: that is what makes the folder
+    // reachable again after a restart without a permission prompt.
+    const bookmark = wantBookmark && Array.isArray(r.bookmarks) ? r.bookmarks[0] : null;
+    return addLocalFolderLink(r.filePaths[0], { bookmark: bookmark || null });
+  });
+
+  /** Resolve a folder into its current, real contents. */
+  ipcMain.handle('folders:resolve', async (e, id) => {
+    const folder = store.getFolder(id);
+    if (!folder) throw new Error('That folder is not in your library.');
+    const listing = await resolveFolder(folder);
+    store.touchFolder(id);
+    return {
+      id: folder.id,
+      name: folder.name,
+      kind: folder.kind,
+      path: folder.path,
+      provider: folder.provider,
+      remoteId: folder.remote_id,
+      trail: [
+        ...store.folderTrail(id).map((f) => ({ id: f.id, name: f.name, kind: f.kind, path: f.path })),
+        ...(listing.trail ? listing.trail.slice(1) : [])
+      ],
+      ...listing
+    };
+  });
+
+  /**
+   * Resolve a child folder that is not itself a stored row.
+   *
+   * Navigating into a subfolder is browsing a directory the parent already
+   * granted access to, so it does not need its own database row. The renderer
+   * passes the parent id plus either a path, a relative name, or, for cloud folders, the
+   * child's remote id.
+   */
+  ipcMain.handle('folders:resolveChild', async (e, parentId, child) => {
+    const parent = store.getFolder(parentId);
+    if (!parent) throw new Error('That folder is not in your library.');
+    return resolveChildFolder(parent, child);
+  });
+
+  /** Remove a folder entry. Nothing on disk or in the cloud is touched. */
+  ipcMain.handle('folders:removeLink', (e, id) => {
+    const folder = store.getFolder(id);
+    if (!folder) return false;
+    const result = removeFolderEntry({ store, folder });
+    notifyLibraryChanged();
+    return result;
+  });
+
+  /** Delete a local folder: moves to macOS Trash, then drops entry. */
+  ipcMain.handle('folders:deleteLink', async (e, id) => {
+    const folder = store.getFolder(id);
+    if (!folder) throw new Error('Folder not found: ' + id);
+    const result = await deleteFolderEntry({ store, booksDir, folder, trash: trashedCopy });
+    notifyLibraryChanged();
+    return result;
+  });
+
+  /** Folder capabilities for context menus and visual affordances. */
+  ipcMain.handle('folders:capabilities', (e, id) => {
+    const folder = store.getFolder(id);
+    if (!folder) throw new Error('Folder not found: ' + id);
+    return folderCapabilitiesFor(folder);
+  });
+
+  /** Native macOS confirmation dialog for destructive actions. */
+  ipcMain.handle('dialog:confirmDelete', async (e, { title, path: itemPath, isFolder = false }) => {
+    const { BrowserWindow } = require('electron');
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const itemType = isFolder ? 'folder' : 'file';
+    const result = await dialog.showMessageBox(win || undefined, {
+      type: 'warning',
+      buttons: ['Move to Trash', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+      message: `Move “${title}” to the Trash?`,
+      detail: `The ${itemType} at “${itemPath || title}” will be moved to the macOS Trash and removed from Flipbook. You can put it back from Finder.`
+    });
+    return result.response === 0;
+  });
+
+  ipcMain.handle('folders:renameLink', (e, id, name) => {
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('A folder name is required');
+    return store.updateFolder(id, { name: clean });
+  });
+
+  /**
+   * Open the folder in Finder. Used by the folder context menu so the real
+   * directory is one click away, which is the honest answer to "is this a real
+   * folder?"
+   */
+  ipcMain.handle('folders:revealInFinder', async (e, id) => {
+    const folder = store.getFolder(id);
+    if (!folder || !folder.path) return false;
+    const { shell } = require('electron');
+    shell.showItemInFolder(folder.path);
+    return true;
+  });
+
+  /** Add every readable book inside a folder entry to the library. */
+  ipcMain.handle('folders:importContents', async (e, id, opts) => {
+    const folder = store.getFolder(id);
+    if (!folder) throw new Error('That folder is not in your library.');
+    const recursive = !!(opts && opts.recursive);
+    const imported = [];
+    let failed = 0;
+
+    if (folder.provider) {
+      const listing = await resolveFolder(folder);
+      if (listing.state !== 'ok') throw new Error(listing.message || 'That folder could not be read.');
+      for (const f of listing.files) {
+        if (!f.readable) continue;
+        try {
+          imported.push(await addRemoteBook({
+            url: f.url,
+            provider: folder.provider,
+            remoteId: f.remoteId,
+            titleHint: f.name,
+            probeFirst: false
+          }));
+        } catch (err) {
+          failed++;
+        }
+      }
+      return { imported, failed };
+    }
+
+    const pdfs = walkPdfs(folder.path, { recursive, all: true });
+    for (const p of pdfs) {
+      try {
+        imported.push(await importPdf(store, p, booksDir));
+      } catch (err) {
+        failed++;
+      }
+    }
+    return { imported, failed };
+  });
+
+  /** List every folder entry currently in the library. */
+  ipcMain.handle('folders:listLinks', () => {
+    return store.listRootFolders().map((f) => ({
+      id: f.id,
+      name: f.name,
+      kind: f.kind,
+      path: f.path,
+      provider: f.provider,
+      remoteId: f.remote_id,
+      lastOpenedAt: f.last_opened_at
+    }));
+  });
 
   // ---------- reading ----------
   ipcMain.handle('books:open', (e, id) => {
@@ -455,6 +692,10 @@ function registerIpc({ quiet = false } = {}) {
       format: 'pdf'
     });
     store.updateBook(id, {
+      // `origin` is the authoritative storage fact (see
+      // docs/flipbook-feature-contract.md §2.1); `source` is kept in step only
+      // because older rows and the legacy IPC predicates still read it.
+      origin: 'remote',
       source: 'remote',
       remoteUrl: url,
       remoteProvider: provider,
@@ -482,28 +723,27 @@ function registerIpc({ quiet = false } = {}) {
       try {
         const normalized = normalizeShareUrl(raw);
 
-        // A folder expands into every PDF it holds, so one link can add many
-        // books. Each is resolved on its own so one bad file does not sink the
-        // rest of the folder.
+        // A folder link becomes a real, browseable folder entry. It is not
+        // expanded into loose rows: the folder keeps its identity so its
+        // contents, subfolders included, can be navigated inside Flipbook.
         if (normalized.kind === 'folder') {
           if (normalized.provider !== 'gdrive-folder') {
             throw new Error('Only Google Drive folders can be added as a whole.');
           }
-          const files = await listDriveFolder(normalized.remoteId);
-          for (const file of files) {
-            try {
-              const book = await addRemoteBook({
-                url: `https://drive.google.com/uc?export=download&id=${file.id}`,
-                provider: 'gdrive',
-                remoteId: file.id,
-                titleHint: file.name,
-                probeFirst: false
-              });
-              added.push(book);
-            } catch (err) {
-              failed.push({ url: file.name || file.id, error: err.message });
-            }
+          const { id, created } = store.addFolderLink({
+            name: 'Drive folder',
+            provider: 'gdrive',
+            remoteId: normalized.remoteId,
+            kind: 'cloud'
+          });
+          // Prove access now so a private folder fails here rather than on a
+          // later click.
+          const listing = await resolveFolder(store.getFolder(id));
+          if (listing.state !== 'ok' && created) {
+            store.deleteFolder(id);
+            throw new Error(listing.message || 'That folder could not be read.');
           }
+          added.push({ ...store.getFolder(id), isFolderEntry: true });
           continue;
         }
 
@@ -602,20 +842,32 @@ function registerIpc({ quiet = false } = {}) {
   ipcMain.handle('offline:download', async (e, id) => {
     const row = assertBook(id);
     const updated = await offline.downloadOffline({ store, dir: offlineDir }, id);
+    notifyLibraryChanged();
     return updated || store.getBook(id);
   });
   ipcMain.handle('offline:cancel', (e, id) => {
     assertBook(id);
-    return offline.cancelDownload(id);
+    const ok = offline.cancelDownload(id);
+    notifyLibraryChanged();
+    return ok;
   });
   ipcMain.handle('offline:remove', (e, id) => {
     assertBook(id);
     // Only the cached bytes go: the cloud original, the row and everything
     // anchored to it are left exactly as they were.
-    const result = removeOfflineCache(
-      { store, dir: offlineDir, cancelDownload: offline.cancelDownload },
+    const result = removeOfflineCopy(
+      {
+        store,
+        dir: offlineDir,
+        cancelDownload: offline.cancelDownload,
+        onChange: (bookId, row) => {
+          if (!row) return;
+          broadcast('storage:changed', { bookId, storage: describeStorage(row) });
+        }
+      },
       id
     );
+    notifyLibraryChanged();
     return { ...result, book: store.getBook(id) };
   });
   ipcMain.handle('offline:usage', () => offlineUsage(store));
@@ -730,6 +982,54 @@ function registerIpc({ quiet = false } = {}) {
     return r;
   });
 
+  /**
+   * Open a book found inside a folder entry, by path.
+   *
+   * A file inside a browsing session is not a library row and does not need to
+   * become one: it is imported (which copies it into the managed library, the
+   * same way any import works) and then opened. That keeps one code path for
+   * reading, so a folder-opened book supports the reader, annotations and the
+   * page editor exactly like an imported one.
+   */
+  ipcMain.handle('folders:openFile', async (e, folderId, relativeOrName) => {
+    const folder = store.getFolder(folderId);
+    if (!folder) throw new Error('That folder is not in your library.');
+    const requested = String(relativeOrName || '');
+    if (!requested) throw new Error('No file was named.');
+
+    if (folder.provider) {
+      const url = `https://drive.google.com/uc?export=download&id=${requested}`;
+      return addRemoteBook({
+        url,
+        provider: folder.provider,
+        remoteId: requested,
+        probeFirst: true
+      });
+    }
+
+    // Keep the read inside the folder the user opened.
+    const parentPath = path.resolve(folder.path);
+    const target = path.isAbsolute(requested)
+      ? path.resolve(requested)
+      : path.resolve(parentPath, requested);
+    const rel = path.relative(parentPath, target);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('That file is outside the folder you opened.');
+    }
+    if (!isReadable(path.basename(target))) {
+      throw new Error('Flipbook can only open PDF and EPUB files.');
+    }
+    if (!fs.existsSync(target)) {
+      throw new Error('That file is no longer in the folder.');
+    }
+
+    // Reuse the row if this exact file was already imported.
+    const existing = store.listAll({}).find((b) => b.source !== 'remote' && b.path && (b.path === target || b.title === path.basename(target, path.extname(target))));
+    if (existing && fs.existsSync(existing.path)) return existing;
+
+    return importPdf(store, target, booksDir);
+  });
+
   ipcMain.handle('ping', () => ({ ok: true }));
   ipcMain.handle('getAppPath', () => userData);
   ipcMain.handle('window:control', (e, action) => {
@@ -758,4 +1058,4 @@ function registerIpc({ quiet = false } = {}) {
   return { store, booksDir, userData, closeAllStreams };
 }
 
-module.exports = { registerIpc, walkPdfs };
+module.exports = { registerIpc, walkPdfs, supportsScopedBookmarks };

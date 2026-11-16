@@ -44,7 +44,7 @@ function normalizeShareUrl(rawUrl) {
   }
 
   // Google Drive: /file/d/<id>/view, open?id=<id>, or uc?id=<id>
-  if (host === 'drive.google.com' || host === 'docs.google.com') {
+  if (host === 'drive.google.com' || host === 'docs.google.com' || host === 'drive.usercontent.google.com') {
     let id = null;
     const fileMatch = url.pathname.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
     if (fileMatch) id = fileMatch[1];
@@ -52,7 +52,7 @@ function normalizeShareUrl(rawUrl) {
     if (id) {
       return {
         kind: 'file',
-        url: `https://drive.google.com/uc?export=download&id=${id}`,
+        url: `https://drive.google.com/uc?export=download&id=${id}&confirm=t`,
         provider: 'gdrive',
         remoteId: id
       };
@@ -96,7 +96,7 @@ function fileNameFromUrl(url) {
  * read the entry ids and titles out of it. Only ids are trusted; names are used
  * for display.
  */
-async function listDriveFolder(folderId, { signal } = {}) {
+async function listDriveFolder(folderId, { signal, includeFolders = false } = {}) {
   const url = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
   const res = await fetch(url, { redirect: 'follow', signal });
   if (!res.ok) throw new Error(`Could not read that folder (HTTP ${res.status}).`);
@@ -109,6 +109,8 @@ async function listDriveFolder(folderId, { signal } = {}) {
   }
 
   // Each entry carries its id in the element id and its name in the title div.
+  // The icon class tells a container from a file, which is what makes nested
+  // folders navigable instead of flattened away.
   const entries = [];
   const re = /id="entry-([A-Za-z0-9_-]{20,})"([\s\S]*?)(?=id="entry-|$)/g;
   let m;
@@ -117,16 +119,29 @@ async function listDriveFolder(folderId, { signal } = {}) {
     const chunk = m[2];
     const titleMatch = chunk.match(/flip-entry-title">([^<]*)</);
     const name = titleMatch ? decodeEntities(titleMatch[1]) : null;
-    entries.push({ id, name });
+    const isFolder = /\/folder\b|type-folder|application\/vnd\.google-apps\.folder/i.test(chunk);
+    entries.push({ id, name, isFolder });
   }
 
   if (!entries.length) {
-    throw new Error('That folder is empty, or it holds no files we can read.');
+    // A genuinely empty folder is a real answer, not a failure. The caller
+    // distinguishes the two so the UI can say "this folder is empty" rather
+    // than inventing an error.
+    return [];
+  }
+
+  // Browsing a folder keeps containers so the tree can be entered.
+  if (includeFolders) {
+    const kept = entries.filter((e) => e.isFolder || !e.name || /\.pdf$/i.test(e.name));
+    if (!kept.length) {
+      throw new Error(`That folder holds ${entries.length} file(s), but none of them are PDFs.`);
+    }
+    return kept;
   }
 
   // Keep the PDFs. An entry with no name is kept, since Drive may omit titles
   // for some layouts and we would rather try than drop a book.
-  const pdfs = entries.filter((e) => !e.name || /\.pdf$/i.test(e.name));
+  const pdfs = entries.filter((e) => !e.isFolder && (!e.name || /\.pdf$/i.test(e.name)));
   if (!pdfs.length) {
     throw new Error(`That folder holds ${entries.length} file(s), but none of them are PDFs.`);
   }

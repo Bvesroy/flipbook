@@ -1,9 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Menu commands the main process can push into the renderer.
-const MENU_CHANNELS = ['menu:settings', 'menu:import', 'menu:importFolder', 'menu:newCollection', 'menu:view',
+const MENU_CHANNELS = ['menu:settings', 'menu:import', 'menu:importFolder', 'menu:addFolder', 'menu:newCollection', 'menu:view',
   'menu:toggleSidebar', 'menu:toggleInspector', 'menu:search', 'menu:openSelected', 'menu:toggleFavorite',
-  'menu:nextPage', 'menu:prevPage', 'menu:addBookmark', 'menu:editPages'];
+  'menu:nextPage', 'menu:prevPage', 'menu:addBookmark', 'menu:editPages', 'menu:downloadOffline',
+  'menu:removeOffline', 'menu:removeSelected', 'menu:deleteSelected'];
 
 contextBridge.exposeInMainWorld('flipbook', {
   platform: process.platform,
@@ -19,6 +20,21 @@ contextBridge.exposeInMainWorld('flipbook', {
     return p ? ipcRenderer.invoke('books:importPaths', [p]) : Promise.resolve({ imported: [], failed: 0 });
   },
   removeBook: (id) => ipcRenderer.invoke('books:remove', id),
+
+  // Removing an entry and deleting a file are different promises; they get
+  // different channels so a caller has to say which one it means.
+  removeFromLibrary: (id) => ipcRenderer.invoke('library:remove', id),
+  deleteFile: (id) => ipcRenderer.invoke('library:delete', id),
+  capabilities: (id) => ipcRenderer.invoke('library:capabilities', id),
+  confirmDelete: (opts) => ipcRenderer.invoke('dialog:confirmDelete', opts),
+  fileStates: (ids) => ipcRenderer.invoke('library:fileStates', ids),
+  lastTrashed: () => ipcRenderer.invoke('library:lastTrashed'),
+  revealInFinder: (id) => ipcRenderer.invoke('library:revealInFinder', id),
+  downloadOffline: (id) => ipcRenderer.invoke('library:downloadOffline', id),
+  removeOffline: (id) => ipcRenderer.invoke('library:removeOffline', id),
+  onLibraryChanged: (handler) => {
+    ipcRenderer.on('library:changed', () => handler());
+  },
   recentBooks: () => ipcRenderer.invoke('books:recent'),
   listFolders: () => ipcRenderer.invoke('folders:list'),
   updateBook: (id, patch) => ipcRenderer.invoke('books:update', id, patch),
@@ -28,6 +44,22 @@ contextBridge.exposeInMainWorld('flipbook', {
   deleteFolder: (id) => ipcRenderer.invoke('folders:delete', id),
   assignCollection: (bookId, folderId) => ipcRenderer.invoke('folders:assign', bookId, folderId),
   collectionBooks: (id, opts) => ipcRenderer.invoke('folders:books', id, opts || {}),
+
+  // folder links: real directories that can be opened and browsed
+  folders: {
+    addLink: (input) => ipcRenderer.invoke('folders:addLink', input),
+    addFromDialog: () => ipcRenderer.invoke('folders:addFromDialog'),
+    list: () => ipcRenderer.invoke('folders:listLinks'),
+    resolve: (id) => ipcRenderer.invoke('folders:resolve', id),
+    resolveChild: (parentId, child) => ipcRenderer.invoke('folders:resolveChild', parentId, child),
+    remove: (id) => ipcRenderer.invoke('folders:removeLink', id),
+    delete: (id) => ipcRenderer.invoke('folders:deleteLink', id),
+    capabilities: (id) => ipcRenderer.invoke('folders:capabilities', id),
+    rename: (id, name) => ipcRenderer.invoke('folders:renameLink', id, name),
+    revealInFinder: (id) => ipcRenderer.invoke('folders:revealInFinder', id),
+    importContents: (id, opts) => ipcRenderer.invoke('folders:importContents', id, opts || {}),
+    openFile: (folderId, name) => ipcRenderer.invoke('folders:openFile', folderId, name)
+  },
 
   // home / browsing / search
   libraryHome: () => ipcRenderer.invoke('library:home'),
@@ -50,6 +82,29 @@ contextBridge.exposeInMainWorld('flipbook', {
   streamStats: (id) => ipcRenderer.invoke('stream:stats', id),
   closeStream: (id) => ipcRenderer.invoke('stream:close', id),
   isRemote: (id) => ipcRenderer.invoke('stream:isRemote', id),
+
+  // offline copies of cloud books: download once, read with no network
+  offline: {
+    download: (id) => ipcRenderer.invoke('offline:download', id),
+    cancel: (id) => ipcRenderer.invoke('offline:cancel', id),
+    remove: (id) => ipcRenderer.invoke('offline:remove', id),
+    status: (id) => ipcRenderer.invoke('offline:status', id),
+    usage: () => ipcRenderer.invoke('offline:usage'),
+    dir: () => ipcRenderer.invoke('offline:dir')
+  },
+  // main -> renderer: byte progress for a download, batched to 250 ms
+  onStorageProgress: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('storage:progress', listener);
+    return () => ipcRenderer.removeListener('storage:progress', listener);
+  },
+  // main -> renderer: a book's availability changed (download finished, failed,
+  // was cancelled or removed)
+  onStorageChanged: (handler) => {
+    const listener = (_e, payload) => handler(payload);
+    ipcRenderer.on('storage:changed', listener);
+    return () => ipcRenderer.removeListener('storage:changed', listener);
+  },
 
   // bookmarks / notes
   addBookmark: (bookId, page, label) => ipcRenderer.invoke('bookmarks:add', bookId, page, label),

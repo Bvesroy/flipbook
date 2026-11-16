@@ -72,7 +72,11 @@
     // ---- identity ----
     const title = document.createElement('div');
     title.className = 'inspector__title';
-    title.textContent = book.title || 'Untitled';
+    if (window.StatusIndicator) {
+      window.StatusIndicator.attachToFilename(title, book, book.title || 'Untitled', { textClassName: 'inspector__title-text' });
+    } else {
+      title.textContent = book.title || 'Untitled';
+    }
     scroll.appendChild(title);
 
     if (book.author && book.author.trim()) {
@@ -103,6 +107,11 @@
       desc.className = 'inspector__desc';
       desc.textContent = book.description;
       scroll.appendChild(desc);
+    }
+
+    // ---- offline availability ----
+    if (window.Offline && window.Offline.isRemote(book)) {
+      scroll.appendChild(offlineSection(book));
     }
 
     // ---- progress ----
@@ -150,6 +159,9 @@
       metaRow('Format', (book.format || 'pdf').toUpperCase()),
       metaRow('File Size', formatBytes(book.size_bytes)),
       book.source === 'remote' ? metaRow('Storage', 'Streamed, not saved') : null,
+      book.source === 'remote' && book.offline_state === 'complete'
+        ? metaRow('Offline Copy', formatBytes(book.offline_copy_bytes))
+        : null,
       metaRow('Added', formatDate(book.created_at, { relative: false })),
       metaRow('Last Opened', formatDate(book.last_opened_at)),
       metaRow('Collection', (window.Store.state.collections.find((c) => c.id === book.folder_id) || {}).name)
@@ -173,7 +185,103 @@
     org.appendChild(orgActions);
     scroll.appendChild(org);
 
+    // ---- remove / delete ----
+    // Only for a book with a file on this Mac. A cloud book's availability
+    // block covers the only destructive thing it has: discarding its copy.
+    const caps = window.Library.capsOf(book);
+    if (caps.canRemove) {
+      const sec = document.createElement('div');
+      sec.className = 'inspector__section';
+      const removeRow = document.createElement('div');
+      removeRow.style.display = 'flex';
+      removeRow.style.gap = 'var(--space-2)';
+      removeRow.style.flexWrap = 'wrap';
+
+      removeRow.appendChild(
+        actionButton({
+          label: 'Remove…',
+          icon: 'trash',
+          onClick: () => window.Library.removeBook(book)
+        })
+      );
+
+      if (caps.canDelete) {
+        const del = actionButton({
+          label: 'Move to Trash…',
+          icon: 'trash',
+          onClick: () => window.Library.deleteBook(book)
+        });
+        del.classList.add('btn--danger');
+        del.style.color = 'var(--danger)';
+        removeRow.appendChild(del);
+      }
+
+      sec.appendChild(removeRow);
+
+      const hint = document.createElement('div');
+      hint.style.fontSize = 'var(--text-xs)';
+      hint.style.color = 'var(--fg-tertiary)';
+      hint.style.marginTop = 'var(--space-1)';
+      hint.style.lineHeight = 'var(--leading-snug)';
+      hint.textContent = caps.canDelete
+        ? 'Removing leaves the file alone. Moving to Trash puts it in the macOS Trash.'
+        : 'The file is no longer where the library expects it.';
+      sec.appendChild(hint);
+      scroll.appendChild(sec);
+    }
+
     inspector.replaceChildren(scroll);
+  }
+
+  /**
+   * The availability block for a cloud book: the state it is in, the one action
+   * that state calls for, and a progress bar while a download runs.
+   */
+  function offlineSection(book) {
+    const state = window.Offline.stateOf(book);
+    const sec = document.createElement('div');
+    sec.className = 'inspector__section';
+
+    const label = document.createElement('div');
+    label.className = 'inspector__label';
+    label.textContent = 'Availability';
+    sec.appendChild(label);
+
+    const status = document.createElement('div');
+    status.className = 'availstatus availstatus--' + state;
+    const dot = document.createElement('span');
+    dot.className = 'availstatus__dot';
+    const text = document.createElement('span');
+    text.textContent = window.Offline.labelFor(state);
+    status.appendChild(dot);
+    status.appendChild(text);
+    sec.appendChild(status);
+
+    if (state === 'downloading') {
+      sec.appendChild(window.Offline.progressBar(book.id));
+    }
+
+    if (state === 'failed' && book.offline_error) {
+      const err = document.createElement('div');
+      err.className = 'availstatus__error';
+      err.textContent = book.offline_error;
+      sec.appendChild(err);
+    }
+
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.gap = 'var(--space-2)';
+    if (state === 'downloading') {
+      row.appendChild(actionButton({ label: 'Cancel Download', icon: 'xmark', onClick: () => window.Offline.cancel(book) }));
+    } else if (state === 'offline') {
+      row.appendChild(actionButton({ label: 'Remove Offline Copy', icon: 'trash', onClick: () => window.Offline.removeCopy(book) }));
+    } else if (state === 'failed') {
+      row.appendChild(actionButton({ label: 'Try Again', icon: 'cloud', primary: true, onClick: () => window.Offline.retry(book) }));
+    } else {
+      row.appendChild(actionButton({ label: 'Make Available Offline', icon: 'cloud', primary: true, onClick: () => window.Offline.makeAvailable(book) }));
+    }
+    sec.appendChild(row);
+    return sec;
   }
 
   window.Inspector = { render };

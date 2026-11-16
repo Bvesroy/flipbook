@@ -13,6 +13,96 @@
 
   const titleOf = (book) => book.title || 'Untitled';
 
+  // ------------------------------ file state ------------------------------
+  // How a book's bytes are described, in one place, so every view agrees.
+  // The main process is authoritative (`Store.state.fileStates`); the fallbacks
+  // below only matter for the first paint of a cloud book.
+  const FILE_STATES = {
+    local: { label: 'On this Mac', cls: 'filetag--local', icon: null },
+    remote: { label: 'Cloud', cls: 'filetag--cloud', icon: 'cloud' },
+    offline: { label: 'Offline copy', cls: 'filetag--offline', icon: 'check' },
+    unavailable: { label: 'Missing', cls: 'filetag--missing', icon: 'info' }
+  };
+
+  const isCloudBook = (book) => !!book && ((book.origin || book.source) === 'remote');
+
+  /** local | remote | offline | unavailable */
+  function stateOf(book) {
+    if (!book) return 'unavailable';
+    if (isCloudBook(book)) {
+      if (window.Offline) {
+        const off = window.Offline.stateOf(book);
+        if (off === 'offline') return 'offline';
+      }
+      const known = window.Store.fileStateOf(book);
+      if (known && known.state) return known.state;
+      return 'remote';
+    }
+    const known = window.Store.fileStateOf(book);
+    if (known && known.state) return known.state;
+    return 'local';
+  }
+
+  /** What this book can do. Cached from the main process; conservative before. */
+  function capsOf(book) {
+    const state = stateOf(book);
+    const known = window.Store.fileStateOf(book);
+    if (known && known.state === state) return known;
+    return {
+      state,
+      cloud: isCloudBook(book),
+      canRead: true,
+      canEdit: state === 'local',
+      canRemove: state === 'local' || state === 'unavailable',
+      canDelete: state === 'local',
+      canRemoveOffline: state === 'offline',
+      canDownload: state === 'remote'
+    };
+  }
+
+  /**
+   * The tag that says where a book's bytes are, in list and detail views.
+   * Silent for a plain local file: a library of local PDFs should not carry a
+   * badge on every row.
+   */
+  function fileTag(book) {
+    const state = stateOf(book);
+    if (state === 'local') return null;
+    const spec = FILE_STATES[state] || FILE_STATES.unavailable;
+    const tag = document.createElement('span');
+    tag.className = 'filetag ' + spec.cls;
+    tag.dataset.state = state;
+    tag.title =
+      state === 'remote'
+        ? 'Streams from a link, not stored on this Mac'
+        : state === 'offline'
+          ? 'A copy is on this Mac; the cloud original is untouched'
+          : 'The file is no longer where the library expects it';
+    if (spec.icon) tag.appendChild(window.Icons.icon(spec.icon, { size: 10 }));
+    const label = document.createElement('span');
+    label.textContent = spec.label;
+    tag.appendChild(label);
+    return tag;
+  }
+
+  /**
+   * Ask the main process about the visible books, then repaint once.
+   * One round trip per render, not one per card.
+   */
+  async function loadFileStates(books) {
+    const ids = (books || []).map((b) => b.id);
+    if (!ids.length) {
+      window.Store.setFileStates({});
+      return;
+    }
+    try {
+      const states = await window.flipbook.fileStates(ids);
+      window.Store.setFileStates(states);
+    } catch (err) {
+      /* the fallbacks above keep the view usable */
+    }
+  }
+
   function authorOf(book) {
     return book.author && book.author.trim() ? book.author.trim() : '';
   }
@@ -44,12 +134,21 @@
       wrap.appendChild(fallbackCover(book));
     }
 
-    if (book.source === 'remote') {
+    if (book.source === 'remote' || book.origin === 'remote') {
+      const offlineState = stateOf(book) === 'offline' ? 'offline' : 'online';
       const cloud = document.createElement('span');
-      cloud.className = 'book__cloud';
-      cloud.title = 'Streams from a link, not stored on this Mac';
-      cloud.appendChild(window.Icons.icon('cloud', { size: 11 }));
+      cloud.className = 'book__cloud' + (offlineState === 'offline' ? ' is-offline' : '');
+      cloud.title = offlineState === 'offline'
+        ? 'Available offline'
+        : 'Streams from a link, not stored on this Mac';
+      cloud.appendChild(window.Icons.icon(offlineState === 'offline' ? 'check' : 'cloud', { size: 11 }));
       wrap.appendChild(cloud);
+    } else if (stateOf(book) === 'unavailable') {
+      const missing = document.createElement('span');
+      missing.className = 'book__cloud book__cloud--missing';
+      missing.title = 'The file is no longer where the library expects it';
+      missing.appendChild(window.Icons.icon('info', { size: 11 }));
+      wrap.appendChild(missing);
     }
 
     if (book.is_favorite) {
@@ -98,6 +197,7 @@
     const added = home.added || [];
     const favorites = home.favorites || [];
     const collections = home.collections || [];
+    const folders = (window.Store && window.Store.state.folders) || [];
     const totals = home.totals || { books: 0, bytes: 0 };
 
     // ---- greeting ----
@@ -122,7 +222,13 @@
       const bits = [plural(totals.books, 'book')];
       if (reading) bits.push(`${reading} in progress`);
       if (collections.length) bits.push(plural(collections.length, 'collection'));
+      if (folders.length) bits.push(plural(folders.length, 'folder'));
       lede.textContent = `${bits.join(' · ')} · ${formatBytes(totals.bytes)} on this Mac.`;
+      head.appendChild(lede);
+    } else if (folders.length > 0) {
+      const lede = document.createElement('p');
+      lede.className = 'home__lede';
+      lede.textContent = `${plural(folders.length, 'folder')} in your library · Browse your folders below or import books directly.`;
       head.appendChild(lede);
     } else {
       const lede = document.createElement('p');
@@ -132,8 +238,8 @@
     }
     wrap.appendChild(head);
 
-    // ---- empty library ----
-    if (totals.books === 0) {
+    // ---- empty library (only when both books and folders are empty) ----
+    if (totals.books === 0 && folders.length === 0) {
       wrap.appendChild(
         emptyState({
           icon: 'books',
@@ -207,6 +313,40 @@
       wrap.appendChild(sec);
     }
 
+    // ---- folders ----
+    if (folders.length) {
+      const sec = section('Folders', null, { label: 'Add Folder…', onClick: () => window.FolderView && window.FolderView.addFolderFromDialog() });
+      const grid = document.createElement('div');
+      grid.className = 'continue';
+      for (const f of folders.slice(0, 8)) {
+        const card = document.createElement('button');
+        card.className = 'continuecard';
+        card.type = 'button';
+        card.setAttribute('aria-label', `Open folder ${f.name}`);
+        const body = document.createElement('div');
+        body.className = 'continuecard__body';
+        const t = document.createElement('div');
+        t.className = 'continuecard__title';
+        t.textContent = f.name;
+        const m = document.createElement('div');
+        m.className = 'continuecard__meta';
+        m.textContent = f.kind === 'cloud' ? 'Cloud folder' : (f.path ? f.path.replace(/^\/Users\/[^/]+/, '~') : 'Local folder');
+        body.appendChild(t);
+        body.appendChild(m);
+        card.appendChild(body);
+        card.addEventListener('click', () => window.FolderView && window.FolderView.openFolder(f.id));
+        card.addEventListener('contextmenu', (e) =>
+          window.FolderView && window.FolderView.showFolderMenu(e, f, {
+            onRename: (target) => window.App && window.App.renameFolderEntry && window.App.renameFolderEntry(target),
+            onRemove: (target) => window.FolderView.removeFolder(target)
+          })
+        );
+        grid.appendChild(card);
+      }
+      sec.appendChild(grid);
+      wrap.appendChild(sec);
+    }
+
     return wrap;
   }
 
@@ -251,7 +391,11 @@
 
     const t = document.createElement('div');
     t.className = 'continuecard__title';
-    t.textContent = titleOf(book);
+    if (window.StatusIndicator) {
+      window.StatusIndicator.attachToFilename(t, book, titleOf(book), { textClassName: 'continuecard__title-text' });
+    } else {
+      t.textContent = titleOf(book);
+    }
 
     const meta = document.createElement('div');
     meta.className = 'continuecard__meta';
@@ -294,13 +438,21 @@
     card.type = 'button';
     card.dataset.id = String(book.id);
     if (window.Store.state.selectionId === book.id) card.classList.add('is-selected');
-    card.setAttribute('aria-label', `${titleOf(book)}${authorOf(book) ? ', by ' + authorOf(book) : ''}`);
+    const isOnline = window.StatusIndicator ? window.StatusIndicator.isOnlineOnly(book) : false;
+    card.setAttribute(
+      'aria-label',
+      `${titleOf(book)}${isOnline ? ' (Online only — Internet connection required)' : ''}${authorOf(book) ? ', by ' + authorOf(book) : ''}`
+    );
 
     card.appendChild(coverEl(book));
 
     const t = document.createElement('div');
     t.className = 'book__title';
-    t.textContent = titleOf(book);
+    if (window.StatusIndicator) {
+      window.StatusIndicator.attachToFilename(t, book, titleOf(book), { textClassName: 'book__title-text' });
+    } else {
+      t.textContent = titleOf(book);
+    }
     card.appendChild(t);
 
     if (!compact) {
@@ -315,7 +467,36 @@
     });
     card.addEventListener('dblclick', () => window.Library.openBook(book));
     card.addEventListener('contextmenu', (e) => showBookMenu(e, book));
+    // A cloud book has no file on this Mac, so it gets no destructive
+    // affordance at all: not a greyed-out button, none.
+    if (!compact && capsOf(book).canRemove) card.appendChild(trashButton(book));
     return card;
+  }
+
+  /**
+   * The one visible destructive affordance on a cover.
+   *
+   * It is quiet until the cover is hovered or the card is selected, because a
+   * library is for reading, not for cleaning. A cloud book never gets one: the
+   * action it would offer does not exist.
+   */
+  function trashButton(book) {
+    const caps = capsOf(book);
+    const btn = document.createElement('button');
+    btn.className = 'book__trash';
+    btn.type = 'button';
+    btn.tabIndex = -1;
+    btn.title = caps.canDelete ? 'Delete' : 'Remove from Flipbook';
+    btn.setAttribute('aria-label', `${btn.title}: ${titleOf(book)}`);
+    btn.appendChild(window.Icons.icon('trash', { size: 12 }));
+    btn.addEventListener('click', (e) => {
+      // The cover underneath must not also open the book.
+      e.preventDefault();
+      e.stopPropagation();
+      window.Library.removeBook(book);
+    });
+    btn.addEventListener('dblclick', (e) => e.stopPropagation());
+    return btn;
   }
 
   function bookRow(book, { detail = false } = {}) {
@@ -324,6 +505,11 @@
     row.type = 'button';
     row.dataset.id = String(book.id);
     if (window.Store.state.selectionId === book.id) row.classList.add('is-selected');
+    const isOnline = window.StatusIndicator ? window.StatusIndicator.isOnlineOnly(book) : false;
+    row.setAttribute(
+      'aria-label',
+      `${titleOf(book)}${isOnline ? ' (Online only — Internet connection required)' : ''}${authorOf(book) ? ', by ' + authorOf(book) : ''}`
+    );
 
     const cover = document.createElement('div');
     cover.className = 'bookrow__cover';
@@ -342,7 +528,11 @@
       main.className = 'bookrow__main';
       const t = document.createElement('div');
       t.className = 'bookrow__title';
-      t.textContent = titleOf(book);
+      if (window.StatusIndicator) {
+        window.StatusIndicator.attachToFilename(t, book, titleOf(book), { textClassName: 'bookrow__title-text' });
+      } else {
+        t.textContent = titleOf(book);
+      }
       const sub = document.createElement('div');
       sub.className = 'bookrow__sub';
       const bits = [];
@@ -353,11 +543,17 @@
       sub.textContent = bits.join(' · ');
       main.appendChild(t);
       main.appendChild(sub);
+      const tag = fileTag(book);
+      if (tag) main.appendChild(tag);
       row.appendChild(main);
     } else {
       const t = document.createElement('div');
       t.className = 'bookrow__title';
-      t.textContent = titleOf(book);
+      if (window.StatusIndicator) {
+        window.StatusIndicator.attachToFilename(t, book, titleOf(book), { textClassName: 'bookrow__title-text' });
+      } else {
+        t.textContent = titleOf(book);
+      }
       const a = document.createElement('div');
       a.className = 'bookrow__author';
       a.textContent = authorOf(book) || '—';
@@ -371,11 +567,20 @@
       row.appendChild(a);
       row.appendChild(p);
       row.appendChild(s);
+      const tag = fileTag(book);
+      if (tag) row.appendChild(tag);
+      else {
+        // Keep the columns aligned whether or not a tag is present.
+        const spacer = document.createElement('span');
+        spacer.className = 'filetag filetag--none';
+        row.appendChild(spacer);
+      }
     }
 
     row.addEventListener('click', () => window.Store.select(book.id, true));
     row.addEventListener('dblclick', () => window.Library.openBook(book));
     row.addEventListener('contextmenu', (e) => showBookMenu(e, book));
+    if (capsOf(book).canRemove) row.appendChild(trashButton(book));
     return row;
   }
 
@@ -414,10 +619,38 @@
       { label: 'Read', run: () => window.Library.openBook(book) },
       { label: book.is_favorite ? 'Remove from Favorites' : 'Add to Favorites', run: () => window.Library.toggleFavorite(book) },
       { label: 'Edit Pages…', run: () => window.Library.editBook(book) },
-      { label: 'Add to Collection…', run: () => window.Library.assignCollection(book) },
-      { separator: true },
-      { label: 'Remove from Library…', danger: true, run: () => window.Library.removeBook(book) }
+      { label: 'Add to Collection…', run: () => window.Library.assignCollection(book) }
     ];
+
+    // A cloud book gets its availability actions next to the rest. The list
+    // comes from Offline so wording, state and action stay in one place.
+    if (window.Offline) {
+      const offlineItems = window.Offline.menuItemsFor(book);
+      if (offlineItems.length) {
+        items.push({ separator: true });
+        items.push(...offlineItems);
+      }
+    }
+
+    items.push({ separator: true });
+    // The destructive pair. A cloud book offers neither, so it offers none of
+    // this section at all: there is no local file to remove and none to delete.
+    const caps = capsOf(book);
+    if (caps.canRemove) {
+      items.push({
+        label: 'Remove from Flipbook',
+        icon: 'trash',
+        run: () => window.Library.removeBook(book)
+      });
+    }
+    if (caps.canDelete) {
+      items.push({
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        run: () => window.Library.deleteBook(book)
+      });
+    }
 
     for (const item of items) {
       if (item.separator) {
@@ -431,13 +664,39 @@
       const btn = document.createElement('button');
       btn.className = 'menuitem';
       btn.type = 'button';
-      btn.textContent = item.label;
+      if (item.icon) {
+        btn.appendChild(window.Icons.icon(item.icon, { size: 13 }));
+        btn.classList.add('menuitem--icon');
+      }
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = item.label;
+      btn.appendChild(labelSpan);
       if (item.danger) btn.style.color = 'var(--danger)';
-      btn.addEventListener('click', () => {
-        closeContextMenu();
-        item.run();
-      });
+      if (item.disabled) {
+        btn.disabled = true;
+        btn.classList.add('is-disabled');
+      }
+      if (item.note) {
+        const note = document.createElement('span');
+        note.className = 'menuitem__note';
+        note.textContent = item.note;
+        note.title = item.note;
+        btn.appendChild(note);
+        btn.title = item.note;
+      }
+      if (item.run) {
+        btn.addEventListener('click', () => {
+          closeContextMenu();
+          item.run();
+        });
+      }
       menu.appendChild(btn);
+    }
+
+    // A live download shows its bar inside the menu itself, so progress is
+    // visible exactly where the cancel action is.
+    if (window.Offline && window.Offline.stateOf(book) === 'downloading') {
+      menu.appendChild(window.Offline.progressBar(book.id));
     }
 
     document.body.appendChild(menu);
@@ -578,6 +837,21 @@
       const col = s.collections.find((c) => c.id === s.collectionId);
       title = col ? col.name : 'Collection';
       subtitle = col ? plural(col.count, 'book') : '';
+    } else if (s.view === 'folder') {
+      const listing = s.folderListing;
+      title = listing ? listing.name : 'Folder';
+      if (listing && listing.state === 'ok') {
+        const nf = (listing.folders || []).length;
+        const ni = (listing.files || []).length;
+        const bits = [];
+        if (nf) bits.push(plural(nf, 'folder'));
+        if (ni) bits.push(plural(ni, 'file'));
+        subtitle = bits.join(' · ');
+      } else if (listing && listing.state === 'denied') {
+        subtitle = 'No permission';
+      } else if (listing && (listing.state === 'missing' || listing.state === 'relocate')) {
+        subtitle = 'Not available';
+      }
     }
 
     viewTitle.textContent = title;
@@ -587,9 +861,26 @@
 
   // -------------------------------- public --------------------------------
 
+  /** Show or hide the history bar, and keep its arrows honest about what they
+   *  will do. Breadcrumbs live inside the folder view, next to the contents
+   *  they describe, rather than duplicating a full path in the toolbar. */
+  function syncNavBar() {
+    const bar = document.getElementById('navBar');
+    const back = document.getElementById('navBack');
+    const fwd = document.getElementById('navForward');
+    if (!bar) return;
+    const s = window.Store.state;
+    const show = s.view === 'folder';
+    bar.hidden = !show;
+    if (!show) return;
+    if (back) back.disabled = !window.Store.canGoBack();
+    if (fwd) fwd.disabled = !window.Store.canGoForward();
+  }
+
   function render() {
     const s = window.Store.state;
     updateChrome();
+    syncNavBar();
     app.classList.toggle('sidebar-hidden', !s.sidebarVisible);
     app.classList.toggle('inspector-open', s.inspectorOpen);
 
@@ -600,6 +891,11 @@
         return;
       }
       content.replaceChildren(renderHome(s.home));
+    } else if (s.view === 'folder') {
+      window.FolderView.paint();
+      void content.offsetWidth;
+      content.classList.add('is-entering');
+      return;
     } else {
       renderGrid();
     }
@@ -611,7 +907,12 @@
   window.Library = {
     render,
     syncSelection,
+    stateOf,
+    capsOf,
+    fileTag,
+    loadFileStates,
     updateChrome,
+    syncNavBar,
     emptyState,
     skeletonGrid,
     booksForLayout,
@@ -621,6 +922,10 @@
     fileUrl,
     titleOf,
     authorOf,
-    progressOf
+    progressOf,
+    closeContextMenu,
+    setActiveContext: (menu) => {
+      activeContext = menu;
+    }
   };
 })();

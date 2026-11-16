@@ -19,3 +19,8 @@ shots/
 
 # gitup working directory
 .gitup/
+
+# offline copies of cloud books (Make Available Offline).
+# This directory holds real downloaded books; it must never be committed.
+.flipbook/
+.flipbook/offline/

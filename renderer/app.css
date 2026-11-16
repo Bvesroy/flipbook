@@ -843,9 +843,21 @@ body {
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-snug);
   color: var(--fg-primary);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.continuecard__title-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.continuecard__title .file-status-dot {
+  margin-left: 6px;
 }
 
 .continuecard__meta {
@@ -939,6 +951,11 @@ body {
 
 .book__cover {
   position: relative;
+  /* `aspect-ratio` only fixes the height once the width is known. Without this,
+     a book with no rendered cover art — the fallback plate is absolutely
+     positioned — collapses to nothing and the plate and its badges float
+     outside the cover. */
+  width: 100%;
   aspect-ratio: 2 / 3;
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -1027,6 +1044,15 @@ body {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   transition: color var(--duration-instant) var(--ease-out);
+}
+
+.book__title-text {
+  display: inline;
+}
+
+.book__title .file-status-dot {
+  margin-left: 5px;
+  vertical-align: 1px;
 }
 
 .book__author {
@@ -1128,6 +1154,7 @@ body {
 }
 
 .bookrow {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -1167,9 +1194,21 @@ body {
   min-width: 0;
   font-size: var(--text-base);
   color: var(--fg-primary);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.bookrow__title-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.bookrow__title .file-status-dot {
+  margin-left: 6px;
 }
 
 .bookrow__author,
@@ -1324,8 +1363,21 @@ body {
   letter-spacing: var(--tracking-snug);
   line-height: var(--leading-snug);
   color: var(--fg-primary);
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   user-select: text;
+}
+
+.inspector__title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.inspector__title .file-status-dot {
+  margin-left: 6px;
 }
 
 .inspector__author {
@@ -2932,5 +2984,1019 @@ body {
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: var(--space-3);
     padding: var(--space-4);
+  }
+}
+
+/* ============================================================================
+   Offline availability
+   A cloud book is in exactly one of four states, and each has one colour and
+   one action. The dot is the state; the bar is the only motion.
+   ========================================================================== */
+
+/* cloud badge when a copy is on disk: filled, so "offline" reads at a glance */
+.book__cloud.is-offline {
+  background: var(--success-subtle);
+  color: var(--success);
+}
+
+/* ---- context-menu additions ---- */
+
+.menuitem--icon {
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.menuitem--icon .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  opacity: 0.85;
+}
+
+.menuitem.is-disabled,
+.menuitem:disabled {
+  color: var(--fg-tertiary);
+  cursor: default;
+}
+
+.menuitem.is-disabled:hover,
+.menuitem:disabled:hover {
+  background: transparent;
+}
+
+.menuitem__note {
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--fg-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- download progress ---- */
+
+.offlinebar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-2);
+}
+
+.offlinebar__track {
+  position: relative;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--border-soft);
+  overflow: hidden;
+}
+
+.offlinebar__fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.offlinebar__label {
+  color: var(--fg-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- availability status line ---- */
+
+.availstatus {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--fg-secondary);
+  font-size: var(--text-sm);
+}
+
+.availstatus__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-tertiary);
+  flex: none;
+}
+
+.availstatus--offline {
+  color: var(--fg-primary);
+}
+
+.availstatus--offline .availstatus__dot {
+  background: var(--success);
+}
+
+.availstatus--downloading .availstatus__dot {
+  background: var(--accent);
+}
+
+.availstatus--failed {
+  color: var(--danger);
+}
+
+.availstatus--failed .availstatus__dot {
+  background: var(--danger);
+}
+
+.availstatus__error {
+  margin: calc(-1 * var(--space-1)) 0 var(--space-2);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .offlinebar__fill {
+    transition: none;
+  }
+}
+
+/* ============================================================================
+   Folder browsing
+   A folder is a place, not a card: the paper-and-ink system continues here, so
+   the grid of folders and files reads as the inside of the same library.
+   ========================================================================== */
+
+/* ---------- history bar ---------- */
+
+.navbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5) 0;
+  flex: 0 0 auto;
+}
+
+.navbar[hidden] {
+  display: none;
+}
+
+.iconbtn--sm {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+
+.iconbtn--sm:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.navbar__crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  overflow: hidden;
+}
+
+/* ---------- breadcrumbs ---------- */
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.crumb {
+  background: none;
+  border: 0;
+  padding: 2px 6px;
+  margin: 0;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg-tertiary);
+  border-radius: var(--radius-sm);
+  cursor: default;
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.crumb {
+  cursor: default;
+  color: var(--fg-secondary);
+}
+
+button.crumb:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+button.crumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.crumb.is-current {
+  color: var(--fg-primary);
+  font-weight: 550;
+}
+
+.crumb__sep {
+  color: var(--fg-quaternary);
+  font-size: var(--text-xs);
+  user-select: none;
+}
+
+/* ---------- folder grid ---------- */
+
+.foldergrid {
+  display: grid;
+  gap: var(--space-5) var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(var(--folder-min, 130px), 1fr));
+  align-content: start;
+}
+
+.foldergrid--compact {
+  --folder-min: 96px;
+  gap: var(--space-4) var(--space-3);
+}
+
+.foldercard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: default;
+  border-radius: var(--radius-md);
+}
+
+.foldercard:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.foldercard__art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1 / 0.82;
+  border-radius: var(--radius-lg);
+  background: var(--bg-cover-plate);
+  box-shadow: var(--shadow-cover);
+  overflow: hidden;
+  transition: transform 160ms cubic-bezier(.2,.7,.3,1), box-shadow 160ms cubic-bezier(.2,.7,.3,1);
+}
+
+/* The folder body is a tinted plane with a tab: enough structure to read as a
+   folder at a glance, flat enough to sit beside book covers without shouting. */
+.foldercard__shape {
+  display: grid;
+  place-items: center;
+  width: 74%;
+  height: 62%;
+  border-radius: var(--radius-md);
+  color: rgba(255, 255, 255, 0.92);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 62%),
+    var(--folder-tint, var(--tint-1));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.12);
+  transition: transform 160ms cubic-bezier(.2,.7,.3,1);
+}
+
+/* The tab: a small step on the top edge, the one detail that says "folder". */
+.foldercard__shape::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 12%;
+  width: 34%;
+  height: 9%;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--folder-tint, var(--tint-1));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.foldercard__glyph {
+  opacity: 0.9;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.16));
+}
+
+.foldercard:hover .foldercard__art {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-cover-hover);
+}
+
+.foldercard:hover .foldercard__shape {
+  transform: translateY(-1px) scale(1.015);
+}
+
+.foldercard:active .foldercard__art {
+  transform: translateY(0) scale(0.995);
+}
+
+.foldercard__count {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.44);
+  color: #fff;
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  backdrop-filter: blur(6px);
+}
+
+.foldercard__title {
+  font-size: var(--text-sm);
+  color: var(--fg-primary);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* ---------- file cards ---------- */
+
+.filecard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: default;
+  border-radius: var(--radius-md);
+}
+
+.filecard:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.filecard__art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1 / 0.82;
+  border-radius: var(--radius-lg);
+  /* A file sits in the same paper plate as a book cover, so it reads as a
+     sibling of the folders beside it rather than as a disabled tile. */
+  background: var(--bg-cover-plate);
+  border: 1px solid var(--border-soft);
+  color: var(--fg-secondary);
+  overflow: hidden;
+  transition: transform 160ms cubic-bezier(.2,.7,.3,1), box-shadow 160ms cubic-bezier(.2,.7,.3,1);
+}
+
+.filecard__art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.filecard__ext {
+  position: absolute;
+  bottom: var(--space-2);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.06em;
+  color: var(--fg-tertiary);
+}
+
+.filecard:hover .filecard__art {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.filecard:active .filecard__art {
+  transform: translateY(0) scale(0.995);
+}
+
+.filecard.is-unreadable {
+  opacity: 0.62;
+}
+
+.filecard__title {
+  font-size: var(--text-sm);
+  color: var(--fg-primary);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.filecard__title-text {
+  display: inline;
+}
+
+.filecard__title .file-status-dot {
+  margin-left: 5px;
+  vertical-align: 1px;
+}
+
+.filecard__meta {
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- list layout ---------- */
+
+.filelist {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.filerow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  font: inherit;
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: default;
+  border-radius: 0;
+}
+
+.filerow:hover {
+  background: var(--bg-hover);
+}
+
+.filerow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.filerow__glyph {
+  display: grid;
+  place-items: center;
+  color: var(--fg-tertiary);
+  flex: 0 0 auto;
+}
+
+.filerow__name {
+  flex: 1 1 auto;
+  font-size: var(--text-sm);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.filerow__name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.filerow__name .file-status-dot {
+  margin-left: 6px;
+}
+
+.filerow__meta {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.filerow.is-unreadable .filerow__name {
+  color: var(--fg-tertiary);
+}
+
+/* ---------- error / empty panels ---------- */
+
+.folderstate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 44ch;
+  margin: var(--space-16) auto;
+  text-align: center;
+}
+
+.folderstate__glyph {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  color: var(--fg-tertiary);
+  margin-bottom: var(--space-1);
+}
+
+.folderstate__title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.folderstate__body {
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--fg-secondary);
+}
+
+.folderstate__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.sidebar__hint {
+  padding: 2px var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--fg-quaternary);
+}
+
+.menu__sep {
+  height: 1px;
+  background: var(--border-soft);
+  margin: 4px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .foldercard__art,
+  .foldercard__shape,
+  .filecard__art {
+    transition: none;
+  }
+
+  .foldercard:hover .foldercard__art,
+  .filecard:hover .filecard__art {
+    transform: none;
+  }
+}
+
+/* ======================= Removal, delete and file state ====================
+   The destructive path is deliberately quiet. Nothing here is loud at rest:
+   the trash button is invisible until the cover is addressed, the sheet names
+   the file, and the item leaves with a short collapse rather than a jolt.
+   ========================================================================= */
+
+/* ---- the trash button on a cover ---- */
+
+.book__trash {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(20, 18, 16, 0.52);
+  color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px) saturate(140%);
+  box-shadow: var(--shadow-sm);
+  cursor: default;
+  opacity: 0;
+  transform: scale(0.86);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-base) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.book__trash .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* It appears when the cover is addressed — hover, keyboard focus, or selection. */
+@media (hover: hover) and (pointer: fine) {
+  .book:hover .book__trash {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.book:focus-within .book__trash,
+.book.is-selected .book__trash,
+.bookrow:focus-visible .book__trash {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.bookrow .book__trash {
+  position: absolute;
+  right: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%) scale(0.86);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bookrow:hover .book__trash {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  .bookrow .book__trash:hover {
+    background: var(--danger);
+    transform: translateY(-50%) scale(1.08);
+  }
+}
+
+.bookrow.is-selected .book__trash,
+.bookrow:focus-within .book__trash {
+  opacity: 1;
+  transform: translateY(-50%) scale(1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .book__trash:hover {
+    background: var(--danger);
+    transform: scale(1.08);
+  }
+}
+
+.book__trash:active {
+  transform: scale(0.94);
+}
+
+.book__trash:focus-visible {
+  opacity: 1;
+  transform: scale(1);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
+}
+
+/* The lid tips, once, on hover. A small joke, and it is over immediately. */
+@media (hover: hover) and (pointer: fine) {
+  .book__trash:hover .icon {
+    animation: trash-tip var(--duration-slow) var(--ease-out);
+  }
+}
+
+@keyframes trash-tip {
+  0% { transform: rotate(0deg) translateY(0); }
+  35% { transform: rotate(-9deg) translateY(-1px); }
+  100% { transform: rotate(0deg) translateY(0); }
+}
+
+/* ---- the item leaving ---- */
+
+.book.is-removing,
+.bookrow.is-removing,
+.foldercard.is-removing,
+.filerow.is-removing {
+  pointer-events: none;
+  animation: item-away 300ms var(--ease-in-out) both;
+}
+
+@keyframes item-away {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  55% {
+    opacity: 0.35;
+    transform: scale(0.965);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+/* ---- online-only status indicator: green dot after filename ---- */
+
+.file-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 50%;
+  background-color: var(--indicator-online, #28cd41);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
+  margin-left: 6px;
+  vertical-align: middle;
+  flex: 0 0 auto;
+  pointer-events: auto;
+  cursor: default;
+  transition: opacity var(--duration-fast, 140ms) var(--ease-out, ease-out),
+              transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+@media (prefers-color-scheme: dark) {
+  .file-status-dot {
+    background-color: var(--indicator-online, #30d158);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 0 4px var(--indicator-online-subtle, rgba(48, 209, 88, 0.35));
+  }
+}
+
+.file-status-dot--online {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.file-status-dot.is-hidden {
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+}
+
+/* ---- tags: where a book's bytes are ---- */
+
+.filetag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--fg-tertiary);
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.1));
+}
+
+.filetag .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.filetag--cloud {
+  color: var(--fg-secondary);
+}
+
+/* An online-only cloud book is the default state for a streamed book and does
+   not need attention, so it stays quiet. The green mark belongs to a book that
+   really is here. */
+.filetag--offline {
+  color: var(--online, #2f8f4e);
+  background: var(--online-subtle, rgba(47, 143, 78, 0.12));
+}
+
+.filetag--missing {
+  color: var(--danger);
+  background: var(--danger-subtle);
+}
+
+.filetag--none {
+  background: none;
+  visibility: hidden;
+}
+
+.bookrow .filetag {
+  justify-self: start;
+  /* In the detail row the tag sits inside a flex column, where `align-self`
+     is what stops it stretching to the full row width. */
+  align-self: flex-start;
+  margin-top: 3px;
+  width: fit-content;
+  flex: none;
+}
+
+.book__cloud--missing {
+  color: var(--danger);
+}
+
+/* ---- the removal sheet ---- */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-scrim);
+  animation: pop-in var(--duration-fast) var(--ease-out) both;
+}
+
+.removesheet {
+  width: 400px;
+  max-width: calc(100vw - 2 * var(--space-6));
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  animation: modal-in var(--duration-base) var(--ease-spring) both;
+}
+
+.removesheet__glyph {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.12));
+  color: var(--fg-secondary);
+  margin-bottom: var(--space-1);
+}
+
+.removesheet__glyph--danger {
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+.removesheet__title {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-snug);
+  color: var(--fg-primary);
+  margin: 0;
+}
+
+/* The file being acted on, named. Never a confirmation without the target. */
+.removesheet__target {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.removesheet__target-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--fg-primary);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.removesheet__target-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--fg-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.removesheet__body {
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+  color: var(--fg-secondary);
+  margin: 0;
+}
+
+.removesheet__choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.removechoice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .removechoice:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-input);
+  }
+}
+
+.removechoice:active {
+  transform: scale(0.995);
+}
+
+.removechoice:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.removechoice__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle, rgba(128, 128, 128, 0.12));
+  color: var(--fg-secondary);
+}
+
+.removechoice__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.removechoice__label {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--fg-primary);
+}
+
+.removechoice__note {
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--fg-tertiary);
+}
+
+/* Destructive styling: the choice, its icon plate and its label all carry it. */
+.removechoice--danger {
+  border-color: color-mix(in srgb, var(--danger) 26%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .removechoice--danger:hover {
+    background: var(--danger-subtle);
+    border-color: color-mix(in srgb, var(--danger) 46%, transparent);
+  }
+}
+
+.removechoice--danger .removechoice__icon {
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
+
+.removechoice--danger .removechoice__label {
+  color: var(--danger);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .removechoice--danger:hover .removechoice__icon .icon {
+    animation: trash-tip var(--duration-slow) var(--ease-out);
+  }
+}
+
+.removesheet__note {
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+}
+
+.removesheet__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book__trash,
+  .book.is-removing,
+  .bookrow.is-removing,
+  .removesheet,
+  .removechoice {
+    animation: none !important;
+    transition: none !important;
   }
 }

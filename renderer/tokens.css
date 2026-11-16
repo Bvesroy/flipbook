@@ -134,9 +134,21 @@
   --accent-subtle: rgba(10, 132, 255, 0.13);
   --accent-fg: #0071e3;
 
+  /* Folder tints: muted paper-and-pigment tones, never saturated. A folder
+     should read as a place, not as a notification. */
+  --tint-1: #c9b79b;
+  --tint-2: #aab9a4;
+  --tint-3: #bcabbd;
+  --tint-4: #aeb0c3;
+  --tint-5: #cbaa90;
+
   --favorite: #d97706;
   --danger: #d1372e;
+  --success: #1f8a4c;
+  --success-subtle: rgba(31, 138, 76, 0.14);
   --danger-subtle: rgba(209, 55, 46, 0.12);
+  --indicator-online: #28cd41;
+  --indicator-online-subtle: rgba(40, 205, 65, 0.16);
 
   --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.4);
 
@@ -189,9 +201,21 @@
   --accent-subtle: rgba(10, 132, 255, 0.2);
   --accent-fg: #5aa9ff;
 
+  /* Folder tints, dimmed for a dark surface so they read as material rather
+     than as light sources. */
+  --tint-1: #6d6353;
+  --tint-2: #59655a;
+  --tint-3: #675c68;
+  --tint-4: #5c5e6d;
+  --tint-5: #6e5c4d;
+
   --favorite: #f0a83a;
   --danger: #f4635b;
+  --success: #3fbf74;
+  --success-subtle: rgba(63, 191, 116, 0.18);
   --danger-subtle: rgba(244, 99, 91, 0.16);
+  --indicator-online: #30d158;
+  --indicator-online-subtle: rgba(48, 209, 88, 0.22);
 
   --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.55);
 

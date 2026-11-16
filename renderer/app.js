@@ -13,8 +13,12 @@
 
   async function loadHome() {
     try {
-      const [home, collections] = await Promise.all([window.flipbook.libraryHome(), window.flipbook.listFolders()]);
-      Store.set({ home, collections });
+      const [home, collections, folders] = await Promise.all([
+        window.flipbook.libraryHome(),
+        window.flipbook.listFolders(),
+        window.flipbook.folders.list()
+      ]);
+      Store.set({ home, collections, folders });
       return home;
     } catch (err) {
       toast('Could not load your library: ' + err.message, { kind: 'error' });
@@ -44,6 +48,10 @@
         Store.set({ books });
         return;
       }
+      if (s.view === 'folder') {
+        // A folder renders its own view; there is no book list to load.
+        return;
+      }
       if (s.query) {
         const books = await window.flipbook.librarySearch(s.query);
         Store.set({ books });
@@ -58,6 +66,9 @@
 
   async function refresh() {
     await loadView();
+    // Learn where each visible book's bytes are before painting, so badges and
+    // menus are right on the first frame rather than a tick later.
+    await window.Library.loadFileStates(visibleBooks());
     renderSidebar();
     window.Library.render();
     if (Store.state.inspectorOpen) {
@@ -65,14 +76,27 @@
     }
   }
 
+  /** Every book the current view will draw. */
+  function visibleBooks() {
+    const s = Store.state;
+    if (s.view === 'home' && s.home) {
+      const seen = new Map();
+      for (const b of [...s.home.inProgress, ...s.home.recent, ...s.home.added, ...s.home.favorites]) {
+        if (b && b.id != null) seen.set(b.id, b);
+      }
+      return [...seen.values()];
+    }
+    return s.books || [];
+  }
+
   window.Library = window.Library || {};
   window.Library.refresh = refresh;
   window.Library.loadView = loadView;
+  window.Library.visibleBooks = visibleBooks;
 
   // -------------------------------- sidebar -------------------------------
 
-  function navItem({ label, icon, count, active, onClick }) {
-    const btn = document.createElement('button');
+  function navItem({ label, icon, count, active, onClick }) {    const btn = document.createElement('button');
     btn.className = 'navitem' + (active ? ' is-active' : '');
     btn.type = 'button';
     const iconWrap = document.createElement('span');
@@ -131,15 +155,67 @@
       list.appendChild(hint);
     }
 
+    renderFolderList(s);
+
     // Counts
     if (s.home) {
       $('countAll').textContent = s.home.totals.books ? String(s.home.totals.books) : '';
     }
   }
 
+  // ------------------------------- folders --------------------------------
+
+  /**
+   * The Folders group in the sidebar: registered real directories, plus the
+   * two ways to add one. Separate from Collections because a folder is a place
+   * you browse and a collection is a label you apply to books.
+   */
+  function renderFolderList(s) {
+    const host = $('folderList');
+    if (!host) return;
+    host.replaceChildren();
+
+    for (const folder of s.folders || []) {
+      const btn = navItem({
+        label: folder.name,
+        icon: folder.kind === 'cloud' ? 'cloud' : 'folder',
+        active: s.view === 'folder' && s.folderId === folder.id,
+        onClick: () => window.FolderView.openFolder(folder.id)
+      });
+      btn.dataset.folder = String(folder.id);
+      btn.title = folder.path || folder.name;
+      btn.addEventListener('contextmenu', (e) =>
+        window.FolderView.showFolderMenu(e, folder, {
+          onRename: (f) => renameFolderEntry(f),
+          onRemove: (f) => window.FolderView.removeFolder(f),
+          onDelete: (f) => window.FolderView.deleteFolder(f)
+        })
+      );
+      host.appendChild(btn);
+    }
+
+    if (!(s.folders || []).length) {
+      const hint = document.createElement('div');
+      hint.className = 'sidebar__hint';
+      hint.textContent = 'No folders yet';
+      host.appendChild(hint);
+    }
+  }
+
+  async function renameFolderEntry(folder) {
+    const name = await promptDialog('Rename Folder', folder.name, { confirm: 'Rename' });
+    if (!name || !name.trim() || name.trim() === folder.name) return;
+    try {
+      await window.flipbook.folders.rename(folder.id, name.trim());
+      await refresh();
+      toast('Folder renamed');
+    } catch (err) {
+      toast('Could not rename that folder: ' + err.message, { kind: 'error' });
+    }
+  }
+
   function collectionMenu(event, col) {
-    event.preventDefault();
-    event.stopPropagation();
+    event.preventDefault();    event.stopPropagation();
     const menu = document.createElement('div');
     menu.className = 'popover popover--context';
     menu.style.position = 'fixed';
@@ -340,25 +416,110 @@
     }
   }
 
+  /**
+   * Removing and deleting are separate commands, and neither is guessed from
+   * the other. Both start from the same sheet so the choice is explicit:
+   * leaving the library, or moving the file to the Trash.
+   *
+   * `deleteBook` is the fast path for "Move to Trash" being chosen directly.
+   */
   async function removeBook(book) {
+    return runRemoval(book, { intent: 'remove' });
+  }
+
+  async function deleteBook(book) {
+    return runRemoval(book, { intent: 'delete' });
+  }
+
+  async function runRemoval(book, { intent }) {
     const target = book || Store.selectedBook();
-    if (!target) return;
-    const confirmDelete = localStorage.getItem('flipbook.confirmDelete') !== 'false';
-    if (confirmDelete) {
-      const ok = await confirmDialog(
-        `Remove “${target.title}”?`,
-        'The book file is deleted from Flipbook’s library folder. Your original file is untouched.',
-        { confirm: 'Remove', danger: true }
-      );
-      if (!ok) return;
-    }
+    if (!target) return false;
+
+    // Ask the main process what this book can do instead of inferring it here.
+    // A cloud book therefore cannot even reach a destructive path.
+    let caps;
     try {
-      await window.flipbook.removeBook(target.id);
-      Store.closeInspector();
-      await refresh();
-      toast('Removed from library');
+      caps = await window.flipbook.capabilities(target.id);
     } catch (err) {
-      toast('Could not remove that book: ' + err.message, { kind: 'error' });
+      toast('That book is no longer in the library', { kind: 'error' });
+      await refresh();
+      return false;
+    }
+
+    if (caps.cloud) {
+      toast('Cloud books have no file on this Mac to remove or delete.', { kind: 'error' });
+      return false;
+    }
+
+    let choice;
+    if (intent === 'delete') {
+      if (!caps.canDelete) {
+        toast('This book has no local file to move to the Trash', { kind: 'error' });
+        return false;
+      }
+      let ok = false;
+      if (window.flipbook && window.flipbook.confirmDelete) {
+        try {
+          ok = await window.flipbook.confirmDelete({
+            title: target.title || 'Untitled',
+            path: target.path,
+            isFolder: false
+          });
+        } catch (e) {
+          ok = await confirmDialog(
+            `Move “${target.title}” to the Trash?`,
+            `The file at “${target.path}” will be moved to the macOS Trash and removed from Flipbook. You can put it back from Finder.`,
+            { confirm: 'Move to Trash', danger: true }
+          );
+        }
+      } else {
+        ok = await confirmDialog(
+          `Move “${target.title}” to the Trash?`,
+          `The file at “${target.path}” will be moved to the macOS Trash and removed from Flipbook. You can put it back from Finder.`,
+          { confirm: 'Move to Trash', danger: true }
+        );
+      }
+      if (!ok) return false;
+      choice = 'delete';
+    } else if (intent === 'remove') {
+      if (!caps.canRemove) return false;
+      choice = 'remove';
+    } else {
+      choice = await window.RemoveSheet.ask(target, caps);
+      if (!choice) return false;
+    }
+
+    if (choice === 'delete' && !caps.canDelete) {
+      toast('This book has no local file to move to the Trash', { kind: 'error' });
+      return false;
+    }
+
+    try {
+      if (Store.state.selectionId === target.id) Store.closeInspector();
+
+      const result =
+        choice === 'delete'
+          ? await window.flipbook.deleteFile(target.id)
+          : await window.flipbook.removeFromLibrary(target.id);
+
+      // Let the item leave the grid before the list is rebuilt, so the motion
+      // reads as the item going away rather than the view reloading.
+      await window.RemoveSheet.animateOut(target.id);
+
+      await refresh();
+
+      if (choice === 'delete') {
+        toast(`“${result.title || target.title}” moved to the Trash`);
+      } else {
+        toast(`“${result.title || target.title}” removed from Flipbook`);
+      }
+      for (const w of result.warnings || []) toast(w, { kind: 'error' });
+      return true;
+    } catch (err) {
+      // A refused or failed operation changes nothing, so the library is left
+      // exactly as it was and the reason is reported.
+      toast(err.message || 'That book could not be removed', { kind: 'error' });
+      return false;
     }
   }
 
@@ -404,6 +565,32 @@
 
   $('newCollectionBtn').addEventListener('click', newCollection);
   $('settingsBtn').addEventListener('click', () => window.Settings.open());
+
+  // Folders: the sidebar add button, the history arrows, and the import menu
+  // all funnel into the same folder view.
+  const addFolderBtn = $('addFolderBtn');
+  if (addFolderBtn) {
+    addFolderBtn.addEventListener('click', () => window.FolderView.addFolderFromDialog());
+  }
+
+  const navBack = $('navBack');
+  const navForward = $('navForward');
+  if (navBack) {
+    navBack.addEventListener('click', () => {
+      if (window.Store.goBack()) {
+        renderSidebar();
+        window.Library.render();
+      }
+    });
+  }
+  if (navForward) {
+    navForward.addEventListener('click', () => {
+      if (window.Store.goForward()) {
+        renderSidebar();
+        window.Library.render();
+      }
+    });
+  }
 
   // Sidebar toggle
   $('sidebarToggle').addEventListener('click', () => Store.toggleSidebar());
@@ -467,6 +654,7 @@
     const items = [
       { label: 'PDF Files…', hint: '⌘O', run: importBooks },
       { label: 'Folder…', hint: '⌘⇧O', run: importFolder },
+      { label: 'Folders to Browse…', hint: '', run: () => window.FolderView.addFolderFromDialog() },
       { label: 'From a Link…', hint: '', run: () => addFromLink() }
     ];
 
@@ -720,6 +908,31 @@
       newCollection();
       return;
     }
+    // Finder-style history: Cmd+[ back, Cmd+] forward.
+    if (meta && (e.key === '[' || e.key === ']') && !isTyping(e)) {
+      const moved = e.key === '[' ? Store.goBack() : Store.goForward();
+      if (moved) {
+        e.preventDefault();
+        renderSidebar();
+        window.Library.render();
+      }
+      return;
+    }
+    // Cmd+Shift+D adds a folder to browse, distinct from Cmd+Shift+O which
+    // imports a folder's files into the library.
+    if (meta && e.shiftKey && e.key.toLowerCase() === 'd' && !isTyping(e)) {
+      e.preventDefault();
+      window.FolderView.addFolderFromDialog();
+      return;
+    }
+    // Remove and delete from the keyboard, matching Finder's own pair.
+    if (meta && e.key === 'Backspace' && !window.Reader.isOpen() && !isTyping(e)) {
+      if (!Store.selectedBook()) return;
+      e.preventDefault();
+      if (e.shiftKey || e.altKey) deleteBook();
+      else removeBook();
+      return;
+    }
     if (meta && e.key === ',') {
       e.preventDefault();
       window.Settings.open();
@@ -795,6 +1008,9 @@
       case 'importFolder':
         importFolder();
         break;
+      case 'addFolder':
+        window.FolderView.addFolderFromDialog();
+        break;
       case 'newCollection':
         newCollection();
         break;
@@ -821,9 +1037,28 @@
       case 'editPages':
         if (Store.selectedBook()) window.Library.editBook(Store.selectedBook());
         break;
+      case 'removeSelected':
+        removeBook();
+        break;
+      case 'deleteSelected':
+        deleteBook();
+        break;
+      case 'downloadOffline':
+        if (Store.selectedBook() && window.Offline) window.Offline.makeAvailable(Store.selectedBook());
+        break;
+      case 'removeOffline':
+        if (Store.selectedBook() && window.Offline) window.Offline.removeCopy(Store.selectedBook());
+        break;
       default:
         break;
     }
+  });
+
+  // The main process can change the library on its own — an offline copy being
+  // discarded, a delete finishing, a file disappearing. Re-read rather than
+  // assume the renderer's snapshot is still true.
+  window.flipbook.onLibraryChanged(() => {
+    refresh();
   });
 
   // -------------------------------- boot ---------------------------------
@@ -850,6 +1085,7 @@
   window.Library.openBook = openBook;
   window.Library.toggleFavorite = toggleFavorite;
   window.Library.removeBook = removeBook;
+  window.Library.deleteBook = deleteBook;
   window.Library.newCollection = newCollection;
   window.Library.assignCollection = assignCollection;
   window.Library.setQuery = setQuery;

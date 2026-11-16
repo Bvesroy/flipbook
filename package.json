@@ -26,6 +26,7 @@
     "productName": "FlipBook",
     "files": [
       "main.js",
+      "main/**/*",
       "preload.js",
       "renderer/**/*",
       "node_modules/**/*"

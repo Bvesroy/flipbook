@@ -50,6 +50,16 @@
         <div id="collectionList"></div>
       </div>
 
+      <div class="navgroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Folders</span>
+          <button class="iconbtn iconbtn--xs" id="addFolderBtn" title="Add a Folder (⌘⇧D)" aria-label="Add a folder">
+            <span data-icon="plus"></span>
+          </button>
+        </div>
+        <div id="folderList"></div>
+      </div>
+
       <div class="navgroup" id="authorGroup" hidden>
         <div class="navgroup__header">
           <span class="navgroup__title">Authors</span>
@@ -117,6 +127,17 @@
       </div>
     </header>
 
+    <!-- Navigation history + breadcrumbs -->
+    <div class="navbar" id="navBar" hidden>
+      <button class="iconbtn iconbtn--sm" id="navBack" title="Back (⌘[)" aria-label="Back">
+        <span data-icon="chevron-left"></span>
+      </button>
+      <button class="iconbtn iconbtn--sm" id="navForward" title="Forward (⌘])" aria-label="Forward">
+        <span data-icon="chevron-right"></span>
+      </button>
+      <div class="navbar__crumbs" id="navCrumbs"></div>
+    </div>
+
     <!-- Scrollable content -->
     <main class="content" id="content" tabindex="-1"></main>
 
@@ -144,12 +165,13 @@
     </button>
     <div class="reader__title" id="readerTitle"></div>
     <div class="reader__actions">
-      <button class="iconbtn" id="readerTocBtn" title="Contents" aria-label="Table of contents"><span data-icon="list"></span></button>
+      <button class="iconbtn" id="readerTocBtn" title="Page Overview" aria-label="Page overview"><span data-icon="grid"></span></button>
       <button class="iconbtn" id="readerMarkBtn" title="Add Bookmark (⌘⇧B)" aria-label="Add bookmark"><span data-icon="bookmark"></span></button>
       <button class="iconbtn" id="readerNotesBtn" title="Notes & Bookmarks" aria-label="Notes and bookmarks"><span data-icon="note"></span></button>
       <button class="iconbtn" id="readerAnnotateBtn" title="Annotate" aria-label="Annotate"><span data-icon="pen"></span></button>
       <button class="iconbtn" id="readerAudioBtn" title="Page Turn Sound" aria-label="Page turn sound"><span data-icon="speaker"></span></button>
       <button class="iconbtn" id="readerDisplayBtn" title="Reading Appearance" aria-label="Reading appearance"><span data-icon="textformat"></span></button>
+      <button class="iconbtn" id="readerThemeBtn" title="Toggle Dark Paper" aria-label="Toggle dark paper"><span data-icon="moon"></span></button>
       <button class="iconbtn" id="readerFullBtn" title="Full Screen (⌃⌘F)" aria-label="Full screen"><span data-icon="expand"></span></button>
       <button class="iconbtn" id="readerClose" title="Close" aria-label="Close reader"><span data-icon="xmark"></span></button>
     </div>
@@ -208,6 +230,18 @@
     </div>
     <div class="reader__panel-body" id="readerPanelBody"></div>
   </aside>
+
+  <!-- Page overview: a thumbnail of every page, used to jump anywhere in the book -->
+  <div class="pageview" id="readerPageView" hidden>
+    <div class="pageview__panel" role="dialog" aria-modal="true" aria-label="Page overview">
+      <div class="pageview__head">
+        <div class="pageview__title">Page Overview</div>
+        <span class="pageview__count" id="pageViewCount"></span>
+        <button class="iconbtn iconbtn--xs" id="pageViewClose" aria-label="Close page overview"><span data-icon="xmark"></span></button>
+      </div>
+      <div class="pageview__body" id="pageViewBody"></div>
+    </div>
+  </div>
 
   <div class="reader__annotoolbar" id="anToolbar" hidden>
     <button class="iconbtn an-tool" data-an="highlight" title="Highlight"><span data-icon="highlight"></span></button>
@@ -324,7 +358,11 @@
 <script src="icons.js"></script>
 <script src="store.js"></script>
 <script src="ui.js"></script>
+<script src="status-indicator.js"></script>
 <script src="library.js"></script>
+<script src="remove-sheet.js"></script>
+<script src="folder.js"></script>
+<script src="offline.js"></script>
 <script src="inspector.js"></script>
 <script src="settings.js"></script>
 <script src="viewer.js"></script>

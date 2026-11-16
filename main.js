@@ -78,6 +78,7 @@ function buildMenu() {
       submenu: [
         { label: 'Import Books…', accelerator: 'CmdOrCtrl+O', click: () => send('menu:import') },
         { label: 'Import Folder…', accelerator: 'CmdOrCtrl+Shift+O', click: () => send('menu:importFolder') },
+        { label: 'Add Folder to Browse…', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('menu:addFolder') },
         { type: 'separator' },
         { label: 'New Collection…', accelerator: 'CmdOrCtrl+N', click: () => send('menu:newCollection') },
         { type: 'separator' },
@@ -124,7 +125,12 @@ function buildMenu() {
         { label: 'Previous Page', accelerator: 'CmdOrCtrl+Left', click: () => send('menu:prevPage') },
         { label: 'Add Bookmark', accelerator: 'CmdOrCtrl+Shift+B', click: () => send('menu:addBookmark') },
         { type: 'separator' },
-        { label: 'Edit Pages…', accelerator: 'CmdOrCtrl+E', click: () => send('menu:editPages') }
+        { label: 'Edit Pages…', accelerator: 'CmdOrCtrl+E', click: () => send('menu:editPages') },
+        { label: 'Download for Offline…', click: () => send('menu:downloadOffline') },
+        { label: 'Remove Offline Copy', click: () => send('menu:removeOffline') },
+        { type: 'separator' },
+        { label: 'Remove from Flipbook', accelerator: 'CmdOrCtrl+Backspace', click: () => send('menu:removeSelected') },
+        { label: 'Delete…', accelerator: 'CmdOrCtrl+Alt+Backspace', click: () => send('menu:deleteSelected') }
       ]
     },
     {
