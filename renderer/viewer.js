@@ -33,6 +33,12 @@
   let pageCanvases = [];        // parallel to page elements
   let rerasterToken = 0;
 
+  // PageFlip emits 'flip' whenever its internal layout changes, which includes
+  // every zoom step. Sound must only follow a real page change, so we track the
+  // page we last played for and ignore anything while a gesture is running.
+  let resignaling = false;
+  let lastSoundPage = null;
+
   let soundOn = localStorage.getItem('flipbook.pageSound') !== 'false';
   let currentPaper = localStorage.getItem('flipbook.paper') || 'light';
   let zoomPct = Number(localStorage.getItem('flipbook.readingZoom') || 100);
@@ -42,6 +48,7 @@
 
   function playFlipSound() {
     if (!soundOn) return;
+    if (resignaling) return;
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const d = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.12, audioCtx.sampleRate);
@@ -263,7 +270,12 @@
     flip.loadFromHTML(BE.querySelectorAll('.page'));
 
     flip.on('flip', () => {
-      playFlipSound();
+      const page = flip.getCurrentPageIndex() + 1;
+      if (page !== lastSoundPage) {
+        lastSoundPage = page;
+        resignaling = false;
+        playFlipSound();
+      }
       syncPageUI();
     });
     flip.on('changeState', () => syncPageUI());
@@ -356,7 +368,9 @@
       BE.style.width = zoomed ? `${Math.round(bw * 2 + 16)}px` : '100%';
       BE.style.height = zoomed ? `${Math.round(bh)}px` : '100%';
       BE.style.flex = zoomed ? 'none' : '';
+      resignaling = true;
       flip.update({ width: bw, height: bh });
+      if (!zoomed) resignaling = false;
     }
   }
 
@@ -516,9 +530,32 @@
   let pinchAccum = 0;
   let rerasterTimer = null;
 
+  // Zoom sensitivity: how much of a trackpad pinch is needed before the zoom
+  // moves, and how far it moves each time. 1 = default. Lower threshold and
+  // higher per-step amount both make the gesture feel faster.
+  const ZOOM_SENSITIVITY = {
+    slow: { threshold: 14, step: 1 },
+    normal: { threshold: 8, step: 2 },
+    fast: { threshold: 5, step: 4 }
+  };
+  let zoomSensitivity = localStorage.getItem('flipbook.zoomSensitivity') || 'normal';
+  if (!ZOOM_SENSITIVITY[zoomSensitivity]) zoomSensitivity = 'normal';
+
+  function setZoomSensitivity(level) {
+    zoomSensitivity = ZOOM_SENSITIVITY[level] ? level : 'normal';
+    localStorage.setItem('flipbook.zoomSensitivity', zoomSensitivity);
+  }
+
+  function sensitivity() {
+    return ZOOM_SENSITIVITY[zoomSensitivity] || ZOOM_SENSITIVITY.normal;
+  }
+
   function scheduleRerasterize() {
     clearTimeout(rerasterTimer);
-    rerasterTimer = setTimeout(() => rerasterizeForZoom(), 260);
+    rerasterTimer = setTimeout(() => {
+      resignaling = false;
+      rerasterizeForZoom();
+    }, 260);
   }
 
   stage.addEventListener(
@@ -530,12 +567,12 @@
 
       // Trackpads emit many small deltas; accumulate so a pinch feels
       // continuous instead of stepping once per notch.
+      const sens = sensitivity();
       pinchAccum += e.deltaY;
-      const STEP = 8;
-      if (Math.abs(pinchAccum) >= STEP) {
-        const steps = Math.trunc(pinchAccum / STEP);
-        pinchAccum -= steps * STEP;
-        setZoom(zoomPct - steps * 2);
+      if (Math.abs(pinchAccum) >= sens.threshold) {
+        const steps = Math.trunc(pinchAccum / sens.threshold);
+        pinchAccum -= steps * sens.threshold;
+        setZoom(zoomPct - steps * sens.step);
       }
 
       // Re-rasterise once the gesture settles so a zoomed page is sharp again.
@@ -744,6 +781,8 @@
     close,
     setPaper,
     setZoom,
+    setZoomSensitivity,
+    get zoomSensitivity() { return zoomSensitivity; },
     setSound,
     refit,
     goToPageNumber,

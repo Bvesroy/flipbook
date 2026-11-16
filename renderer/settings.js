@@ -13,6 +13,7 @@
 
   const PREF_KEYS = {
     pageSound: 'flipbook.pageSound',
+    zoomSensitivity: 'flipbook.zoomSensitivity',
     paper: 'flipbook.paper',
     readingZoom: 'flipbook.readingZoom',
     defaultLayout: 'flipbook.layout',
@@ -229,6 +230,24 @@
       row('Page turn sound', 'A soft rustle as a page turns.', toggle(PREF_KEYS.pageSound, true, (on) => {
         if (window.Reader && window.Reader.setSound) window.Reader.setSound(on);
       }))
+    );
+    motion.appendChild(
+      row(
+        'Zoom sensitivity',
+        'How quickly a two-finger pinch changes the page size.',
+        segmented(
+          [
+            { label: 'Slow', value: 'slow' },
+            { label: 'Normal', value: 'normal' },
+            { label: 'Fast', value: 'fast' }
+          ],
+          pref.get(PREF_KEYS.zoomSensitivity, 'normal'),
+          (value) => {
+            pref.set(PREF_KEYS.zoomSensitivity, value);
+            if (window.Reader && window.Reader.setZoomSensitivity) window.Reader.setZoomSensitivity(value);
+          }
+        )
+      )
     );
     frag.appendChild(motion);
 
