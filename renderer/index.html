@@ -69,7 +69,11 @@ body{
 #book .st-flipbook{background:transparent !important}
 .st-page{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .page{overflow:hidden;background:#fff}
-.page canvas{width:100%;height:100%;display:block}
+.page canvas{width:100%;height:100%;display:block;image-rendering:auto}
+/* Promote the turning page so the compositor handles the transform instead of
+   repainting the page contents on every animation frame. */
+.stf__item{will-change:transform;backface-visibility:hidden}
+.stf__block{contain:layout style}
 #vw.dm-invert .page{filter:invert(1) hue-rotate(180deg);background:#000}
 #vw.dm-invert #pi{background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.2);color:#ddd}
 #vw.dm-invert .st-page{box-shadow:0 1px 3px rgba(255,255,255,.08)}
@@ -113,9 +117,23 @@ body{
 }
 #pi:focus{border-color:#6c63ff}
 #tp{color:#666;font-size:14px}
+/* Fullscreen: pages only. No reserved padding for chrome, and the chrome only
+   appears when the pointer reaches the top or bottom edge of the window. */
 #vw.fs{padding-top:0}
-#vw.fs #tb,#vw.fs #bb{opacity:0;pointer-events:none;transition:opacity .3s}
-#vw.fs:hover #tb,#vw.fs:hover #bb{opacity:1;pointer-events:auto}
+#vw.fs #bc{padding:0}
+#vw.fs #tb,#vw.fs #bb{
+  opacity:0;pointer-events:none;
+  transition:opacity .22s ease,transform .22s ease
+}
+#vw.fs #tb{transform:translateY(-100%)}
+#vw.fs #bb{transform:translateY(100%)}
+#vw.fs .nav-fixed{opacity:0;pointer-events:none}
+#vw.fs.edge-top #tb,
+#vw.fs.edge-bottom #bb{
+  opacity:1;pointer-events:auto;transform:translateY(0)
+}
+#vw.fs.edge-top .nav-fixed,
+#vw.fs.edge-bottom .nav-fixed{opacity:1;pointer-events:auto}
 .nav-fixed{
   position:fixed;top:50%;transform:translateY(-50%);z-index:500;
   background:rgba(0,0,0,.2);color:rgba(255,255,255,.3);

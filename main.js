@@ -96,9 +96,25 @@ app.whenReady().then(() => {
   ipcMain.handle('books:open', (e, id) => {
     const row = store.getBook(id);
     if (!row) throw new Error('Book not found: ' + id);
-    return { id: row.id, path: row.path, title: row.title, pageCount: row.page_count, lastPage: row.last_page || 1 };
+    const resume = store.resumePoint(id);
+    return {
+      id: row.id,
+      path: row.path,
+      title: row.title,
+      pageCount: row.page_count,
+      lastPage: row.last_page || 1,
+      resumePage: resume.page,
+      resumeFrom: resume.from,
+      resumeRecordedAt: resume.recordedAt
+    };
   });
-  ipcMain.handle('books:saveProgress', (e, id, page) => store.saveProgress(id, page));
+  ipcMain.handle('books:saveProgress', (e, id, page, sessionStartedAt) => {
+    const ok = store.saveProgress(id, page);
+    store.recordReading(id, page, sessionStartedAt || new Date().toISOString());
+    return ok;
+  });
+  ipcMain.handle('books:readingHistory', (e, id, limit) => store.listReadingHistory(id, limit || 100));
+  ipcMain.handle('books:resumePoint', (e, id) => store.resumePoint(id));
   ipcMain.handle('books:readFile', async (e, id) => {
     const row = store.getBook(id);
     if (!row) throw new Error('Book not found: ' + id);

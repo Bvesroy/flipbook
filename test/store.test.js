@@ -119,3 +119,57 @@ test('ensureTag/tagBook/listBookTags', () => {
   assert.deepEqual(store.listBookTags(id).sort(), ['Philosophy', 'Series: X']);
   assert.deepEqual(store.listBookTags(999), []);
 });
+
+test('reading history: records page movement in order', () => {
+  const store = createStore(':memory:');
+  const id = store.addBook({ title: 'H', path: '/h.pdf', pageCount: 50 });
+  const session = new Date().toISOString();
+  store.recordReading(id, 4, session);
+  store.recordReading(id, 11, session);
+  store.recordReading(id, 23, session);
+  const pages = store.listReadingHistory(id).map((r) => r.page);
+  assert.deepEqual(pages, [23, 11, 4]);
+});
+
+test('reading history: same page twice in one session is not duplicated', () => {
+  const store = createStore(':memory:');
+  const id = store.addBook({ title: 'D', path: '/d.pdf', pageCount: 10 });
+  const session = new Date().toISOString();
+  store.recordReading(id, 6, session);
+  store.recordReading(id, 6, session);
+  store.recordReading(id, 6, session);
+  assert.equal(store.listReadingHistory(id).length, 1);
+});
+
+test('reading history: same page in a new session is recorded again', () => {
+  const store = createStore(':memory:');
+  const id = store.addBook({ title: 'S', path: '/s.pdf', pageCount: 10 });
+  store.recordReading(id, 6, '2020-01-01T00:00:00.000Z');
+  store.recordReading(id, 6, '2020-01-02T00:00:00.000Z');
+  assert.equal(store.listReadingHistory(id).length, 2);
+});
+
+test('resumePoint prefers history, falls back to last_page, then page 1', () => {
+  const store = createStore(':memory:');
+  const id = store.addBook({ title: 'R', path: '/r.pdf', pageCount: 30 });
+  assert.deepEqual(store.resumePoint(id), { page: 1, from: 'default', recordedAt: null });
+
+  store.saveProgress(id, 12);
+  assert.equal(store.resumePoint(id).from, 'last_page');
+  assert.equal(store.resumePoint(id).page, 12);
+
+  store.recordReading(id, 19, new Date().toISOString());
+  const resume = store.resumePoint(id);
+  assert.equal(resume.from, 'history');
+  assert.equal(resume.page, 19);
+});
+
+test('reading history is removed with the book', () => {
+  const store = createStore(':memory:');
+  const id = store.addBook({ title: 'C', path: '/c.pdf', pageCount: 5 });
+  store.recordReading(id, 3, new Date().toISOString());
+  assert.equal(store.listReadingHistory(id).length, 1);
+  store.removeBook(id);
+  assert.equal(store.listReadingHistory(id).length, 0);
+  assert.deepEqual(store.resumePoint(id), { page: 1, from: 'default', recordedAt: null });
+});

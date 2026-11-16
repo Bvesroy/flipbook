@@ -54,8 +54,16 @@ CREATE TABLE IF NOT EXISTS annotations (
   data_json TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS reading_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL,
+  session_started_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE INDEX IF NOT EXISTS idx_books_folder ON books(folder_id);
 CREATE INDEX IF NOT EXISTS idx_books_recent ON books(last_opened_at);
+CREATE INDEX IF NOT EXISTS idx_history_book ON reading_history(book_id, recorded_at DESC);
 `;
 
 const COLUMN_MAP = {
@@ -133,6 +141,16 @@ function createStore(dbPath) {
   const insertTag = db.prepare('INSERT INTO tags (name) VALUES (?)');
   const insertBookTag = db.prepare('INSERT OR IGNORE INTO book_tags (book_id, tag_id) VALUES (?, ?)');
   const selectBookTags = db.prepare('SELECT t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.book_id = ? ORDER BY t.name COLLATE NOCASE');
+  const insertHistory = db.prepare('INSERT INTO reading_history (book_id, page, session_started_at) VALUES (?, ?, ?)');
+  const selectHistory = db.prepare(`
+    SELECT * FROM reading_history
+    WHERE book_id = ?
+    ORDER BY recorded_at DESC, id DESC
+    LIMIT ?
+  `);
+  const selectHistoryLatest = db.prepare(`
+    SELECT * FROM reading_history WHERE book_id = ? ORDER BY recorded_at DESC, id DESC LIMIT 1
+  `);
 
   return {
     addBook({ title, author = null, path, coverPath = null, pageCount = null, sizeBytes = null, folderId = null, format = 'pdf', seriesIndex = null, paginatedPath = null, paginatedAt = null }) {
@@ -188,6 +206,38 @@ function createStore(dbPath) {
 
     saveProgress(id, page) {
       return updateProgress.run(new Date().toISOString(), page, id).changes > 0;
+    },
+
+    /**
+     * Record a reading position in the history log.
+     * Skips the write when the page is unchanged from the newest entry, so the
+     * log captures movement through the book rather than every save tick.
+     */
+    recordReading(bookId, page, sessionStartedAt = new Date().toISOString()) {
+      const latest = selectHistoryLatest.get(bookId);
+      if (latest && latest.page === page && latest.session_started_at === sessionStartedAt) return null;
+      const info = insertHistory.run(bookId, page, sessionStartedAt);
+      return Number(info.lastInsertRowid);
+    },
+
+    listReadingHistory(bookId, limit = 100) {
+      return selectHistory.all(bookId, limit);
+    },
+
+    latestReading(bookId) {
+      return selectHistoryLatest.get(bookId);
+    },
+
+    /**
+     * Reconstruct a resume point: the most recent logged page for the book.
+     * Falls back to books.last_page, then page 1.
+     */
+    resumePoint(bookId) {
+      const latest = selectHistoryLatest.get(bookId);
+      if (latest) return { page: latest.page, from: 'history', recordedAt: latest.recorded_at };
+      const row = selectBook.get(bookId);
+      if (row && row.last_page) return { page: row.last_page, from: 'last_page', recordedAt: row.last_opened_at };
+      return { page: 1, from: 'default', recordedAt: null };
     },
 
     addBookmark(bookId, page, label = null) {

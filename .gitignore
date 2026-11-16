@@ -6,3 +6,5 @@ backups/
 .superpowers/
 app/
 backup/
+# macOS Finder metadata artifact
+Icon
