@@ -1,5 +1,7 @@
 # FlipBook Electron App Implementation Plan
 
+> **Historical document.** This is the plan as written on 2026-08-08, before the app existed. The bare module filenames it names at the project root describe a layout that was later split across `renderer/` and `main/`, so they no longer resolve. Kept unedited for the reasoning, not as a description of the current tree.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Convert the single-file PDF flip viewer at `/Users/bves/flipbook/index.html` into a macOS Electron app for organising, reading, and editing PDF books with the flip-page reader preserved.
@@ -142,7 +144,7 @@ contextBridge.exposeInMainWorld('flipbook', {
 });
 ```
 
-- [ ] **Step 5: renderer/index.html** — start from a minimal page with one button "Check IPC" calling `window.flipbook.ping()` and displaying result; include `<link rel="stylesheet" href="styles.css">` and `<script src="app.js"></script>`.
+- [ ] **Step 5: renderer/index.html** — start from a minimal page with one button "Check IPC" calling `window.flipbook.ping()` and displaying result; include a stylesheet link to `styles.css` and a script tag for `app.js`.
 
 - [ ] **Step 6: styles.css** — copy the existing palette variables (bg #2b2b3e, accent #6c63ff, .tb-btn styles) from the original index.html.
 
@@ -195,7 +197,7 @@ git add -A && git commit -m "feat: electron scaffold with secure IPC"
 
 - [ ] **Step 2: Extract viewer script** — copy the entire `<script>` block of original index.html into `renderer/viewer.js`, changing workerSrc to `'vendor/pdf.worker.min.js'`. Remove the DOM-ready wrapper if present; script runs after DOM (defer or load at end of body).
 
-- [ ] **Step 3: Wire in** — `<script src="viewer.js"></script>` at end of body; remove old inline script.
+- [ ] **Step 3: Wire in** — a `script` tag pointing at `viewer.js` at the end of body; remove old inline script.
 
 - [ ] **Step 4: Verify** — `npm start`, drop a sample PDF (create one with pdf-lib in a quick test if none at hand), confirm flip pages, sound, dark modes, fullscreen all work offline.
 

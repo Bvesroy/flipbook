@@ -6,8 +6,16 @@ backups/
 .superpowers/
 app/
 backup/
+
+# local environment and credentials
+.env
+.env.*
+
 # macOS Finder metadata artifact
 Icon
 
 # visual QA output (regenerate with: npx electron tools/shoot.js)
 shots/
+
+# gitup working directory
+.gitup/

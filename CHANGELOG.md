@@ -4,7 +4,15 @@ Notable changes to Flipbook. Entries are grouped by the phase of work that produ
 
 ## Unreleased
 
+### Streaming
+- Open a PDF from a share link without importing it: Google Drive, OneDrive, Dropbox and direct https URLs are normalised to their raw bytes.
+- Add a public Google Drive folder as a whole: its PDFs are listed from the embedded folder view and added one at a time, so a single bad file does not fail the batch.
+- Byte-range reads where the host supports them, held in memory for the session; nothing is written to the library or to disk.
+- Hosts that ignore Range fall back to a single full fetch, capped at 512 MB.
+
 ### Reader
+- Page overview: a thumbnail of every page, used to jump anywhere in the book.
+- One-click paper toggle in the reader toolbar, so light and dark paper no longer require opening settings.
 - Two-finger pinch to zoom, driven from trackpad wheel-as-pinch events without feeding back into its own resize.
 - Fullscreen edge-reveal chrome, so reading surface is unbroken until you reach for the controls.
 - Smoother page turns; paginated path avoids re-rendering on gesture.

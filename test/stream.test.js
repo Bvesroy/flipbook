@@ -10,6 +10,7 @@ const path = require('node:path');
 const {
   normalizeShareUrl,
   fileNameFromUrl,
+  openRemote,
   RemoteDocument,
   pdfSource,
   MAX_FULL_FETCH
@@ -31,10 +32,27 @@ test('a Google Drive open?id link also converts', () => {
   assert.ok(out.url.includes('id=XYZ789'));
 });
 
-test('a Drive link with no file id is left alone rather than mangled', () => {
+test('a Drive folder link is reported as a folder, not probed as a file', () => {
   const out = normalizeShareUrl('https://drive.google.com/drive/folders/abc');
-  assert.equal(out.provider, 'drive.google.com');
+  assert.equal(out.kind, 'folder');
+  assert.equal(out.provider, 'gdrive-folder');
+  assert.equal(out.remoteId, 'abc');
   assert.ok(out.url.includes('folders'));
+});
+
+// A Drive folder URL can carry an account segment, e.g. /drive/u/0/folders/abc.
+test('a multi-account Drive folder link still resolves to the folder id', () => {
+  const out = normalizeShareUrl('https://drive.google.com/drive/u/0/folders/XYZ987');
+  assert.equal(out.kind, 'folder');
+  assert.equal(out.remoteId, 'XYZ987');
+});
+
+// A folder is not a PDF, so opening one directly is refused rather than probed.
+test('opening a folder link directly is refused with an explanation', async () => {
+  await assert.rejects(
+    () => openRemote('https://drive.google.com/drive/folders/abc'),
+    /folder link/i
+  );
 });
 
 test('a OneDrive link gains download=1', () => {
