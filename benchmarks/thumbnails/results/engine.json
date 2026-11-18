@@ -1,0 +1,367 @@
+{
+  "generatedAt": "2026-11-17T13:43:47.050Z",
+  "node": "electron 31.7.7",
+  "platform": "darwin arm64",
+  "librarySize": 150,
+  "targets": {
+    "memoryHitMs": 100,
+    "diskHitMs": 100,
+    "uncachedLocalMs": 300
+  },
+  "view": {
+    "visible": 12,
+    "firstThumbnailMs": 100.89,
+    "firstVisibleMs": 355,
+    "totalMs": 1197.98,
+    "ready": 60
+  },
+  "memoryHit": {
+    "n": 150,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0.01,
+    "mean": 0,
+    "failures": 0
+  },
+  "layoutSwitch": {
+    "n": 40,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0,
+    "mean": 0,
+    "failures": 0
+  },
+  "rapidScroll": {
+    "windows": 24,
+    "windowSize": 30,
+    "requests": 720,
+    "served": 333,
+    "cancelled": 387,
+    "totalMs": 3860.13,
+    "perWindowMs": 160.84,
+    "latency": {
+      "n": 333,
+      "p50": 0.01,
+      "p95": 0.03,
+      "p99": 0.11,
+      "min": 0.01,
+      "max": 46.12,
+      "mean": 0.3,
+      "failures": 0
+    },
+    "engine": {
+      "requests": 720,
+      "memoryHits": 330,
+      "diskHits": 0,
+      "cloudHits": 0,
+      "cloudBackoffs": 0,
+      "renders": 214,
+      "renderFailures": 0,
+      "cloudSkips": 0,
+      "invalidations": 0,
+      "warmupRenders": 0,
+      "cloudBudgetUsed": 0,
+      "cloudBudgetMax": 250
+    }
+  },
+  "cacheSizes": {
+    "counters": {
+      "requests": 530,
+      "memoryHits": 380,
+      "diskHits": 0,
+      "cloudHits": 0,
+      "cloudBackoffs": 0,
+      "renders": 150,
+      "renderFailures": 0,
+      "cloudSkips": 0,
+      "invalidations": 0,
+      "warmupRenders": 0,
+      "cloudBudgetUsed": 0,
+      "cloudBudgetMax": 250
+    },
+    "memory": {
+      "entries": 300,
+      "bytes": 4369190,
+      "maxBytes": 50331648,
+      "hits": 380,
+      "misses": 150,
+      "sets": 300,
+      "evictions": 0,
+      "hitRate": 0.717,
+      "name": "thumbnail-l1"
+    },
+    "disk": {
+      "dir": "/var/folders/_5/qk9tkd653n9dnvt9mbvf3r500000gn/T/flipbook-bench-corpus-WNUYOK/userData/thumbnails/local",
+      "hits": 0,
+      "misses": 150,
+      "writes": 300,
+      "corrupt": 0,
+      "evictions": 0,
+      "writeErrors": 0,
+      "bytes": 4436952,
+      "files": 450,
+      "entries": 150,
+      "newest": 1794923031424.6572,
+      "oldest": 1794923028779.22
+    },
+    "cloudDisk": {
+      "dir": "/var/folders/_5/qk9tkd653n9dnvt9mbvf3r500000gn/T/flipbook-bench-corpus-WNUYOK/userData/thumbnails/cloud",
+      "hits": 0,
+      "misses": 0,
+      "writes": 0,
+      "corrupt": 0,
+      "evictions": 0,
+      "writeErrors": 0,
+      "bytes": 0,
+      "files": 0,
+      "entries": 0,
+      "newest": null,
+      "oldest": null
+    },
+    "cloud": {
+      "dir": "/var/folders/_5/qk9tkd653n9dnvt9mbvf3r500000gn/T/flipbook-bench-corpus-WNUYOK/userData/thumbnails/cloud",
+      "entries": 0,
+      "withValidator": 0,
+      "ttlMs": 604800000
+    },
+    "cloudFailures": 0,
+    "scheduler": {
+      "queued": 0,
+      "active": 0,
+      "paused": false,
+      "network": {
+        "online": true,
+        "degraded": false,
+        "failures": 0,
+        "successes": 0,
+        "lastErrorAt": 0
+      },
+      "memoryLevel": null,
+      "lanes": {
+        "render": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": 18.2
+        },
+        "network": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": null
+        },
+        "disk": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": null
+        },
+        "cpu": {
+          "active": 0,
+          "limit": 2,
+          "effectiveLimit": 2,
+          "avgMs": null
+        },
+        "db": {
+          "active": 0,
+          "limit": 1,
+          "effectiveLimit": 1,
+          "avgMs": null
+        }
+      },
+      "byPriority": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0
+      },
+      "counters": {
+        "submitted": 150,
+        "cancelled": 0,
+        "deduped": 0,
+        "failed": 0,
+        "completed": 150,
+        "admitted": 150,
+        "started": 150,
+        "dropped": 0,
+        "timeouts": 0
+      },
+      "maxQueueDepth": 2000,
+      "groups": 0
+    },
+    "latency": {
+      "render.total": {
+        "n": 150,
+        "p50": 15.04,
+        "p95": 33.23,
+        "p99": 34.64,
+        "mean": 17.43,
+        "max": 34.86
+      },
+      "render.open": {
+        "n": 150,
+        "p50": 1.02,
+        "p95": 14.13,
+        "p99": 14.67,
+        "mean": 1.68,
+        "max": 14.89
+      },
+      "render.draw": {
+        "n": 150,
+        "p50": 12.32,
+        "p95": 30.83,
+        "p99": 32.19,
+        "mean": 14.09,
+        "max": 32.67
+      },
+      "render.encode": {
+        "n": 150,
+        "p50": 0.8,
+        "p95": 0.85,
+        "p99": 0.86,
+        "mean": 0.81,
+        "max": 0.86
+      },
+      "total.render": {
+        "n": 150,
+        "p50": 15.35,
+        "p95": 33.6,
+        "p99": 34.98,
+        "mean": 17.74,
+        "max": 35.16
+      },
+      "total.memory": {
+        "n": 380,
+        "p50": 0.01,
+        "p95": 0.02,
+        "p99": 0.02,
+        "mean": 0.01,
+        "max": 0.05
+      }
+    }
+  },
+  "diskHit": {
+    "n": 150,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0.01,
+    "mean": 0,
+    "failures": 0,
+    "sources": {
+      "requests": 150,
+      "memoryHits": 0,
+      "diskHits": 150,
+      "cloudHits": 0,
+      "cloudBackoffs": 0,
+      "renders": 0,
+      "renderFailures": 0,
+      "cloudSkips": 0,
+      "invalidations": 0,
+      "warmupRenders": 0,
+      "cloudBudgetUsed": 0,
+      "cloudBudgetMax": 250
+    }
+  },
+  "coldRender": {
+    "n": 40,
+    "p50": 15.54,
+    "p95": 32.44,
+    "p99": 35.41,
+    "min": 14.08,
+    "max": 35.41,
+    "mean": 18.23,
+    "failures": 0,
+    "byKind": {
+      "standard-pdf": {
+        "n": 26,
+        "p50": 15.52,
+        "p95": 17.68,
+        "p99": 18.36,
+        "min": 14.4,
+        "max": 18.36,
+        "mean": 15.76,
+        "failures": 0
+      },
+      "short-pdf": {
+        "n": 12,
+        "p50": 15.49,
+        "p95": 35.41,
+        "p99": 35.41,
+        "min": 14.08,
+        "max": 35.41,
+        "mean": 21.73,
+        "failures": 0
+      },
+      "large-pdf": {
+        "n": 2,
+        "p50": 29.14,
+        "p95": 29.27,
+        "p99": 29.27,
+        "min": 29.14,
+        "max": 29.27,
+        "mean": 29.2,
+        "failures": 0
+      }
+    }
+  },
+  "cloud": {
+    "coldMs": 28.85,
+    "coldOk": true,
+    "coldRanges": 3,
+    "coldBytes": 170639,
+    "documentBytes": 301711,
+    "bytesRatio": 0.57,
+    "warmMs": 0,
+    "warmRanges": 0,
+    "restartMs": 0,
+    "restartSource": "cloud",
+    "restartRanges": 0
+  },
+  "verdict": {
+    "checks": [
+      {
+        "name": "memory hit p95",
+        "value": 0,
+        "target": 100,
+        "ok": true
+      },
+      {
+        "name": "disk hit p95",
+        "value": 0,
+        "target": 100,
+        "ok": true
+      },
+      {
+        "name": "uncached local p95",
+        "value": 32.44,
+        "target": 300,
+        "ok": true
+      },
+      {
+        "name": "first thumbnail in a cold view",
+        "value": 100.89,
+        "target": 300,
+        "ok": true
+      },
+      {
+        "name": "layout switch p95",
+        "value": 0,
+        "target": 100,
+        "ok": true
+      },
+      {
+        "name": "cloud restart reuse",
+        "value": 0,
+        "target": 100,
+        "ok": true
+      }
+    ],
+    "allPassed": true
+  }
+}

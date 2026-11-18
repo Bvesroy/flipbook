@@ -1,0 +1,52 @@
+{
+  "title": "Active contours without edges",
+  "authors": [
+    {
+      "name": "Tony Fan-Cheong Chan",
+      "orcid": "https://orcid.org/0000-0001-6196-2068",
+      "affiliation": "University of California, Los Angeles"
+    },
+    {
+      "name": "Luminita A. Vese",
+      "orcid": "https://orcid.org/0000-0003-3002-9982",
+      "affiliation": "University of California, Los Angeles"
+    }
+  ],
+  "year": 2001,
+  "venue": "IEEE Transactions on Image Processing",
+  "publisher": "Institute of Electrical and Electronics Engineers",
+  "doi": "10.1109/83.902291",
+  "arxiv_id": null,
+  "openalex_id": "https://openalex.org/W2116040950",
+  "semantic_scholar_id": null,
+  "isbn_10": null,
+  "isbn_13": null,
+  "edition": null,
+  "page_count": null,
+  "kind": "article",
+  "subjects": [],
+  "abstract": "We propose a new model for active contours to detect objects in a given image, based on techniques of curve evolution, Mumford-Shah (1989) functional for segmentation and level sets. Our model can detect objects whose boundaries are not necessarily defined by the gradient. We minimize an energy which can be seen as a particular case of the minimal partition problem. In the level set formulation, the problem becomes a \"mean-curvature flow\"-like evolving the active contour, which will stop on the desired boundary. However, the stopping term does not depend on the gradient of the image, as in the classical active contour models, but is instead related to a particular segmentation of the image. We give a numerical algorithm using finite differences. Finally, we present various experimental results and in particular some examples for which the classical snakes methods based on the gradient are not applicable. Also, the initial curve can be anywhere in the image, and interior contours are automatically detected.",
+  "citation_count": 11093,
+  "is_open_access": false,
+  "pdf_url": null,
+  "local_pdf_path": null,
+  "source_url": "https://doi.org/10.1109/83.902291",
+  "topics": [
+    "Medical Image Segmentation Techniques",
+    "Image and Signal Denoising Methods",
+    "Image and Object Detection Techniques"
+  ],
+  "journal_volume": "10",
+  "journal_issue": "2",
+  "page_range": "266-277",
+  "resolved_from_chain": [
+    "openalex"
+  ],
+  "citation_key": "ChanVese2001",
+  "x_vcoeur": {
+    "citekey": "ChanVese2001",
+    "vault_id": null,
+    "vault_kind": "article",
+    "confidence": null
+  }
+}

@@ -393,3 +393,39 @@ test('an invalid bookmark blob never prevents a listing', async () => {
   assert.equal(listing.state, 'ok');
   assert.ok(listing.files.some((f) => f.name === 'Alpha.pdf'));
 });
+
+test('a cloud folder never lists itself among its children', async () => {
+  // Drive pages carry a link back to the folder being listed. Rendering that as
+  // a child made the folder look like it held a single subfolder that reopened
+  // the same folder, which is exactly the "folder does not open" report.
+  const listing = await resolveFolder(
+    { id: 1, name: 'Drive folder', provider: 'gdrive', remote_id: 'root-0000000000000001' },
+    {
+      driveFolderInfo: async () => ({
+        title: 'The Data Scientist’s Toolbox',
+        entries: [
+          { id: 'root-0000000000000001', name: 'Sign in', isFolder: true },
+          { id: 'sub-00000000000000002', name: ' Advanced Deep Learning ', isFolder: true }
+        ]
+      })
+    }
+  );
+
+  assert.equal(listing.state, 'ok');
+  assert.deepEqual(listing.folders.map((f) => f.remoteId), ['sub-00000000000000002']);
+  assert.deepEqual(listing.folders.map((f) => f.name), ['Advanced Deep Learning']);
+  assert.equal(listing.name, 'The Data Scientist’s Toolbox');
+});
+
+test('a cloud folder with no readable children reports empty instead of inventing one', async () => {
+  const listing = await resolveFolder(
+    { id: 1, name: 'Drive folder', provider: 'gdrive', remote_id: 'root-0000000000000001' },
+    { driveFolderInfo: async () => ({ title: null, entries: [{ id: 'root-0000000000000001', name: 'Sign in', isFolder: true }] }) }
+  );
+
+  assert.equal(listing.state, 'ok');
+  assert.deepEqual(listing.folders, []);
+  assert.deepEqual(listing.files, []);
+  assert.equal(listing.empty, true);
+  assert.equal(listing.name, 'Drive folder');
+});

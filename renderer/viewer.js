@@ -1,24 +1,30 @@
 /* ============================================================================
-   Reader. Page-flip rendering, progress, resume, bookmarks, annotations and
-   full-screen chrome behaviour all preserved from the previous implementation;
-   what changed is the surface, the chrome and the keyboard model.
+   Reader chrome.
+
+   The page-flip engine lives in DocumentPane and document parsing in
+   DocumentRegistry; this file owns the surface around them: the toolbar, the
+   bookmarks and notes panel, find-in-document, the page overview, paper and
+   sound preferences, full-screen behaviour, and the keyboard model.
+
+   It binds itself to a *pane*, not to a document, so a tab switch is a pane
+   mount rather than a rebuild of the reader. Splitting the view mounts a second
+   pane and moves the focus between them.
    ========================================================================== */
 (() => {
-  const { $, toast, showLoading, setLoadingProgress, hideLoading, formatPages } = window.FB;
+  const { $, toast, showLoading, setLoadingProgress, hideLoading, formatBytes } = window.FB;
 
   const reader = $('reader');
-  const stage = $('readerStage');
+  const readerBody = $('readerBody');
   const zoomSlider = $('readerZoom');
   const titleEl = $('readerTitle');
   const pageInput = $('readerPage');
   const totalEl = $('readerTotal');
   const scrub = $('readerScrub');
 
-  let PDF = null;
-  let total = 0;
-  let flip = null;
-  let aspect = 1;
-  let BE = $('book');
+  // ------------------------------- state ----------------------------------
+
+  const panes = [null, null]; // { index, stage, pane, tabId, bookId, book, lastSoundPage }
+  let focused = 0;
 
   let currentBookId = null;
   let currentBook = null;
@@ -26,30 +32,26 @@
   let pendingPage = null;
   let sessionStartedAt = null;
   let lastSavedPage = null;
-
-  let baseW = 0;                 // unzoomed book size, measured once at open
-  let baseH = 0;
-  let remoteStreamId = null;    // book id of a streamed document, if any
-  let renderedScale = 1;        // scale the page canvases were drawn at
-  let pageCanvases = [];        // parallel to page elements
-  let rerasterToken = 0;
-
-  // PageFlip emits 'flip' whenever its internal layout changes, which includes
-  // every zoom step. Sound must only follow a real page change, so we track the
-  // page we last played for and ignore anything while a gesture is running.
-  let resignaling = false;
-  let lastSoundPage = null;
+  let pendingOpenBookId = null;
 
   let soundOn = localStorage.getItem('flipbook.pageSound') !== 'false';
   let currentPaper = localStorage.getItem('flipbook.paper') || 'light';
   let zoomPct = Number(localStorage.getItem('flipbook.readingZoom') || 100);
   let audioCtx = null;
 
+  function paneRecord(index = focused) {
+    return panes[index] || null;
+  }
+
+  function activePane() {
+    const record = paneRecord();
+    return record ? record.pane : null;
+  }
+
   // ------------------------------- sound ----------------------------------
 
   function playFlipSound() {
     if (!soundOn) return;
-    if (resignaling) return;
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const d = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.12, audioCtx.sampleRate);
@@ -99,104 +101,19 @@
     btn.setAttribute('aria-label', btn.title);
   }
 
-  // --------------------------- page overview ------------------------------
-
-  let pageViewToken = 0;
-
-  function closePageView() {
-    const pv = $('readerPageView');
-    if (!pv || pv.hidden) return;
-    pv.hidden = true;
-    pv.classList.remove('is-open');
-    // Invalidate in-flight thumbnail work so a slow render cannot paint into
-    // a closed (and possibly reopened for another book) overlay.
-    pageViewToken++;
-  }
-
-  async function openPageView() {
-    if (!flip || !PDF) return;
-    const pv = $('readerPageView');
-    const body = $('pageViewBody');
-    const token = ++pageViewToken;
-
-    $('pageViewCount').textContent = `${total} page${total === 1 ? '' : 's'}`;
-    body.replaceChildren();
-    pv.hidden = false;
-    pv.classList.add('is-open');
-    if (window.Icons && window.Icons.hydrate) window.Icons.hydrate(pv);
-
-    const currentIdx = flip.getCurrentPageIndex();
-
-    for (let i = 0; i < total; i++) {
-      if (token !== pageViewToken) return;
-
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'pageview__item' + (i === currentIdx ? ' is-current' : '');
-      item.dataset.page = String(i + 1);
-      item.setAttribute('aria-label', `Go to page ${i + 1}`);
-
-      const thumb = document.createElement('div');
-      thumb.className = 'pageview__thumb';
-
-      const label = document.createElement('div');
-      label.className = 'pageview__label';
-      label.textContent = String(i + 1);
-
-      item.append(thumb, label);
-      body.appendChild(item);
-
-      item.addEventListener('click', () => {
-        goToPage(i);
-        closePageView();
-      });
-    }
-
-    // Render thumbnails after the grid is in the DOM so the overlay paints
-    // immediately and pages fill in progressively.
-    renderPageThumbs(token, currentIdx);
-
-    const current = body.querySelector('.pageview__item.is-current');
-    if (current && current.scrollIntoView) {
-      current.scrollIntoView({ block: 'center' });
-    }
-  }
-
-  async function renderPageThumbs(token, currentIdx) {
-    const items = $('pageViewBody').querySelectorAll('.pageview__item');
-    for (let i = 0; i < items.length; i++) {
-      if (token !== pageViewToken) return;
-      const thumb = items[i].querySelector('.pageview__thumb');
-      if (!thumb) continue;
-      try {
-        const pg = await PDF.getPage(i + 1);
-        if (token !== pageViewToken) return;
-        const base = pg.getViewport({ scale: 1 });
-        // Width of the plate is CSS-driven; scale to a fixed 220px render width
-        // so thumbnails stay crisp on retina without a layout read per page.
-        const vp = pg.getViewport({ scale: 220 / base.width });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.floor(vp.width));
-        canvas.height = Math.max(1, Math.floor(vp.height));
-        await pg.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: vp }).promise;
-        if (token !== pageViewToken) return;
-        thumb.replaceChildren(canvas);
-      } catch (err) {
-        // A single unrenderable page must not abort the whole overview.
-        thumb.textContent = '';
-      }
-    }
-  }
-
   function setZoom(pct) {
-    const next = Math.max(60, Math.min(200, Math.round(pct)));
-    if (next === zoomPct) return;
-    zoomPct = next;
+    const pane = activePane();
+    if (!pane) {
+      zoomPct = Math.max(60, Math.min(200, Math.round(pct)));
+      return zoomPct;
+    }
+    zoomPct = pane.setZoomPct(pct);
     localStorage.setItem('flipbook.readingZoom', String(zoomPct));
     if (zoomSlider) zoomSlider.value = String(zoomPct);
     const label = $('readerZoomValue');
     if (label) label.textContent = `${zoomPct}%`;
-    if (flip) refit();
+    scheduleRerasterize();
+    return zoomPct;
   }
 
   function setSound(on) {
@@ -225,401 +142,380 @@
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    if (currentBookId != null && pendingPage != null) {
-      if (pendingPage !== lastSavedPage) {
-        lastSavedPage = pendingPage;
-        window.flipbook.saveProgress(currentBookId, pendingPage, sessionStartedAt || undefined).catch(() => {});
-      }
+    if (currentBookId != null && pendingPage != null && pendingPage !== lastSavedPage) {
+      lastSavedPage = pendingPage;
+      window.flipbook.saveProgress(currentBookId, pendingPage, sessionStartedAt || undefined).catch(() => {});
     }
     pendingPage = null;
   }
 
   // ------------------------------ navigation ------------------------------
 
-  function goToPage(zeroBased) {
-    if (!flip) return;
-    const idx = Math.max(0, Math.min(zeroBased, total - 1));
-    if (typeof flip.flipToPage === 'function') flip.flipToPage(idx);
-    else if (typeof flip.flip === 'function') flip.flip(idx);
-    else if (typeof flip.turnToPage === 'function') flip.turnToPage(idx);
+  async function goToPage(zeroBased) {
+    const pane = activePane();
+    if (!pane) return;
+    await pane.goToPage(zeroBased);
+    syncPageUI();
   }
 
   function goToPageNumber(page) {
-    if (!flip) return;
-    const p = Math.max(1, Math.min(parseInt(page, 10) || 1, total));
+    const pane = activePane();
+    if (!pane) return;
+    const p = Math.max(1, Math.min(parseInt(page, 10) || 1, pane.total));
     goToPage(p - 1);
   }
 
   function syncPageUI() {
-    if (!flip) return;
-    const idx = flip.getCurrentPageIndex();
-    const page = Math.min(idx + 1, total);
+    const pane = activePane();
+    if (!pane) return;
+    const page = Math.min(pane.page, pane.total);
     if (pageInput.value !== String(page)) pageInput.value = String(page);
-    if (scrub && scrub.max !== String(total)) scrub.max = String(total);
+    if (scrub && scrub.max !== String(pane.total)) scrub.max = String(pane.total);
     if (scrub) scrub.value = String(page);
     if (currentBookId != null) queueProgressSave(page);
+    updateBookmarkUI();
+    if (window.TabManager && window.TabManager.onPaneState) {
+      window.TabManager.onPaneState(focused, { page, zoom: pane.zoomPct });
+    }
   }
 
-  // ------------------------------- loading --------------------------------
-
-  async function openBook(bookId) {
-    if (remoteStreamId != null && remoteStreamId !== bookId) {
-      const old = remoteStreamId;
-      remoteStreamId = null;
-      window.flipbook.closeStream(old).catch(() => {});
+  function onPaneFlip(index, page) {
+    const record = paneRecord(index);
+    if (!record) return;
+    if (record.lastSoundPage !== page) {
+      record.lastSoundPage = page;
+      record.pane.resignaling = false;
+      playFlipSound();
     }
+    if (index === focused) syncPageUI();
+  }
+
+  function onPaneState(index) {
+    if (index === focused) syncPageUI();
+  }
+
+  // ------------------------------ pane mounting ---------------------------
+
+  function ensureStage(index) {
+    if (index === 0) return $('readerStage');
+    let stage = $('readerSplitStage');
+    if (!stage) {
+      stage = document.createElement('div');
+      stage.className = 'reader__stage reader__stage--split';
+      stage.id = 'readerSplitStage';
+      stage.dataset.pane = '1';
+      stage.hidden = true;
+      readerBody.appendChild(stage);
+    }
+    return stage;
+  }
+
+  function ensurePane(index) {
+    if (panes[index]) return panes[index];
+    const stage = ensureStage(index);
+    const pane = new window.DocumentPane(stage, {
+      onFlip: (page) => onPaneFlip(index, page),
+      onState: () => onPaneState(index),
+      onPageRendered: (pageNumber) => {
+        if (index === focused && window.AIText && window.AIText.pageRendered) window.AIText.pageRendered(pageNumber);
+      }
+    });
+    pane.el.dataset.pane = String(index);
+    if (index === 0) pane.el.id = 'book';
+    const record = { index, stage, pane, tabId: null, bookId: null, book: null, lastSoundPage: null, ownsRef: false };
+    panes[index] = record;
+    stage.addEventListener('pointerdown', () => focusPane(index), true);
+    return record;
+  }
+
+  /** Tear down a pane's view of its document, keeping the element in place.
+   *  The parsed document itself is not released here: the tab that owns it may
+   *  be closed later, or re-shown when the reader comes back. */
+  function unmountPane(index) {
+    const record = panes[index];
+    if (!record) return null;
+    const state = record.pane.isOpen ? record.pane.captureState() : null;
+    record.pane.close();
+    if (record.ownsRef && record.bookId != null) {
+      window.DocumentRegistry.release(record.bookId);
+      record.ownsRef = false;
+    }
+    record.tabId = null;
+    record.bookId = null;
+    record.book = null;
+    record.lastSoundPage = null;
+    if (index === 1) record.stage.hidden = true;
+    return state;
+  }
+
+  function focusPane(index) {
+    if (index === focused) return;
+    if (!panes[index] || !panes[index].pane.isOpen) return;
+    focused = index;
+    reader.dataset.focus = String(index);
+    if (window.TabManager && window.TabManager.onPaneFocused) window.TabManager.onPaneFocused(index);
+    syncChromeForPane();
+  }
+
+  /** Bind the toolbar, page counter and bookmark state to a pane's document. */
+  function syncChromeForPane() {
+    const record = paneRecord();
+    if (!record) return;
+    currentBookId = record.bookId;
+    currentBook = record.book;
+    const pane = record.pane;
+    if (titleEl && window.TabManager) titleEl.textContent = window.TabManager.titleForPane(focused);
+    totalEl.textContent = `/ ${pane.total}`;
+    pageInput.max = pane.total;
+    zoomPct = pane.zoomPct;
+    if (zoomSlider) zoomSlider.value = String(zoomPct);
+    const label = $('readerZoomValue');
+    if (label) label.textContent = `${zoomPct}%`;
+    syncPageUI();
+    loadBookmarks(currentBookId).then(() => loadNotes(currentBookId));
+    if (window.Annotations && window.Annotations.open) window.Annotations.open(currentBookId, pane.pageEls);
+  }
+
+  /**
+   * Mount a tab's document into a pane.
+   *
+   * `quiet` is the tab-switch path: the document is already parsed (or its
+   * cached handle is one promise away), so the blocking "Opening book…" overlay
+   * would be a lie as well as a flicker.
+   */
+  async function mountTab(tab, options = {}) {
+    if (!tab) return false;
+    const index = options.pane === 1 ? 1 : 0;
+    const record = ensurePane(index);
+    const quiet = options.quiet !== false;
+
+    if (index === 1) record.stage.hidden = false;
+    readerBody.classList.toggle('is-split', Boolean(panes[1]) && !panes[1].stage.hidden);
     reader.hidden = false;
-    showLoading('Opening book…');
+    hideStart();
+
+    // Anything bound to the previous document in this pane must let go first.
+    if (record.tabId !== tab.id || String(record.bookId) !== String(tab.bookId)) {
+      if (window.Annotations && window.Annotations.close && index === focused) window.Annotations.close();
+      if (window.AIText && window.AIText.reset) window.AIText.reset();
+    }
+
+    if (tab.bookId == null) {
+      unmountPane(index);
+      record.tabId = tab.id;
+      if (index === 0) {
+        currentBookId = null;
+        currentBook = null;
+        if (titleEl && window.TabManager) titleEl.textContent = window.TabManager.titleForPane(0);
+        totalEl.textContent = '/ 0';
+        showStart();
+      }
+      return true;
+    }
+
+    // Already showing that document at that position: nothing to re-render.
+    if (record.tabId === tab.id && record.pane.isOpen) {
+      if (index === focused) syncChromeForPane();
+      return true;
+    }
+
+    if (record.bookId != null && String(record.bookId) !== String(tab.bookId)) unmountPane(index);
+
+    pendingOpenBookId = String(tab.bookId);
+    if (!quiet) showLoading('Opening book…');
     try {
-      const book = await window.flipbook.openBook(bookId);
-      if (!book) throw new Error('Book not found');
-      currentBook = book;
-      currentBookId = book.id;
-      titleEl.textContent = book.title || 'Untitled';
-      // readVia is the branch: a validated offline copy takes precedence over
-      // streaming, so a downloaded book reads with no network at all. `source`
-      // is the fallback for older payloads.
-      const via = book.readVia || (book.source === 'remote' ? 'stream' : 'local');
-      if (via === 'stream') {
-        await renderRemotePDF(book);
-      } else {
-        const buf = await window.flipbook.readFile(book.id);
-        await renderPDF(buf, book);
+      // The tab manager owns the parsed document and hands it over already
+      // acquired; the fallback below only exists for callers outside the tab
+      // system (tests, the SDK surface).
+      let handle = options.handle || null;
+      if (!handle) {
+        handle = await window.DocumentRegistry.acquire(tab.bookId);
+        record.ownsRef = true;
+      }
+      record.book = handle.book;
+      record.bookId = String(handle.book.id);
+      record.tabId = tab.id;
+      sessionStartedAt = new Date().toISOString();
+      lastSavedPage = null;
+
+      await record.pane.open({
+        book: handle.book,
+        pdf: handle.pdf,
+        page: tab.view ? tab.view.page : 1,
+        zoom: (tab.view && tab.view.zoom) || zoomPct,
+        scrollTop: tab.view ? tab.view.scrollTop : 0,
+        scrollLeft: tab.view ? tab.view.scrollLeft : 0,
+        streamed: handle.via === 'stream'
+      });
+
+      if (index === focused) {
+        syncChromeForPane();
+        if (window.AIAssistant && window.AIAssistant.onDocumentOpen) window.AIAssistant.onDocumentOpen(handle.book);
       }
       hideLoading();
+      pendingOpenBookId = null;
+      syncSplitLayout();
       return true;
     } catch (err) {
       hideLoading();
-      close();
-      toast('Could not open that book: ' + err.message, { kind: 'error' });
+      pendingOpenBookId = null;
+      record.tabId = tab.id;
+      record.bookId = null;
+      if (index === focused) {
+        toast('Could not open that book: ' + (err.message || err), { kind: 'error' });
+      }
       return false;
     }
   }
 
-  /**
-   * Open a cloud book. pdf.js gets a source whose getByteRange pulls windows
-   * over IPC, so bytes are fetched on demand and never written to disk.
-   * Rendering, flipping and progress all reuse the local path.
-   */
-  async function renderRemotePDF(book) {
-    showLoading('Connecting…');
-    const info = await window.flipbook.openStream(book.id);
+  function syncSplitLayout() {
+    const secondary = panes[1];
+    readerBody.classList.toggle('is-split', Boolean(secondary) && !secondary.stage.hidden);
+    // A pane that just appeared has never been measured at its new width.
+    requestAnimationFrame(() => {
+      for (const record of panes) if (record) record.pane.onResize();
+    });
+  }
 
-    // pdf.js needs a PDFDataRangeTransport for range-backed documents: it asks
-    // for windows and we answer over IPC. Fetch the first 64KB up front so the
-    // document can start rendering immediately.
-    const transport = new pdfjsLib.PDFDataRangeTransport(info.length, null, false, info.fileName);
-    const pending = new Map();
+  function setSplitVisible(visible) {
+    const record = ensurePane(1);
+    record.stage.hidden = !visible;
+    if (!visible) unmountPane(1);
+    syncSplitLayout();
+    if (!visible && focused === 1) {
+      focused = 0;
+      reader.dataset.focus = '0';
+      syncChromeForPane();
+    }
+  }
 
-    transport.requestDataRange = async (begin, end) => {
-      try {
-        const bytes = await window.flipbook.readStreamRange(book.id, begin, end);
-        transport.onDataRange(begin, bytes);
-      } catch (err) {
-        transport.onDataRange(begin, new Uint8Array(0));
-        transport.onDataProgress?.(0);
-        toast('A part of the book could not be read: ' + err.message, { kind: 'error' });
+  function capturePaneState(index = focused) {
+    const record = paneRecord(index);
+    if (!record || !record.pane.isOpen) return null;
+    return record.pane.captureState();
+  }
+
+  // ---------------------------- start surface -----------------------------
+
+  let startWired = false;
+
+  function showStart() {
+    const start = $('readerStart');
+    if (!start) return;
+    start.hidden = false;
+    readerBody.classList.add('is-start');
+    if (!startWired) {
+      startWired = true;
+      const openBtn = $('startOpenBtn');
+      if (openBtn) {
+        openBtn.addEventListener('click', async () => {
+          const res = await window.flipbook.importBooks().catch(() => null);
+          const imported = res && Array.isArray(res.imported) ? res.imported : [];
+          if (!imported.length) return;
+          for (const book of imported) {
+            if (window.TabManager) window.TabManager.openBook(book.id, { force: true });
+          }
+        });
       }
-    };
+      const browseBtn = $('startBrowseBtn');
+      if (browseBtn) browseBtn.addEventListener('click', () => goToLibrary());
+    }
+    renderStartRecent();
+  }
 
-    const source = {
-      range: transport,
-      length: info.length,
-      disableRange: false,
-      disableStream: false,
-      // pdf.js consults this to decide whether ranges are viable.
-      rangeChunkSize: 262144
-    };
+  function hideStart() {
+    const start = $('readerStart');
+    if (start) start.hidden = true;
+    readerBody.classList.remove('is-start');
+  }
 
-    remoteStreamId = book.id;
+  async function renderStartRecent() {
+    const list = $('startRecent');
+    if (!list) return;
+    list.replaceChildren();
+    let books = [];
     try {
-      await renderPDFSource(source, book, { streamed: true });
-    } catch (err) {
-      await window.flipbook.closeStream(book.id).catch(() => {});
-      remoteStreamId = null;
-      throw err;
+      books = (await window.flipbook.listBooks({ sort: 'last_opened_at', order: 'desc', limit: 8 })) || [];
+    } catch (_) {
+      books = [];
+    }
+    books = books.filter((b) => b && b.last_opened_at).slice(0, 8);
+    if (!books.length) {
+      const empty = document.createElement('div');
+      empty.className = 'start__empty';
+      empty.textContent = 'Nothing read yet. Open a PDF to start.';
+      list.appendChild(empty);
+      return;
+    }
+    for (const book of books) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'start__item';
+      item.title = book.title || 'Untitled';
+      const label = document.createElement('span');
+      label.className = 'start__item-title';
+      label.textContent = book.title || 'Untitled';
+      const meta = document.createElement('span');
+      meta.className = 'start__item-meta';
+      meta.textContent = book.page_count ? `${book.page_count} pages` : '';
+      item.append(label, meta);
+      item.addEventListener('click', () => {
+        if (window.TabManager) window.TabManager.openBook(book.id);
+      });
+      list.appendChild(item);
     }
   }
 
-  /** Pick a render scale from the on-screen size. Oversized canvases are
-   *  re-rasterised every frame during a flip, which is what stalls page turns
-   *  on long documents. */
-  function renderScaleFor(viewport) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetCssWidth = Math.max(420, Math.min(900, Math.round(window.innerWidth * 0.45)));
-    return Math.min(2.2, Math.max(1.2, (targetCssWidth * dpr * (zoomPct / 100)) / Math.max(1, viewport.width)));
-  }
+  // -------------------------------- closing -------------------------------
 
-  async function renderPDF(buf, book) {
-    return renderPDFSource({ data: buf }, book);
-  }
-
-  /** Shared body for local buffers and streamed range sources. */
-  async function renderPDFSource(docSource, book, opts = {}) {
-    sessionStartedAt = new Date().toISOString();
-    lastSavedPage = null;
-
-    if (flip) {
-      try {
-        flip.destroy();
-      } catch (err) {
-        /* already gone */
-      }
-      flip = null;
-    }
-
-    // page-flip's destroy() removes the container; recreate it if needed.
-    BE = document.getElementById('book');
-    if (!BE) {
-      BE = document.createElement('div');
-      BE.id = 'book';
-      BE.className = 'reader__book';
-      stage.appendChild(BE);
-    }
-    BE.innerHTML = '';
-
-    PDF = await pdfjsLib.getDocument(docSource).promise;
-    total = PDF.numPages;
-    totalEl.textContent = `/ ${total}`;
-    pageInput.max = total;
-    pageInput.value = '1';
-    scrub.max = String(total);
-    scrub.value = '1';
-
-    const pg1 = await PDF.getPage(1);
-    const vp1 = pg1.getViewport({ scale: 1 });
-    aspect = vp1.height / vp1.width;
-
-    const renderScale = renderScaleFor(vp1);
-    renderedScale = renderScale;
-    pageCanvases = [];
-    const pageEls = [];
-
-    // PageFlip flips real canvases, so every page has to be rasterised before
-    // the book can turn. For a streamed file that means its bytes are read in
-    // full while it loads — they live in memory only, never on disk.
-    const verb = opts.streamed ? 'Streaming' : 'Rendering';
-    for (let i = 0; i < total; i++) {
-      setLoadingProgress((i + 1) / total, `${verb} ${i + 1} of ${total}…`);
-      await new Promise((r) => setTimeout(r, 0));
-      const pg = await PDF.getPage(i + 1);
-      const vp = pg.getViewport({ scale: renderScale });
-      const c = document.createElement('canvas');
-      c.width = Math.round(vp.width);
-      c.height = Math.round(vp.height);
-      await pg.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise;
-      pg.cleanup();
-      const div = document.createElement('div');
-      div.className = 'page';
-      if (i === 0 || i === total - 1) div.dataset.density = 'hard';
-      div.appendChild(c);
-      BE.appendChild(div);
-      pageEls.push(div);
-      pageCanvases.push({ canvas: c, scale: renderScale });
-    }
-
-    setLoadingProgress(1, 'Building the book…');
-    await new Promise((r) => setTimeout(r, 40));
-
-    measureBase();
-    const bw = baseW;
-    const bh = baseH;
-
-    flip = new St.PageFlip(BE, {
-      width: Math.max(200, bw),
-      height: Math.max(200, bh),
-      size: 'stretch',
-      drawShadow: true,
-      flippingTime: 500,
-      startPage: 0,
-      showCover: false,
-      swipeDistance: 20,
-      clickEvent: true,
-      disableFlipByClick: false,
-      mobileScrollSupport: true,
-      usePortrait: false,
-      maxShadowOpacity: 0.7,
-      minFlipWidth: 40
-    });
-
-    flip.loadFromHTML(BE.querySelectorAll('.page'));
-
-    flip.on('flip', () => {
-      const page = flip.getCurrentPageIndex() + 1;
-      if (page !== lastSoundPage) {
-        lastSoundPage = page;
-        resignaling = false;
-        playFlipSound();
-      }
-      syncPageUI();
-    });
-    flip.on('changeState', () => syncPageUI());
-
-    // Resume where reading stopped last time.
-    const resumePage = (book && (book.resumePage || book.lastPage)) || 1;
-    if (resumePage > 1) {
-      const target = Math.min(resumePage, total);
-      setTimeout(() => {
-        if (!flip) return;
-        goToPage(target - 1);
-        toast(`Resumed at page ${target}`);
-      }, 80);
-    }
-
-    refit();
-    syncPageUI();
-
-    if (window.Annotations && window.Annotations.open) {
-      window.Annotations.open(currentBookId, pageEls);
-    }
-  }
-
-  // -------------------------------- close ---------------------------------
-
-  function close() {
+  /**
+   * Leave the reader without forgetting the workspace. Tabs and their reading
+   * positions survive; the parsed documents are released so a background
+   * reader is not holding memory that nothing is drawing.
+   */
+  function hide() {
     flushProgressSave();
     if (window.Annotations && window.Annotations.close) window.Annotations.close();
-
-    // Tear down the reader's own view of the document *before* releasing the
-    // stream. pdf.js asks for byte windows while it is being destroyed, so
-    // closing the stream first makes those reads fail against a dead handle.
-    if (flip) {
-      try {
-        flip.destroy();
-      } catch (err) {
-        /* already gone */
-      }
-      flip = null;
-    }
-    const destroyDoc = PDF;
-    PDF = null;
-    if (destroyDoc && destroyDoc.destroy) {
-      try {
-        const p = destroyDoc.destroy();
-        if (p && p.catch) p.catch(() => {});
-      } catch (err) {
-        /* already gone */
-      }
-    }
-
-    // Only now drop the streamed bytes from memory.
-    if (remoteStreamId != null) {
-      const id = remoteStreamId;
-      remoteStreamId = null;
-      window.flipbook.closeStream(id).catch(() => {});
-    }
-    const old = document.getElementById('book');
-    if (old) old.innerHTML = '';
-    else {
-      const fresh = document.createElement('div');
-      fresh.id = 'book';
-      fresh.className = 'reader__book';
-      stage.appendChild(fresh);
-    }
-    BE = document.getElementById('book');
-    total = 0;
-    PDF = null;
-    aspect = 1;
-    currentBookId = null;
-    currentBook = null;
+    if (window.AIAssistant && window.AIAssistant.onDocumentClose) window.AIAssistant.onDocumentClose();
+    if (window.AIText && window.AIText.reset) window.AIText.reset();
+    for (const index of [1, 0]) if (panes[index]) unmountPane(index);
     reader.hidden = true;
     reader.classList.remove('is-full', 'edge-top', 'edge-bottom', 'annotate');
+    readerBody.classList.remove('is-split');
     $('readerPanel').classList.remove('is-open');
     $('readerDisplayPop').hidden = true;
     closePageView();
     $('findBar').hidden = true;
+    focused = 0;
+    currentBookId = null;
+    currentBook = null;
+    currentBookmarks = [];
+    currentNotes = [];
+    updateBookmarkUI();
     if (window.Reader && window.Reader.resetPanel) window.Reader.resetPanel();
     if (window.Library && window.Library.refresh) window.Library.refresh();
   }
 
+  /** Back to the library, keeping the tabs alive. */
+  function goToLibrary() {
+    if (window.TabManager) window.TabManager.goToLibrary();
+    else hide();
+  }
+
+  function close() {
+    hide();
+  }
+
   // ------------------------------- refitting ------------------------------
-
-  /** Measure the unzoomed book box. Called at open and on window resize only,
-   *  never from the zoom path, so a pinch cannot feed back into its own size. */
-  function measureBase() {
-    const rect = BE.getBoundingClientRect();
-    let bw = rect.width - 16;
-    let bh = rect.height;
-    // `size: 'stretch'` splits this width across the two visible pages, so this
-    // is the single-page box the flipbook expects, not the spread width.
-    if (bh / aspect > bw) bh = bw * aspect;
-    else bw = bh / aspect;
-    if (bw <= 0 || bh <= 0) {
-      bw = Math.max(200, stage.getBoundingClientRect().width / 2);
-      bh = bw * aspect;
-    }
-    baseW = bw;
-    baseH = bh;
-  }
-
-  function refit() {
-    if (!flip || !baseW || !baseH) return;
-    const zoom = zoomPct / 100;
-    const bw = baseW * zoom;
-    const bh = baseH * zoom;
-    if (bw > 0 && bh > 0) {
-      // Drive the container size from JS. A percentage width would clamp the
-      // book to the stage and swallow the zoom.
-      const zoomed = zoom > 1.001;
-      stage.classList.toggle('is-zoomed', zoomed);
-      BE.style.width = zoomed ? `${Math.round(bw * 2 + 16)}px` : '100%';
-      BE.style.height = zoomed ? `${Math.round(bh)}px` : '100%';
-      BE.style.flex = zoomed ? 'none' : '';
-      resignaling = true;
-      flip.update({ width: bw, height: bh });
-      if (!zoomed) resignaling = false;
-    }
-  }
-
-  /**
-   * Redraw the visible pages at the current zoom so a magnified page is sharp
-   * rather than an upscaled bitmap. Only the pages near the current spread are
-   * redrawn; the rest keep their original canvases until they come into view.
-   */
-  async function rerasterizeForZoom() {
-    if (!flip || !PDF) return;
-    const pg1 = await PDF.getPage(1);
-    const target = renderScaleFor(pg1.getViewport({ scale: 1 }));
-    const scale = Math.max(renderedScale, target);
-    if (scale <= renderedScale * 1.01) return;
-
-    const token = ++rerasterToken;
-    const current = flip.getCurrentPageIndex();
-    const from = Math.max(0, current - 1);
-    const to = Math.min(total - 1, current + 2);
-
-    for (let i = from; i <= to; i++) {
-      if (token !== rerasterToken) return;
-      const entry = pageCanvases[i];
-      if (!entry || entry.scale >= scale * 0.99) continue;
-      try {
-        const pg = await PDF.getPage(i + 1);
-        const vp = pg.getViewport({ scale });
-        const c = document.createElement('canvas');
-        c.width = Math.round(vp.width);
-        c.height = Math.round(vp.height);
-        await pg.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise;
-        pg.cleanup();
-        if (token !== rerasterToken) return;
-        const old = entry.canvas;
-        if (old && old.parentNode) old.parentNode.replaceChild(c, old);
-        entry.canvas = c;
-        entry.scale = scale;
-      } catch (err) {
-        /* leave the existing canvas in place if a page fails to redraw */
-      }
-    }
-    if (token === rerasterToken) renderedScale = Math.min(scale, 2.2);
-  }
 
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (!flip) return;
-      stage.classList.remove('is-zoomed');
-      measureBase();
-      refit();
+      for (const record of panes) {
+        if (!record || !record.pane.isOpen) continue;
+        record.pane.onResize();
+      }
       if (window.Annotations && window.Annotations.align) window.Annotations.align();
     }, 200);
   });
@@ -636,15 +532,16 @@
     reader.classList.toggle('is-full', isFull);
     reader.classList.remove('edge-top', 'edge-bottom');
     requestAnimationFrame(() => {
-      refit();
-      setTimeout(refit, 80);
+      for (const record of panes) if (record) record.pane.onResize();
+      setTimeout(() => {
+        for (const record of panes) if (record) record.pane.onResize();
+      }, 80);
     });
     if (window.Annotations && window.Annotations.align) {
       setTimeout(() => window.Annotations.align(), 120);
     }
   }
 
-  // Main process sends this on window enter/leave-full-screen.
   window.addEventListener('flipbook:fullscreen', (e) => onFullScreenChange(!!e.detail));
 
   // Edge-reveal chrome. Only the top and bottom bands wake the toolbars, so
@@ -685,51 +582,113 @@
     });
   });
 
-  // -------------------------------- wiring --------------------------------
+  // ------------------------- loading / stream progress --------------------
 
-  $('readerBack').addEventListener('click', close);
-  $('readerClose').addEventListener('click', close);
-  $('readerNext').addEventListener('click', () => flip && flip.flipNext());
-  $('readerPrev').addEventListener('click', () => flip && flip.flipPrev());
-  $('navNext').addEventListener('click', () => flip && flip.flipNext());
-  $('navPrev').addEventListener('click', () => flip && flip.flipPrev());
-  $('readerFullBtn').addEventListener('click', toggleFull);
-  $('readerAudioBtn').addEventListener('click', () => setSound(!soundOn));
+  if (window.DocumentRegistry) {
+    window.DocumentRegistry.onProgress((event) => {
+      if (!pendingOpenBookId || event.bookId !== pendingOpenBookId) return;
+      if (event.phase === 'streaming') {
+        const pct = event.percent || (event.total ? Math.round((event.received / event.total) * 100) : 0);
+        const text = event.total
+          ? `Streaming… ${formatBytes(event.received)} / ${formatBytes(event.total)} (${pct}%)`
+          : `Streaming… ${formatBytes(event.received)}`;
+        setLoadingProgress(event.total ? event.received / event.total : Math.min(0.9, (pct || 50) / 100), text);
+      } else if (event.phase === 'parsing') {
+        setLoadingProgress(0.92, 'Opening book…');
+      }
+    });
+  }
 
-  pageInput.addEventListener('change', () => goToPageNumber(pageInput.value));
-  pageInput.addEventListener('focus', () => pageInput.select());
-  scrub.addEventListener('input', () => {
-    if (!flip) return;
-    pageInput.value = scrub.value;
-  });
-  scrub.addEventListener('change', () => goToPageNumber(scrub.value));
+  // ----------------------------- page overview ----------------------------
 
-  // Reading appearance popover
-  const displayPop = $('readerDisplayPop');
-  $('readerDisplayBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    displayPop.hidden = !displayPop.hidden;
-  });
-  document.addEventListener('mousedown', (e) => {
-    if (displayPop.hidden) return;
-    if (displayPop.contains(e.target) || e.target.closest('#readerDisplayBtn')) return;
-    displayPop.hidden = true;
-  });
-  document.querySelectorAll('.papertype').forEach((btn) => {
-    btn.addEventListener('click', () => setPaper(btn.dataset.paper));
-  });
-  zoomSlider.addEventListener('input', () => setZoom(Number(zoomSlider.value)));
+  let pageViewToken = 0;
 
-  // Pinch to zoom. macOS delivers a trackpad pinch as a wheel event with
-  // ctrlKey set, which is also what ⌘-scroll sends; one handler covers both.
-  // Two-finger scroll without ctrl is left alone so the stage can pan a
-  // zoomed-in book.
+  function closePageView() {
+    const pv = $('readerPageView');
+    if (!pv || pv.hidden) return;
+    pv.hidden = true;
+    pv.classList.remove('is-open');
+    pageViewToken++;
+  }
+
+  async function openPageView() {
+    const pane = activePane();
+    if (!pane || !pane.isOpen) return;
+    const pv = $('readerPageView');
+    const body = $('pageViewBody');
+    const token = ++pageViewToken;
+
+    $('pageViewCount').textContent = `${pane.total} page${pane.total === 1 ? '' : 's'}`;
+    body.replaceChildren();
+    pv.hidden = false;
+    pv.classList.add('is-open');
+    if (window.Icons && window.Icons.hydrate) window.Icons.hydrate(pv);
+
+    const currentIdx = pane.pageIndex;
+
+    for (let i = 0; i < pane.total; i++) {
+      if (token !== pageViewToken) return;
+
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'pageview__item' + (i === currentIdx ? ' is-current' : '');
+      item.dataset.page = String(i + 1);
+      item.setAttribute('aria-label', `Go to page ${i + 1}`);
+
+      const thumb = document.createElement('div');
+      thumb.className = 'pageview__thumb';
+
+      const label = document.createElement('div');
+      label.className = 'pageview__label';
+      label.textContent = String(i + 1);
+
+      item.append(thumb, label);
+      body.appendChild(item);
+
+      item.addEventListener('click', () => {
+        goToPage(i);
+        closePageView();
+      });
+    }
+
+    renderPageThumbs(token, currentIdx);
+
+    const current = body.querySelector('.pageview__item.is-current');
+    if (current && current.scrollIntoView) current.scrollIntoView({ block: 'center' });
+  }
+
+  async function renderPageThumbs(token, currentIdx) {
+    const pane = activePane();
+    if (!pane) return;
+    const pdf = pane.pdf;
+    const items = $('pageViewBody').querySelectorAll('.pageview__item');
+    for (let i = 0; i < items.length; i++) {
+      if (token !== pageViewToken || !pdf) return;
+      const thumb = items[i].querySelector('.pageview__thumb');
+      if (!thumb) continue;
+      try {
+        const pg = await pdf.getPage(i + 1);
+        if (token !== pageViewToken) return;
+        const base = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: 220 / base.width });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        await pg.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: vp }).promise;
+        if (token !== pageViewToken) return;
+        thumb.replaceChildren(canvas);
+      } catch (err) {
+        thumb.textContent = '';
+      }
+    }
+    void currentIdx;
+  }
+
+  // ---------------------- pinch / scroll sensitivity ----------------------
+
   let pinchAccum = 0;
   let rerasterTimer = null;
 
-  // Zoom sensitivity: how much of a trackpad pinch is needed before the zoom
-  // moves, and how far it moves each time. 1 = default. Lower threshold and
-  // higher per-step amount both make the gesture feel faster.
   const ZOOM_SENSITIVITY = {
     slow: { threshold: 14, step: 1 },
     normal: { threshold: 8, step: 2 },
@@ -747,8 +706,6 @@
     return ZOOM_SENSITIVITY[zoomSensitivity] || ZOOM_SENSITIVITY.normal;
   }
 
-  // How far a two-finger scroll pans a zoomed page, as a multiple of the
-  // trackpad's own delta. 1 leaves macOS's native feel untouched.
   const SCROLL_SENSITIVITY = { slow: 0.5, normal: 1, fast: 2 };
   let scrollSensitivity = localStorage.getItem('flipbook.scrollSensitivity') || 'normal';
   if (!SCROLL_SENSITIVITY[scrollSensitivity]) scrollSensitivity = 'normal';
@@ -765,51 +722,362 @@
   function scheduleRerasterize() {
     clearTimeout(rerasterTimer);
     rerasterTimer = setTimeout(() => {
-      resignaling = false;
-      rerasterizeForZoom();
+      const pane = activePane();
+      if (pane) pane.rerasterizeForZoom();
     }, 260);
   }
 
-  stage.addEventListener(
+  reader.addEventListener(
     'wheel',
     (e) => {
+      const pane = activePane();
+      if (!pane) return;
       if (!e.ctrlKey) {
         // Two fingers scrolling a zoomed page: pan by the trackpad delta scaled
-        // by the chosen sensitivity. Handled here rather than by native
-        // scrolling so Slow, Normal and Fast all behave consistently.
-        if (!flip || !stage.classList.contains('is-zoomed')) return;
+        // by the chosen sensitivity.
+        const record = panes[focused];
+        if (!record || !record.stage.classList.contains('is-zoomed')) return;
         e.preventDefault();
         const factor = scrollFactor();
-        stage.scrollLeft += e.deltaX * factor;
-        stage.scrollTop += e.deltaY * factor;
+        record.stage.scrollLeft += e.deltaX * factor;
+        record.stage.scrollTop += e.deltaY * factor;
         return;
       }
       e.preventDefault();
-      if (!flip) return;
-
-      // Trackpads emit many small deltas; accumulate so a pinch feels
-      // continuous instead of stepping once per notch.
       const sens = sensitivity();
       pinchAccum += e.deltaY;
       if (Math.abs(pinchAccum) >= sens.threshold) {
         const steps = Math.trunc(pinchAccum / sens.threshold);
         pinchAccum -= steps * sens.threshold;
-        setZoom(zoomPct - steps * sens.step);
+        setZoom(pane.zoomPct - steps * sens.step);
       }
-
-      // Re-rasterise once the gesture settles so a zoomed page is sharp again.
       scheduleRerasterize();
     },
     { passive: false }
   );
 
-  // Bookmarks and notes panel toggle
+  // ------------------------- bookmarks & notes ---------------------------
+
+  let currentBookmarks = [];
+  let currentNotes = [];
+  let currentPanelTab = 'bookmarks';
+
+  function updateBookmarkUI() {
+    const markBtn = $('readerMarkBtn');
+    if (!markBtn) return;
+    const pane = activePane();
+    if (!currentBookId || !pane || !pane.isOpen) {
+      markBtn.classList.remove('is-active');
+      markBtn.title = 'Add Bookmark (⌘⇧B)';
+      markBtn.setAttribute('aria-label', 'Add bookmark');
+      return;
+    }
+    const page = pane.page;
+    const isBookmarked = currentBookmarks.some((b) => Number(b.page) === Number(page));
+    markBtn.classList.toggle('is-active', isBookmarked);
+    markBtn.title = isBookmarked ? 'Remove Bookmark (⌘⇧B)' : 'Add Bookmark (⌘⇧B)';
+    markBtn.setAttribute('aria-label', isBookmarked ? 'Remove bookmark' : 'Add bookmark');
+  }
+
+  async function loadBookmarks(bookId) {
+    if (!bookId) {
+      currentBookmarks = [];
+      return;
+    }
+    try {
+      currentBookmarks = (await window.flipbook.listBookmarks(bookId)) || [];
+      currentBookmarks.sort((a, b) => a.page - b.page);
+    } catch (_) {
+      currentBookmarks = [];
+    }
+    updateBookmarkUI();
+  }
+
+  async function loadNotes(bookId) {
+    if (!bookId) {
+      currentNotes = [];
+      return;
+    }
+    try {
+      currentNotes = (await window.flipbook.listNotes(bookId)) || [];
+    } catch (_) {
+      currentNotes = [];
+    }
+  }
+
+  async function toggleBookmark() {
+    const pane = activePane();
+    if (!currentBookId || !pane) return;
+    const page = pane.page;
+    const existing = currentBookmarks.find((b) => Number(b.page) === Number(page));
+    if (existing) {
+      try {
+        await window.flipbook.removeBookmark(existing.id);
+        currentBookmarks = currentBookmarks.filter((b) => b.id !== existing.id);
+        window.FB.toast(`Removed bookmark for page ${page}`);
+      } catch (err) {
+        window.FB.toast('Could not remove bookmark: ' + err.message, { kind: 'error' });
+      }
+    } else {
+      try {
+        const label = `Page ${page}`;
+        const id = await window.flipbook.addBookmark(currentBookId, page, label);
+        currentBookmarks.push({ id, book_id: currentBookId, page, label, created_at: new Date().toISOString() });
+        currentBookmarks.sort((a, b) => a.page - b.page);
+        window.FB.toast(`Bookmarked page ${page}`);
+      } catch (err) {
+        window.FB.toast('Could not add bookmark: ' + err.message, { kind: 'error' });
+      }
+    }
+    updateBookmarkUI();
+    if ($('readerPanel').classList.contains('is-open')) refreshPanel();
+  }
+
+  async function removeBookmark(id) {
+    if (!id) return;
+    try {
+      await window.flipbook.removeBookmark(id);
+      currentBookmarks = currentBookmarks.filter((b) => b.id !== id);
+      window.FB.toast('Bookmark removed');
+    } catch (err) {
+      window.FB.toast('Could not remove bookmark: ' + err.message, { kind: 'error' });
+    }
+    updateBookmarkUI();
+    if ($('readerPanel').classList.contains('is-open')) refreshPanel();
+  }
+
+  async function addNote(content) {
+    const pane = activePane();
+    if (!currentBookId || !content || !content.trim()) return;
+    const page = pane ? pane.page : 1;
+    try {
+      const id = await window.flipbook.addNote(currentBookId, page, content.trim());
+      currentNotes.unshift({ id, book_id: currentBookId, page, content: content.trim(), created_at: new Date().toISOString() });
+      window.FB.toast(`Note added for page ${page}`);
+      if (window.TabManager && window.TabManager.markUnsaved) window.TabManager.markUnsaved(currentBookId, false);
+      refreshPanel();
+    } catch (err) {
+      window.FB.toast('Could not add note: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  async function removeNote(id) {
+    if (!id) return;
+    try {
+      if (window.flipbook.removeNote) await window.flipbook.removeNote(id);
+      currentNotes = currentNotes.filter((n) => n.id !== id);
+      window.FB.toast('Note removed');
+      refreshPanel();
+    } catch (err) {
+      window.FB.toast('Could not remove note: ' + err.message, { kind: 'error' });
+    }
+  }
+
+  function renderBookmarksTab(body) {
+    if (!currentBookmarks.length) {
+      const empty = document.createElement('div');
+      empty.className = 'panel-empty';
+      const icon = document.createElement('div');
+      icon.style.marginBottom = 'var(--space-2)';
+      icon.appendChild(window.Icons.icon('bookmark', { size: 28 }));
+      const title = document.createElement('div');
+      title.style.fontWeight = 'var(--weight-semibold)';
+      title.style.marginBottom = 'var(--space-1)';
+      title.textContent = 'No bookmarks yet';
+      const desc = document.createElement('div');
+      desc.textContent = 'Click the bookmark icon in the toolbar or press ⌘⇧B to bookmark the current page.';
+      empty.appendChild(icon);
+      empty.appendChild(title);
+      empty.appendChild(desc);
+      body.appendChild(empty);
+      return;
+    }
+
+    for (const bm of currentBookmarks) {
+      const item = document.createElement('div');
+      item.className = 'bm-item';
+      item.tabIndex = 0;
+      item.role = 'button';
+      item.setAttribute('aria-label', `Jump to page ${bm.page}`);
+
+      const page = document.createElement('span');
+      page.className = 'bm-item__page';
+      page.textContent = `p. ${bm.page}`;
+
+      const label = document.createElement('span');
+      label.className = 'bm-item__label';
+      label.textContent = bm.label || `Page ${bm.page}`;
+
+      const del = document.createElement('button');
+      del.className = 'iconbtn iconbtn--xs';
+      del.type = 'button';
+      del.title = 'Remove bookmark';
+      del.setAttribute('aria-label', `Remove bookmark for page ${bm.page}`);
+      del.appendChild(window.Icons.icon('trash', { size: 12 }));
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeBookmark(bm.id);
+      });
+
+      item.appendChild(page);
+      item.appendChild(label);
+      item.appendChild(del);
+
+      item.addEventListener('click', () => goToPageNumber(bm.page));
+      item.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          goToPageNumber(bm.page);
+        }
+      });
+
+      body.appendChild(item);
+    }
+  }
+
+  function renderNotesTab(body) {
+    const pane = activePane();
+    const page = pane ? pane.page : 1;
+
+    const form = document.createElement('div');
+    form.className = 'note-form';
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'panel-field';
+    textarea.placeholder = `Add a note for page ${page}…`;
+    textarea.rows = 3;
+
+    const row = document.createElement('div');
+    row.className = 'note-form__actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'btn btn--primary btn--sm';
+    saveBtn.type = 'button';
+    saveBtn.textContent = 'Save Note';
+    saveBtn.addEventListener('click', () => {
+      if (textarea.value.trim()) {
+        addNote(textarea.value);
+        textarea.value = '';
+      }
+    });
+
+    row.appendChild(saveBtn);
+    form.appendChild(textarea);
+    form.appendChild(row);
+    body.appendChild(form);
+
+    if (!currentNotes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'panel-empty';
+      const icon = document.createElement('div');
+      icon.style.marginBottom = 'var(--space-2)';
+      icon.appendChild(window.Icons.icon('note', { size: 28 }));
+      const title = document.createElement('div');
+      title.style.fontWeight = 'var(--weight-semibold)';
+      title.style.marginBottom = 'var(--space-1)';
+      title.textContent = 'No notes yet';
+      const desc = document.createElement('div');
+      desc.textContent = 'Type a thought or highlight note above to save it with this page.';
+      empty.appendChild(icon);
+      empty.appendChild(title);
+      empty.appendChild(desc);
+      body.appendChild(empty);
+      return;
+    }
+
+    for (const note of currentNotes) {
+      const item = document.createElement('div');
+      item.className = 'note-item';
+
+      const head = document.createElement('div');
+      head.className = 'note-item__head';
+
+      const pageEl = document.createElement('span');
+      pageEl.className = 'note-item__page';
+      pageEl.textContent = note.page ? `Page ${note.page}` : 'General Note';
+      pageEl.style.cursor = note.page ? 'pointer' : 'default';
+      if (note.page) {
+        pageEl.title = `Jump to page ${note.page}`;
+        pageEl.addEventListener('click', () => goToPageNumber(note.page));
+      }
+
+      const del = document.createElement('button');
+      del.className = 'iconbtn iconbtn--xs';
+      del.type = 'button';
+      del.title = 'Delete note';
+      del.setAttribute('aria-label', 'Delete note');
+      del.appendChild(window.Icons.icon('trash', { size: 12 }));
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeNote(note.id);
+      });
+
+      head.appendChild(pageEl);
+      head.appendChild(del);
+
+      const contentEl = document.createElement('div');
+      contentEl.className = 'note-item__body';
+      contentEl.textContent = note.content;
+
+      item.appendChild(head);
+      item.appendChild(contentEl);
+      body.appendChild(item);
+    }
+  }
+
+  function refreshPanel() {
+    const body = $('readerPanelBody');
+    if (!body) return;
+    body.replaceChildren();
+
+    document.querySelectorAll('[data-rtab]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.rtab === currentPanelTab);
+    });
+
+    const related = $('readerRelated');
+    const isRelated = currentPanelTab === 'related';
+    body.hidden = isRelated;
+    if (related) related.hidden = !isRelated;
+    if (isRelated) {
+      if (window.Discovery && window.Discovery.renderRelated) window.Discovery.renderRelated(related);
+      return;
+    }
+
+    if (currentPanelTab === 'bookmarks') renderBookmarksTab(body);
+    else renderNotesTab(body);
+  }
+
+  document.querySelectorAll('[data-rtab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentPanelTab = btn.dataset.rtab;
+      refreshPanel();
+    });
+  });
+
+  $('readerDiscoverBtn').addEventListener('click', () => {
+    const panel = $('readerPanel');
+    if (panel.classList.contains('is-open') && currentPanelTab === 'related') {
+      panel.classList.remove('is-open');
+      return;
+    }
+    currentPanelTab = 'related';
+    panel.classList.add('is-open');
+    refreshPanel();
+  });
+
+  window.__flipbookPanel = {
+    open: (tab) => {
+      currentPanelTab = tab || 'bookmarks';
+      $('readerPanel').classList.add('is-open');
+      refreshPanel();
+    },
+    current: () => currentPanelTab
+  };
+
   $('readerNotesBtn').addEventListener('click', () => {
     const panel = $('readerPanel');
     panel.classList.toggle('is-open');
-    if (panel.classList.contains('is-open') && window.Reader && window.Reader.refreshPanel) {
-      window.Reader.refreshPanel();
-    }
+    if (panel.classList.contains('is-open') && window.Reader && window.Reader.refreshPanel) window.Reader.refreshPanel();
   });
   $('readerPanelClose').addEventListener('click', () => $('readerPanel').classList.remove('is-open'));
 
@@ -817,7 +1085,6 @@
     if (window.Reader && window.Reader.addBookmark) window.Reader.addBookmark();
   });
 
-  // Annotate mode
   $('readerAnnotateBtn').addEventListener('click', () => {
     reader.classList.toggle('annotate');
     const on = reader.classList.contains('annotate');
@@ -831,15 +1098,12 @@
     $('readerAnnotateBtn').classList.remove('is-active');
   });
 
-  // Contents button opens a thumbnail overview of every page.
   $('readerTocBtn').addEventListener('click', () => openPageView());
   $('pageViewClose').addEventListener('click', () => closePageView());
   $('readerPageView').addEventListener('click', (e) => {
     if (e.target === $('readerPageView')) closePageView();
   });
 
-  // One-click paper toggle. Cycles light <-> dark and mirrors the popover's
-  // segmented control, so both stay in sync.
   $('readerThemeBtn').addEventListener('click', () => {
     setPaper(currentPaper === 'dark' ? 'light' : 'dark');
   });
@@ -849,9 +1113,8 @@
   function onKeyDown(e) {
     if (reader.hidden) return;
     const tag = e.target.tagName;
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable;
 
-    // Find bar and page input own their keys.
     if (typing && e.target.id === 'findInput') {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -865,7 +1128,6 @@
     }
 
     if (e.key === 'Escape') {
-      // The overview sits above the reader, so it consumes Escape first.
       if (!$('readerPageView').hidden) {
         e.preventDefault();
         closePageView();
@@ -876,16 +1138,34 @@
       } else if (typing) {
         e.target.blur();
       } else {
-        close();
+        goToLibrary();
       }
       return;
     }
 
     if (typing) return;
-    if (!flip) return;
+    const pane = activePane();
+    if (!pane || !pane.isOpen) return;
 
     const meta = e.metaKey || e.ctrlKey;
 
+    // Tab navigation lives here as well as in the menu, so the keys still work
+    // when the reader was opened without going through a menu item.
+    if (meta && e.shiftKey && e.code === 'BracketLeft') {
+      e.preventDefault();
+      if (window.TabManager) window.TabManager.cycle(-1);
+      return;
+    }
+    if (meta && e.shiftKey && e.code === 'BracketRight') {
+      e.preventDefault();
+      if (window.TabManager) window.TabManager.cycle(1);
+      return;
+    }
+    if (meta && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      if (window.TabManager) window.TabManager.cycle(e.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
     if (meta && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       openFind();
@@ -898,14 +1178,12 @@
     }
     if (meta && (e.key === '+' || e.key === '=')) {
       e.preventDefault();
-      setZoom(zoomPct + 10);
-      scheduleRerasterize();
+      setZoom(pane.zoomPct + 10);
       return;
     }
     if (meta && e.key === '-') {
       e.preventDefault();
-      setZoom(zoomPct - 10);
-      scheduleRerasterize();
+      setZoom(pane.zoomPct - 10);
       return;
     }
 
@@ -914,13 +1192,13 @@
       case 'ArrowDown':
       case 'PageDown':
         e.preventDefault();
-        flip.flipNext();
+        pane.next();
         break;
       case 'ArrowLeft':
       case 'ArrowUp':
       case 'PageUp':
         e.preventDefault();
-        flip.flipPrev();
+        pane.prev();
         break;
       case 'Home':
         e.preventDefault();
@@ -928,7 +1206,7 @@
         break;
       case 'End':
         e.preventDefault();
-        goToPage(total - 1);
+        goToPage(pane.total - 1);
         break;
       case 'f':
         toggleFull();
@@ -957,30 +1235,26 @@
   $('findNext').addEventListener('click', () => window.Find && window.Find.next(1));
   $('findPrev').addEventListener('click', () => window.Find && window.Find.next(-1));
 
-  // Text search inside the rendered book. pdf.js keeps the text layer separate
-  // from the canvas, so this walks the page text and reports which pages carry
-  // the query, then navigates to each.
   let findMatches = [];
   let findIndex = -1;
   let findToken = 0;
 
   async function runFind(query) {
+    const pane = activePane();
     findMatches = [];
     findIndex = -1;
     const countEl = $('findCount');
     const q = query.trim().toLowerCase();
-    if (!q || !PDF) {
+    if (!q || !pane || !pane.pdf) {
       countEl.textContent = '';
       return;
     }
     const token = ++findToken;
-    for (let i = 1; i <= total; i++) {
+    for (let i = 1; i <= pane.total; i++) {
       if (token !== findToken) return;
       try {
-        const page = await PDF.getPage(i);
-        const text = await page.getTextContent();
-        const joined = text.items.map((it) => it.str).join(' ').toLowerCase();
-        if (joined.includes(q)) findMatches.push(i);
+        const text = await pane.pageText(i);
+        if (text.toLowerCase().includes(q)) findMatches.push(i);
       } catch (err) {
         /* a page that fails to expose text simply cannot match */
       }
@@ -1010,25 +1284,116 @@
     }
   };
 
+  // -------------------------------- wiring --------------------------------
+
+  $('readerBack').addEventListener('click', goToLibrary);
+  $('readerClose').addEventListener('click', () => {
+    if (window.TabManager) window.TabManager.closeActive();
+    else hide();
+  });
+  $('readerNext').addEventListener('click', () => {
+    const pane = activePane();
+    if (pane) pane.next();
+  });
+  $('readerPrev').addEventListener('click', () => {
+    const pane = activePane();
+    if (pane) pane.prev();
+  });
+  $('navNext').addEventListener('click', () => {
+    const pane = activePane();
+    if (pane) pane.next();
+  });
+  $('navPrev').addEventListener('click', () => {
+    const pane = activePane();
+    if (pane) pane.prev();
+  });
+  $('readerFullBtn').addEventListener('click', toggleFull);
+  $('readerAudioBtn').addEventListener('click', () => setSound(!soundOn));
+
+  pageInput.addEventListener('change', () => goToPageNumber(pageInput.value));
+  pageInput.addEventListener('focus', () => pageInput.select());
+  scrub.addEventListener('input', () => {
+    if (!activePane()) return;
+    pageInput.value = scrub.value;
+  });
+  scrub.addEventListener('change', () => goToPageNumber(scrub.value));
+
+  const displayPop = $('readerDisplayPop');
+  $('readerDisplayBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    displayPop.hidden = !displayPop.hidden;
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (displayPop.hidden) return;
+    if (displayPop.contains(e.target) || e.target.closest('#readerDisplayBtn')) return;
+    displayPop.hidden = true;
+  });
+  document.querySelectorAll('.papertype').forEach((btn) => {
+    btn.addEventListener('click', () => setPaper(btn.dataset.paper));
+  });
+  zoomSlider.addEventListener('input', () => setZoom(Number(zoomSlider.value)));
+
   // -------------------------------- public --------------------------------
 
   window.Reader = {
-    openBook,
+    // Opening by id is a tab operation: the tab manager decides whether to
+    // reuse the tab already showing that book or to add another.
+    openBook(bookId) {
+      if (window.TabManager) return window.TabManager.openBook(bookId);
+      return Promise.resolve(false);
+    },
+    mountTab,
+    unmountPane,
+    focusPane,
+    setSplitVisible,
+    capturePaneState,
+    captureViewState: () => capturePaneState(focused),
+    hide,
     close,
+    goToLibrary,
     setPaper,
     setZoom,
     setZoomSensitivity,
     setScrollSensitivity,
-    get zoomSensitivity() { return zoomSensitivity; },
-    get scrollSensitivity() { return scrollSensitivity; },
+    get zoomSensitivity() {
+      return zoomSensitivity;
+    },
+    get scrollSensitivity() {
+      return scrollSensitivity;
+    },
     setSound,
-    refit,
+    refit() {
+      for (const record of panes) if (record) record.pane.refit();
+    },
     goToPageNumber,
+    addBookmark: toggleBookmark,
+    toggleBookmark,
+    removeBookmark,
+    refreshPanel,
+    resetPanel: () => {
+      $('readerPanel').classList.remove('is-open');
+    },
+    listBookmarks() {
+      return currentBookmarks;
+    },
+    listNotes() {
+      return currentNotes;
+    },
+    nextPage() {
+      const pane = activePane();
+      if (pane) pane.next();
+    },
+    prevPage() {
+      const pane = activePane();
+      if (pane) pane.prev();
+    },
     page() {
-      return flip ? flip.getCurrentPageIndex() + 1 : 1;
+      const pane = activePane();
+      return pane ? pane.page : 1;
     },
     get total() {
-      return total;
+      const pane = activePane();
+      return pane ? pane.total : 0;
     },
     get bookId() {
       return currentBookId;
@@ -1036,8 +1401,27 @@
     get book() {
       return currentBook;
     },
+    get focusedPane() {
+      return focused;
+    },
     isOpen() {
       return !reader.hidden;
+    },
+    isSplit() {
+      return Boolean(panes[1] && !panes[1].stage.hidden && panes[1].tabId);
+    },
+    /** The rendered page node, or null when that page is a placeholder. */
+    pageElement(pageNumber) {
+      const pane = activePane();
+      return pane ? pane.pageElement(pageNumber) : null;
+    },
+    async textInfo(pageNumber) {
+      const pane = activePane();
+      return pane ? pane.textInfo(pageNumber) : null;
+    },
+    async pageText(pageNumber) {
+      const pane = activePane();
+      return pane ? pane.pageText(pageNumber) : '';
     }
   };
 
@@ -1053,8 +1437,8 @@
   if (bootZoomLabel) bootZoomLabel.textContent = `${zoomPct}%`;
 
   window.addEventListener('beforeunload', () => flushProgressSave());
+  window.addEventListener('pagehide', () => flushProgressSave());
   window.addEventListener('blur', () => flushProgressSave());
 
-  // Expose for the main process full-screen event bridge.
   window.__flipbookReader = { onFullScreenChange };
 })();

@@ -1,0 +1,182 @@
+{
+  "label": "baseline",
+  "capturedAt": "2026-11-17T13:16:39.892Z",
+  "node": "electron-node 20.18.0",
+  "platform": "darwin-arm64",
+  "cold": {
+    "small": {
+      "n": 5,
+      "p50": 25.98,
+      "p95": 27.33,
+      "p99": 27.33,
+      "min": 24.24,
+      "max": 27.33,
+      "mean": 25.85
+    },
+    "standard": {
+      "n": 5,
+      "p50": 24.59,
+      "p95": 25.25,
+      "p99": 25.25,
+      "min": 23.93,
+      "max": 25.25,
+      "mean": 24.61
+    },
+    "large": {
+      "n": 5,
+      "p50": 37.31,
+      "p95": 40.1,
+      "p99": 40.1,
+      "min": 36.79,
+      "max": 40.1,
+      "mean": 38.05
+    },
+    "imageHeavy": {
+      "error": "Image or Canvas expected"
+    },
+    "landscape": {
+      "n": 5,
+      "p50": 16.37,
+      "p95": 17.34,
+      "p99": 17.34,
+      "min": 16.11,
+      "max": 17.34,
+      "mean": 16.57
+    },
+    "tall": {
+      "n": 5,
+      "p50": 13.38,
+      "p95": 13.65,
+      "p99": 13.65,
+      "min": 13.04,
+      "max": 13.65,
+      "mean": 13.35
+    }
+  },
+  "warmDisk": {
+    "small": {
+      "n": 8,
+      "p50": 0.03,
+      "p95": 0.04,
+      "p99": 0.04,
+      "min": 0.03,
+      "max": 0.04,
+      "mean": 0.04
+    },
+    "standard": {
+      "n": 8,
+      "p50": 0.03,
+      "p95": 0.04,
+      "p99": 0.04,
+      "min": 0.03,
+      "max": 0.04,
+      "mean": 0.03
+    },
+    "large": {
+      "n": 8,
+      "p50": 0.03,
+      "p95": 0.03,
+      "p99": 0.03,
+      "min": 0.03,
+      "max": 0.03,
+      "mean": 0.03
+    },
+    "imageHeavy": {
+      "error": "Image or Canvas expected"
+    },
+    "landscape": {
+      "n": 8,
+      "p50": 0.03,
+      "p95": 0.04,
+      "p99": 0.04,
+      "min": 0.03,
+      "max": 0.04,
+      "mean": 0.03
+    },
+    "tall": {
+      "n": 8,
+      "p50": 0.03,
+      "p95": 0.04,
+      "p99": 0.04,
+      "min": 0.03,
+      "max": 0.04,
+      "mean": 0.03
+    }
+  },
+  "payload": {
+    "small": {
+      "bytes": 109228,
+      "container": "png"
+    },
+    "standard": {
+      "bytes": 109228,
+      "container": "png"
+    },
+    "large": {
+      "bytes": 109228,
+      "container": "png"
+    },
+    "imageHeavy": {
+      "bytes": null,
+      "container": "png"
+    },
+    "landscape": {
+      "bytes": 36674,
+      "container": "png"
+    },
+    "tall": {
+      "bytes": 21565,
+      "container": "png"
+    },
+    "cacheDirBytes": {
+      "total": 6939603,
+      "files": 65
+    },
+    "cacheDirBytesThumbnails": {
+      "total": 22810,
+      "files": 65
+    }
+  },
+  "libraryPaint": {
+    "firstVisibleMs": 282.99,
+    "totalMs": 1448.14,
+    "ready": 60,
+    "failed": 0,
+    "warm": {
+      "firstVisibleMs": 2.59,
+      "totalMs": 2.59,
+      "ready": 60,
+      "failed": 0
+    }
+  },
+  "layoutSwitch": {
+    "covers": 60,
+    "decode": {
+      "n": 60,
+      "p50": 1.22,
+      "p95": 1.26,
+      "p99": 2.17,
+      "min": 1.19,
+      "max": 2.17,
+      "mean": 1.24
+    },
+    "totalMs": 74.24508099999998
+  },
+  "failures": {
+    "corrupted": {
+      "outcome": "threw",
+      "detail": "Invalid PDF structure.",
+      "ms": 3
+    },
+    "encrypted": {
+      "outcome": "resolved",
+      "detail": "bytes=109228",
+      "ms": 22
+    },
+    "not-a-pdf": {
+      "outcome": "threw",
+      "detail": "Invalid PDF structure.",
+      "ms": 1
+    }
+  }
+}

@@ -106,7 +106,7 @@ async function insertTextPdf(src, pageIndex, { x, y, size = 12, text, color = '#
   return { pageCount: doc.getPageCount() };
 }
 
-async function extractTextPdf(src) {
+async function extractTextPdf(src, maxPages = null) {
   const data = new Uint8Array(fs.readFileSync(src));
   const pdf = await pdfjsLib.getDocument({
     data,
@@ -116,7 +116,10 @@ async function extractTextPdf(src) {
   }).promise;
   try {
     const out = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
+    const limit = (typeof maxPages === 'number' && maxPages > 0)
+      ? Math.min(pdf.numPages, maxPages)
+      : pdf.numPages;
+    for (let i = 1; i <= limit; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       let text = '';

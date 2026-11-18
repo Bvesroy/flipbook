@@ -1,0 +1,186 @@
+{
+  "label": "after",
+  "generatedAt": "2026-11-17T13:52:35.836Z",
+  "jobs": 240,
+  "costMs": 2,
+  "node": "20.18.0",
+  "electron": "31.7.7",
+  "platform": "darwin arm64",
+  "arms": {
+    "unscheduled": {
+      "totalMs": 2.076,
+      "lastP0Ms": null,
+      "perPriority": null
+    },
+    "scheduledBackground": {
+      "totalMs": 76.488,
+      "lastP0Ms": null,
+      "perPriority": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0
+      },
+      "counters": {
+        "admitted": 240,
+        "started": 240,
+        "completed": 240,
+        "failed": 0,
+        "cancelled": 0,
+        "dropped": 0,
+        "deduped": 0,
+        "timeouts": 0
+      },
+      "lanes": {
+        "render": {
+          "active": 0,
+          "limit": 2,
+          "effectiveLimit": 2,
+          "avgMs": null
+        },
+        "network": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": null
+        },
+        "disk": {
+          "active": 0,
+          "limit": 8,
+          "effectiveLimit": 8,
+          "avgMs": 2.4
+        },
+        "cpu": {
+          "active": 0,
+          "limit": 2,
+          "effectiveLimit": 2,
+          "avgMs": null
+        },
+        "db": {
+          "active": 0,
+          "limit": 1,
+          "effectiveLimit": 1,
+          "avgMs": null
+        }
+      },
+      "wait": {
+        "n": 240,
+        "min": 0,
+        "p50": 41,
+        "p95": 69,
+        "p99": 72,
+        "max": 74,
+        "mean": 39.913,
+        "total": 9579
+      },
+      "run": {
+        "n": 240,
+        "min": 1,
+        "p50": 2,
+        "p95": 3,
+        "p99": 3,
+        "max": 3,
+        "mean": 2.3,
+        "total": 552
+      },
+      "label": "p3"
+    },
+    "scheduledMixed": {
+      "totalMs": 58.656,
+      "lastP0Ms": 24.496,
+      "perPriority": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0
+      },
+      "counters": {
+        "admitted": 240,
+        "started": 240,
+        "completed": 240,
+        "failed": 0,
+        "cancelled": 0,
+        "dropped": 0,
+        "deduped": 0,
+        "timeouts": 0
+      },
+      "lanes": {
+        "render": {
+          "active": 0,
+          "limit": 3,
+          "effectiveLimit": 3,
+          "avgMs": 2.4
+        },
+        "network": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": null
+        },
+        "disk": {
+          "active": 0,
+          "limit": 8,
+          "effectiveLimit": 8,
+          "avgMs": 2.1
+        },
+        "cpu": {
+          "active": 0,
+          "limit": 2,
+          "effectiveLimit": 2,
+          "avgMs": null
+        },
+        "db": {
+          "active": 0,
+          "limit": 1,
+          "effectiveLimit": 1,
+          "avgMs": null
+        }
+      },
+      "wait": {
+        "n": 240,
+        "min": 0,
+        "p50": 29,
+        "p95": 51,
+        "p99": 54,
+        "max": 57,
+        "mean": 28.371,
+        "total": 6809
+      },
+      "run": {
+        "n": 240,
+        "min": 1,
+        "p50": 2,
+        "p95": 3,
+        "p99": 3,
+        "max": 3,
+        "mean": 2.263,
+        "total": 543
+      },
+      "label": "mixed"
+    },
+    "interactiveJump": {
+      "backlog": 200,
+      "scheduledP0Ms": 1.732,
+      "unscheduledP0Ms": 401.991
+    },
+    "dedupe": {
+      "requested": 400,
+      "executions": 8,
+      "deduped": 392,
+      "totalMs": 18.359
+    },
+    "cancellation": {
+      "queuedBefore": 300,
+      "cancelled": 300,
+      "cancelMs": 2.567,
+      "leftQueued": 0
+    },
+    "backpressure": {
+      "outcomes": {
+        "EBACKPRESSURE": 184,
+        "ok": 16
+      },
+      "maxQueueDepth": 16
+    }
+  }
+}

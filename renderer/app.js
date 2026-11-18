@@ -13,12 +13,15 @@
 
   async function loadHome() {
     try {
-      const [home, collections, folders] = await Promise.all([
-        window.flipbook.libraryHome(),
+      const s = Store.state;
+      const [home, collections, folders, categoryTree, tags] = await Promise.all([
+        window.flipbook.libraryHome({ sort: s.sort, order: s.sortOrder }),
         window.flipbook.listFolders(),
-        window.flipbook.folders.list()
+        window.flipbook.folders.list(),
+        window.flipbook.categories.tree({ includeCounts: true }),
+        window.flipbook.tags.list()
       ]);
-      Store.set({ home, collections, folders });
+      Store.set({ home, collections, folders, categoryTree, tags });
       return home;
     } catch (err) {
       toast('Could not load your library: ' + err.message, { kind: 'error' });
@@ -33,8 +36,13 @@
         await loadHome();
         return;
       }
+      if (s.view === 'publication') {
+        // The publication lookup holds its own state; there is no book list to
+        // load and nothing here should overwrite the pane it painted.
+        return;
+      }
       if (s.view === 'favorites') {
-        const books = await window.flipbook.libraryFavorites();
+        const books = await window.flipbook.libraryFavorites({ sort: s.sort, order: s.sortOrder });
         Store.set({ books });
         return;
       }
@@ -44,7 +52,17 @@
         return;
       }
       if (s.view === 'collection') {
-        const books = await window.flipbook.collectionBooks(s.collectionId, { sort: s.sort });
+        const books = await window.flipbook.collectionBooks(s.collectionId, { sort: s.sort, order: s.sortOrder });
+        Store.set({ books });
+        return;
+      }
+      if (s.view === 'category') {
+        const books = await window.flipbook.categories.books(s.categoryId, { recursive: true, sort: s.sort, order: s.sortOrder });
+        Store.set({ books });
+        return;
+      }
+      if (s.view === 'tag') {
+        const books = await window.flipbook.tags.books(s.tagName, { sort: s.sort, order: s.sortOrder });
         Store.set({ books });
         return;
       }
@@ -52,12 +70,52 @@
         // A folder renders its own view; there is no book list to load.
         return;
       }
-      if (s.query) {
-        const books = await window.flipbook.librarySearch(s.query);
-        Store.set({ books });
+      if (s.view === 'research') {
+        // The research surfaces own their fetching: each one knows what it asks
+        // arXiv for, and the library list here would be unrelated to it. The
+        // sidebar still has to be repainted, or the section it just left stays
+        // highlighted and no research item is marked as current.
+        renderSidebar();
         return;
       }
-      const books = await window.flipbook.libraryAll({ sort: s.sort });
+      if (s.view === 'discovery') {
+        // Discovery surfaces fetch their own data through the discovery IPC
+        // namespace, so there is no book list to load here either.
+        renderSidebar();
+        return;
+      }
+      if (s.view === 'archives') {
+        // Archives renders the folders AI runs created, not a book list.
+        await window.ArchivesView.load();
+        return;
+      }
+      if (s.view === 'finder') {
+        // The finder loads the library itself: it needs every book, not the
+        // current view's slice, and it keeps its own selection.
+        await window.FinderView.load();
+        return;
+      }
+      const hasSearchFilters = s.searchFilters && Object.keys(s.searchFilters).length > 0;
+      if (s.query || hasSearchFilters) {
+        if (window.flipbook.searchUniversal) {
+          const res = await window.flipbook.searchUniversal(s.query, s.searchFilters, { limit: 500 });
+          Store.set({
+            books: res.results.map((r) => r.book),
+            searchResultsMeta: {
+              tookMs: res.tookMs,
+              total: res.total,
+              query: res.query,
+              filters: res.filters
+            }
+          });
+        } else {
+          const books = await window.flipbook.librarySearch(s.query);
+          Store.set({ books, searchResultsMeta: null });
+        }
+        return;
+      }
+      Store.set({ searchResultsMeta: null });
+      const books = await window.flipbook.libraryAll({ sort: s.sort, order: s.sortOrder });
       Store.set({ books });
     } catch (err) {
       toast('Could not load books: ' + err.message, { kind: 'error' });
@@ -66,6 +124,14 @@
 
   async function refresh() {
     await loadView();
+    try {
+      const [folders, categoryTree, tags] = await Promise.all([
+        window.flipbook.folders.list(),
+        window.flipbook.categories.tree({ includeCounts: true }),
+        window.flipbook.tags.list()
+      ]);
+      Store.set({ folders, categoryTree, tags });
+    } catch (_) {}
     // Learn where each visible book's bytes are before painting, so badges and
     // menus are right on the first frame rather than a tick later.
     await window.Library.loadFileStates(visibleBooks());
@@ -86,6 +152,7 @@
       }
       return [...seen.values()];
     }
+    if (s.view === 'archives' || s.view === 'finder') return window.FinderView && window.FinderView.state ? window.FinderView.state.books : [];
     return s.books || [];
   }
 
@@ -122,6 +189,17 @@
 
     document.querySelectorAll('[data-view]').forEach((el) => {
       const view = el.dataset.view;
+      // Research is one section with eight surfaces, so a bare view match would
+      // light up all eight at once.
+      if (view === 'research') {
+        el.classList.toggle('is-active', s.view === 'research' && (el.dataset.research || 'discover') === (s.researchView || 'discover'));
+        return;
+      }
+      // Discovery is likewise one section with five surfaces.
+      if (view === 'discovery') {
+        el.classList.toggle('is-active', s.view === 'discovery' && (el.dataset.discovery || 'discover') === (s.discoveryView || 'discover'));
+        return;
+      }
       el.classList.toggle('is-active', s.view === view);
     });
 
@@ -156,10 +234,37 @@
     }
 
     renderFolderList(s);
+    if (window.Organization && window.Organization.renderTree) {
+      window.Organization.renderTree();
+    }
 
     // Counts
     if (s.home) {
       $('countAll').textContent = s.home.totals.books ? String(s.home.totals.books) : '';
+    }
+    // Research counts are refreshed by the section itself, because they describe
+    // papers rather than the whole library.
+    if (window.Research && window.Research.counts) {
+      const counts = window.Research.counts();
+      const savedEl = $('countResearchSaved');
+      const dlEl = $('countResearchDownloads');
+      if (savedEl) savedEl.textContent = counts.saved ? String(counts.saved) : '';
+      if (dlEl) dlEl.textContent = counts.downloaded ? String(counts.downloaded) : '';
+    }
+    // Anna's Archive counts are its own: a saved archive record is not a saved
+    // paper, and mixing the two would make both badges lie.
+    if (window.Annas && window.Annas.counts) {
+      const counts = window.Annas.counts();
+      const savedEl = $('countAnnasSaved');
+      const dlEl = $('countAnnasDownloads');
+      if (savedEl) savedEl.textContent = counts.saved ? String(counts.saved) : '';
+      if (dlEl) dlEl.textContent = counts.downloads ? String(counts.downloads) : '';
+    }
+    const archiveCount = $('countArchives');
+    if (archiveCount) {
+      // The count is the number of AI-created folders, read from the same
+      // report the view renders, so the badge never disagrees with the page.
+      archiveCount.textContent = s.archiveFolderCount ? String(s.archiveFolderCount) : '';
     }
   }
 
@@ -385,15 +490,29 @@
     }
   }
 
+  /**
+   * Say what the import did, and — when something failed — why.
+   *
+   * "1 failed" on its own is the reason this report exists: the file was not
+   * imported, and the person had no way to learn what was wrong with it. The
+   * first described failure is shown, with the count of the rest.
+   */
   function reportImport(res) {
-    const imported = Array.isArray(res) ? res.length : res.imported.length;
-    const failed = Array.isArray(res) ? 0 : res.failed;
+    const payload = Array.isArray(res) ? { imported: res, failed: 0, errors: [] } : (res || {});
+    const imported = Array.isArray(payload.imported) ? payload.imported.length : 0;
+    const failures = Array.isArray(payload.errors) ? payload.errors.filter((entry) => entry && entry.message) : [];
+    const failed = Number(payload.failed) || failures.length;
+
     if (imported === 0 && failed === 0) {
       toast('Nothing new to import');
+    } else if (imported === 0 && failures.length) {
+      const first = failures[0].message;
+      const extra = failures.length > 1 ? ` (+${failures.length - 1} more)` : '';
+      toast(`Import failed: ${first}${extra}`, { kind: 'error' });
     } else {
       const bits = [`Imported ${imported} ${imported === 1 ? 'book' : 'books'}`];
-      if (failed) bits.push(`${failed} failed`);
-      toast(bits.join(' · '));
+      if (failed) bits.push(`${failed} failed${failures.length ? `: ${failures[0].message}` : ''}`);
+      toast(bits.join(' · '), failed ? { kind: 'error' } : undefined);
     }
     refresh();
   }
@@ -534,12 +653,30 @@
   function setQuery(query) {
     Store.set({ query });
     updateSearchUI();
-    if (Store.state.view === 'home') {
-      if (query) {
-        Store.set({ view: 'all' });
-        renderSidebar();
-      }
+    if (Store.state.view === 'home' && query) {
+      Store.set({ view: 'all' });
+      renderSidebar();
     }
+    loadView().then(() => {
+      window.Library.render();
+      renderSidebar();
+    });
+  }
+
+  function setSearchFilter(filterPatch) {
+    Store.setSearchFilters(filterPatch);
+    if (Store.state.view === 'home') {
+      Store.set({ view: 'all' });
+      renderSidebar();
+    }
+    loadView().then(() => {
+      window.Library.render();
+      renderSidebar();
+    });
+  }
+
+  function clearSearchFilter() {
+    Store.clearSearchFilters();
     loadView().then(() => {
       window.Library.render();
       renderSidebar();
@@ -558,6 +695,22 @@
   // Sidebar navigation
   document.querySelectorAll('[data-view]').forEach((el) => {
     el.addEventListener('click', () => {
+      if (el.dataset.view === 'research') {
+        const surface = el.dataset.research || 'discover';
+        Store.openResearch(surface);
+        refresh().then(() => {
+          if (window.Research) window.Research.activate(surface);
+        });
+        return;
+      }
+      if (el.dataset.view === 'discovery') {
+        const surface = el.dataset.discovery || 'discover';
+        Store.openDiscovery(surface);
+        refresh().then(() => {
+          if (window.Discovery) window.Discovery.activate(surface);
+        });
+        return;
+      }
       Store.navigate(el.dataset.view);
       refresh();
     });
@@ -565,12 +718,75 @@
 
   $('newCollectionBtn').addEventListener('click', newCollection);
   $('settingsBtn').addEventListener('click', () => window.Settings.open());
+  const finderSettingsBtn = $('finderSettingsBtn');
+  if (finderSettingsBtn) {
+    finderSettingsBtn.addEventListener('click', () => {
+      // The finder's options are ordinary settings, so they live in the settings
+      // sheet rather than in a second preferences dialog.
+      window.Settings.open('finder');
+    });
+  }
+
+  function showAddFolderMenu(anchor) {
+    const menu = document.createElement('div');
+    menu.className = 'popover popover--context';
+    const r = anchor.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.top = `${Math.round(r.bottom + 4)}px`;
+    menu.style.left = `${Math.max(8, Math.round(r.left))}px`;
+    menu.style.width = '230px';
+
+    const items = [
+      {
+        label: 'Choose Folder on Mac…',
+        run: () => window.FolderView && window.FolderView.addFolderFromDialog()
+      },
+      {
+        label: 'Add Folder from Link…',
+        run: async () => {
+          const raw = await promptDialog('Add Folder from Link', '', {
+            confirm: 'Add Folder',
+            placeholder: 'https://drive.google.com/drive/folders/…'
+          });
+          if (raw && raw.trim() && window.FolderView && window.FolderView.addFolderFromLink) {
+            await window.FolderView.addFolderFromLink(raw.trim());
+          }
+        }
+      }
+    ];
+
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.className = 'menuitem';
+      btn.type = 'button';
+      const label = document.createElement('span');
+      label.textContent = item.label;
+      btn.appendChild(label);
+      btn.addEventListener('click', () => {
+        menu.remove();
+        item.run();
+      });
+      menu.appendChild(btn);
+    }
+
+    document.body.appendChild(menu);
+    const close = (e) => {
+      if (!menu.contains(e.target)) {
+        menu.remove();
+        document.removeEventListener('mousedown', close, true);
+      }
+    };
+    setTimeout(() => document.addEventListener('mousedown', close, true), 0);
+  }
 
   // Folders: the sidebar add button, the history arrows, and the import menu
   // all funnel into the same folder view.
   const addFolderBtn = $('addFolderBtn');
   if (addFolderBtn) {
-    addFolderBtn.addEventListener('click', () => window.FolderView.addFolderFromDialog());
+    addFolderBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showAddFolderMenu(addFolderBtn);
+    });
   }
 
   const navBack = $('navBack');
@@ -624,7 +840,23 @@
       Store.setSort(btn.dataset.sort);
       syncSortMenus();
       sortPop.hidden = true;
-      loadView().then(() => window.Library.render());
+      if (Store.state.view === 'folder') {
+        window.Library.render();
+      } else {
+        loadView().then(() => window.Library.render());
+      }
+    });
+  });
+  document.querySelectorAll('[data-order]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Store.setSortOrder(btn.dataset.order);
+      syncSortMenus();
+      sortPop.hidden = true;
+      if (Store.state.view === 'folder') {
+        window.Library.render();
+      } else {
+        loadView().then(() => window.Library.render());
+      }
     });
   });
   document.querySelectorAll('[data-filter]').forEach((btn) => {
@@ -635,9 +867,53 @@
     });
   });
 
+  document.querySelectorAll('[data-search-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const field = btn.dataset.searchFilter;
+      const val = btn.dataset.filterVal;
+      setSearchFilter({ [field]: val });
+      syncSortMenus();
+    });
+  });
+
+  const clearAllFiltersBtn = $('clearAllFiltersBtn');
+  if (clearAllFiltersBtn) {
+    clearAllFiltersBtn.addEventListener('click', () => {
+      clearSearchFilter();
+      syncSortMenus();
+    });
+  }
+
   function syncSortMenus() {
     document.querySelectorAll('[data-sort]').forEach((b) => b.classList.toggle('is-active', b.dataset.sort === Store.state.sort));
+    document.querySelectorAll('[data-order]').forEach((b) => b.classList.toggle('is-active', b.dataset.order === Store.state.sortOrder));
     document.querySelectorAll('[data-filter]').forEach((b) => b.classList.toggle('is-active', b.dataset.filter === Store.state.filter));
+
+    const sf = Store.state.searchFilters || {};
+    document.querySelectorAll('[data-search-filter]').forEach((b) => {
+      const field = b.dataset.searchFilter;
+      const val = b.dataset.filterVal;
+      const active = (sf[field] || 'all') === val;
+      b.classList.toggle('is-active', active);
+    });
+
+    const chipsEl = $('filterChips');
+    const chipsSec = $('activeFiltersSection');
+    if (chipsEl && chipsSec) {
+      const entries = Object.entries(sf);
+      chipsSec.hidden = entries.length === 0;
+      chipsEl.replaceChildren();
+      for (const [k, v] of entries) {
+        const chip = document.createElement('span');
+        chip.className = 'filter-chip';
+        chip.textContent = `${k}: ${v} ✕`;
+        chip.addEventListener('click', () => {
+          setSearchFilter({ [k]: null });
+          syncSortMenus();
+        });
+        chipsEl.appendChild(chip);
+      }
+    }
   }
 
   // Import. A small menu keeps the three sources one click apart without
@@ -696,10 +972,20 @@
       const res = await window.flipbook.addStreamLinks(links);
       const ok = res.added.length;
       const bad = res.failed.length;
-      if (ok) toast(`Added ${ok} ${ok === 1 ? 'book' : 'books'} from ${ok === 1 ? 'a link' : 'links'}`);
+      const folderEntry = res.added.find((a) => a.isFolderEntry);
+      if (ok) {
+        if (folderEntry) {
+          toast(`Added folder “${folderEntry.name}”`);
+        } else {
+          toast(`Added ${ok} ${ok === 1 ? 'book' : 'books'} from ${ok === 1 ? 'a link' : 'links'}`);
+        }
+      }
       for (const f of res.failed) toast(f.error, { kind: 'error' });
       if (bad && !ok) toast('Nothing could be added', { kind: 'error' });
       await refresh();
+      if (folderEntry && window.FolderView && window.FolderView.openFolder) {
+        window.FolderView.openFolder(folderEntry.id);
+      }
     } catch (err) {
       toast('Could not add that link: ' + err.message, { kind: 'error' });
     }
@@ -819,6 +1105,23 @@
       searchInput.value = '';
       setQuery('');
       searchInput.blur();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const firstCard = content.querySelector('.book, .bookrow');
+      if (firstCard) {
+        firstCard.focus();
+        const id = Number(firstCard.dataset.id);
+        if (id) Store.select(id, true);
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const selected = Store.selectedBook();
+      if (selected) {
+        openBook(selected);
+      } else {
+        const first = Store.state.books && Store.state.books[0];
+        if (first) openBook(first);
+      }
     }
   });
   $('searchClear').addEventListener('click', () => {
@@ -843,24 +1146,19 @@
     e.preventDefault();
     dragDepth = 0;
     content.classList.remove('is-drop-target');
-    if (!window.Reader.isOpen()) {
-      const files = [...(e.dataTransfer ? e.dataTransfer.files : [])].filter((f) => f.name.toLowerCase().endsWith('.pdf'));
-      if (!files.length) return;
-      toast(`Importing ${files.length} ${files.length === 1 ? 'file' : 'files'}…`);
-      let imported = 0;
-      let failed = 0;
-      for (const f of files) {
-        try {
-          const r = await window.flipbook.importPaths(f);
-          imported += r.imported.length;
-          failed += r.failed;
-        } catch (err) {
-          failed++;
-        }
-      }
-      toast(`Imported ${imported}${failed ? `, ${failed} failed` : ''}`);
-      refresh();
+    // A drop is about files, not about the open page, so it is honoured with a
+    // book open too. It used to be ignored there, which looked like a broken
+    // import: the reader stayed as it was and nothing was said.
+    const files = [...(e.dataTransfer ? e.dataTransfer.files : [])]
+      .filter((f) => f && f.name && f.name.toLowerCase().endsWith('.pdf'));
+    if (!files.length) {
+      const any = e.dataTransfer ? e.dataTransfer.files.length : 0;
+      if (any) toast('Only PDFs can be imported', { kind: 'error' });
+      return;
     }
+    toast(`Importing ${files.length} ${files.length === 1 ? 'file' : 'files'}…`);
+    const result = await window.flipbook.importPaths(files);
+    reportImport(result);
   });
 
   // Content: clicking empty space clears the selection
@@ -870,6 +1168,10 @@
 
   // Inspector follows the selection
   Store.subscribe((s) => {
+    // Whatever moved the state - a sidebar click, a control inside a view, or
+    // the research section opening a surface itself - the sidebar marks the
+    // current item from the state, not from the click that caused it.
+    renderSidebar();
     app.classList.toggle('inspector-open', s.inspectorOpen);
     app.classList.toggle('sidebar-hidden', !s.sidebarVisible);
     $('inspector').setAttribute('aria-hidden', String(!s.inspectorOpen));
@@ -1018,6 +1320,31 @@
         Store.navigate(payload);
         refresh();
         break;
+      case 'layout':
+        if (payload) {
+          Store.setLayout(payload);
+          document.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('is-active', b.dataset.layout === payload));
+          window.Library.render();
+        }
+        break;
+      case 'addBookmark':
+        if (window.Reader && window.Reader.isOpen() && window.Reader.addBookmark) {
+          window.Reader.addBookmark();
+        }
+        break;
+      case 'aiAssist':
+        if (window.AIAssistant) window.AIAssistant.toggle();
+        break;
+      case 'nextPage':
+        if (window.Reader && window.Reader.isOpen() && window.Reader.nextPage) {
+          window.Reader.nextPage();
+        }
+        break;
+      case 'prevPage':
+        if (window.Reader && window.Reader.isOpen() && window.Reader.prevPage) {
+          window.Reader.prevPage();
+        }
+        break;
       case 'toggleSidebar':
         Store.toggleSidebar();
         break;
@@ -1049,6 +1376,47 @@
       case 'removeOffline':
         if (Store.selectedBook() && window.Offline) window.Offline.removeCopy(Store.selectedBook());
         break;
+      case 'exportBackup':
+        if (window.BackupUI) window.BackupUI.openExport();
+        break;
+      case 'importRestore':
+        if (window.BackupUI) window.BackupUI.openRestore();
+        break;
+      // ------------------------------ tabs ------------------------------
+      case 'newTab':
+        if (window.TabManager) window.TabManager.newTab();
+        break;
+      case 'closeTab':
+        if (window.TabManager) window.TabManager.closeActive();
+        else if (window.Reader) window.Reader.hide();
+        break;
+      case 'closeAllTabs':
+        if (window.TabManager) window.TabManager.closeAllTabs();
+        break;
+      case 'reopenTab':
+        if (window.TabManager) window.TabManager.reopenClosed();
+        break;
+      case 'selectTab':
+        if (window.TabManager && payload) window.TabManager.activate(payload);
+        break;
+      case 'nextTab':
+        if (window.TabManager) window.TabManager.cycle(1);
+        break;
+      case 'prevTab':
+        if (window.TabManager) window.TabManager.cycle(-1);
+        break;
+      case 'splitView':
+        if (window.TabManager) window.TabManager.splitWithNext();
+        break;
+      case 'saveWorkspace':
+        if (window.TabManager) window.TabManager.saveWorkspace();
+        break;
+      case 'snapshotWorkspace':
+        if (window.TabManager) window.TabManager.saveWorkspace();
+        break;
+      case 'restoreSession':
+        if (window.TabManager) window.TabManager.restoreSession();
+        break;
       default:
         break;
     }
@@ -1065,6 +1433,9 @@
 
   function boot() {
     window.Icons.hydrate(document);
+    if (window.Organization && window.Organization.init) window.Organization.init();
+    if (window.AIOrganizeModal && window.AIOrganizeModal.init) window.AIOrganizeModal.init();
+    if (window.ArchivesView && window.ArchivesView.init) window.ArchivesView.init();
     document.querySelectorAll('[data-layout]').forEach((b) => {
       b.classList.toggle('is-active', b.dataset.layout === Store.state.layout);
     });
@@ -1075,6 +1446,22 @@
     loadHome().then(() => {
       renderSidebar();
       window.Library.render();
+      // Restoring the workspace is a tab operation, so it runs after the library
+      // has painted: a session that reopens the reader should not race the
+      // first view of the shelves.
+      if (window.TabManager) window.TabManager.init().catch(() => {});
+      // The Archives badge is derived from real rows, so read them once at boot
+      // instead of showing an empty slot until the reader happens to open it.
+      void window.flipbook.archives
+        .folders()
+        .then((folders) => {
+          const count = Array.isArray(folders) ? folders.length : 0;
+          if (window.Store.state.archiveFolderCount !== count) {
+            window.Store.set({ archiveFolderCount: count });
+            renderSidebar();
+          }
+        })
+        .catch(() => {});
     });
   }
 
@@ -1089,6 +1476,25 @@
   window.Library.newCollection = newCollection;
   window.Library.assignCollection = assignCollection;
   window.Library.setQuery = setQuery;
+  window.Library.setSearchFilter = setSearchFilter;
+  window.Library.clearSearchFilter = clearSearchFilter;
+
+  // A hidden window has nothing visible to keep up to date, so the main-process
+  // scheduler stops admitting P2/P3 work (thumbnails, prefetch, cache sweeps)
+  // while it is in the background. Coming back resumes it immediately: the
+  // paused work is still queued, nothing is lost.
+  function syncVisibility() {
+    if (!window.flipbook || !window.flipbook.scheduler) return;
+    const hidden = document.visibilityState === 'hidden';
+    try {
+      const pending = window.flipbook.scheduler.pause(hidden);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch (_) {}
+  }
+  document.addEventListener('visibilitychange', syncVisibility);
+  window.addEventListener('focus', () => {
+    if (window.Thumbnails && window.Thumbnails.refreshVisible) window.Thumbnails.refreshVisible();
+  });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

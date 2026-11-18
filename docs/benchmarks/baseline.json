@@ -1,0 +1,257 @@
+{
+  "generatedAt": "2026-11-17T13:17:53.461Z",
+  "results": [
+    {
+      "scenario": "small-plain",
+      "documentBytes": 4959,
+      "latencyMs": 40,
+      "fields": {
+        "open": {
+          "ms": 71,
+          "requests": 1,
+          "bytes": 0,
+          "pages": 8
+        },
+        "page1": {
+          "ms": 115,
+          "requests": 1,
+          "bytes": 4959,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 3,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 4959,
+          "requests": 2,
+          "shareOfDocument": 1
+        },
+        "reopen": {
+          "openMs": 45,
+          "page1Ms": 44,
+          "requests": 2,
+          "bytes": 4959
+        }
+      }
+    },
+    {
+      "scenario": "large-plain",
+      "documentBytes": 12034707,
+      "latencyMs": 40,
+      "fields": {
+        "open": {
+          "ms": 46,
+          "requests": 1,
+          "bytes": 0,
+          "pages": 120
+        },
+        "page1": {
+          "ms": 1954,
+          "requests": 46,
+          "bytes": 12034707,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 371,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 12034707,
+          "requests": 47,
+          "shareOfDocument": 1
+        },
+        "reopen": {
+          "openMs": 43,
+          "page1Ms": 1936,
+          "requests": 47,
+          "bytes": 12034707
+        }
+      }
+    },
+    {
+      "scenario": "large-linearized",
+      "documentBytes": 12039876,
+      "latencyMs": 40,
+      "fields": {
+        "open": {
+          "ms": 50,
+          "requests": 1,
+          "bytes": 0,
+          "pages": 120
+        },
+        "page1": {
+          "ms": 1937,
+          "requests": 46,
+          "bytes": 12039876,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 413,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 12039876,
+          "requests": 47,
+          "shareOfDocument": 1
+        },
+        "reopen": {
+          "openMs": 42,
+          "page1Ms": 1950,
+          "requests": 47,
+          "bytes": 12039876
+        }
+      }
+    },
+    {
+      "scenario": "large-high-latency",
+      "documentBytes": 12034707,
+      "latencyMs": 150,
+      "fields": {
+        "open": {
+          "ms": 162,
+          "requests": 1,
+          "bytes": 0,
+          "pages": 120
+        },
+        "page1": {
+          "ms": 7014,
+          "requests": 46,
+          "bytes": 12034707,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 396,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 12034707,
+          "requests": 47,
+          "shareOfDocument": 1
+        },
+        "reopen": {
+          "openMs": 153,
+          "page1Ms": 6998,
+          "requests": 47,
+          "bytes": 12034707
+        }
+      }
+    },
+    {
+      "scenario": "large-throttled-1mbps",
+      "documentBytes": 12034707,
+      "latencyMs": 40,
+      "fields": {
+        "open": {
+          "ms": 45,
+          "requests": 1,
+          "bytes": 0,
+          "pages": 120
+        },
+        "page1": {
+          "ms": 13612,
+          "requests": 46,
+          "bytes": 12034707,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 409,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 12034707,
+          "requests": 47,
+          "shareOfDocument": 1
+        },
+        "reopen": {
+          "openMs": 42,
+          "page1Ms": 13596,
+          "requests": 47,
+          "bytes": 12034707
+        }
+      }
+    },
+    {
+      "scenario": "no-range-provider",
+      "documentBytes": 4959,
+      "latencyMs": 40,
+      "fields": {
+        "open": {
+          "ms": 86,
+          "requests": 2,
+          "bytes": 4959,
+          "pages": 8
+        },
+        "page1": {
+          "ms": 45,
+          "requests": 1,
+          "bytes": 4959,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 0,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 9918,
+          "requests": 3,
+          "shareOfDocument": 2
+        },
+        "reopen": {
+          "openMs": 84,
+          "page1Ms": 43,
+          "requests": 3,
+          "bytes": 9918
+        }
+      }
+    },
+    {
+      "scenario": "interrupted-first-request",
+      "documentBytes": 12034707,
+      "latencyMs": 40,
+      "fields": {
+        "open": {
+          "ms": 62,
+          "requests": 1,
+          "bytes": 0,
+          "pages": 120
+        },
+        "page1": {
+          "ms": 1937,
+          "requests": 46,
+          "bytes": 12034707,
+          "shareOfDocument": 1
+        },
+        "allPages": {
+          "ms": 403,
+          "requests": 0,
+          "bytes": 0,
+          "shareOfDocument": 0
+        },
+        "total": {
+          "bytes": 12034707,
+          "requests": 47,
+          "shareOfDocument": 1
+        },
+        "reopen": {
+          "openMs": 42,
+          "page1Ms": 1938,
+          "requests": 47,
+          "bytes": 12034707
+        }
+      }
+    }
+  ]
+}

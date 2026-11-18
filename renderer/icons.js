@@ -36,6 +36,7 @@
     trash: '<path d="M2.8 4.6h10.4"/><path d="M6.2 4.6V2.8h3.6v1.8"/><path d="M4.4 4.6 5 13.2h6l.6-8.6"/>',
     pencil: '<path d="m3 13 .6-2.6 6.6-6.6a1.15 1.15 0 0 1 1.6 1.6L5.2 12 3 13Z"/>',
     folder: '<path d="M2.2 4.2a1 1 0 0 1 1-1h3l1.4 1.8h5.2a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V4.2Z"/>',
+    archive: '<rect x="2.2" y="3.4" width="11.6" height="2.6" rx=".7"/><path d="M3.4 6v6.4a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V6"/><path d="M6.3 9.1h3.4"/>',
     check: '<path d="m3.4 8.4 3 3 6.2-6.6"/>',
     ellipsis: '<circle cx="3.4" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.6" cy="8" r="1" fill="currentColor" stroke="none"/>',
     info: '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.2v3.6M8 5.3v.1"/>',
@@ -43,7 +44,16 @@
     doc: '<path d="M3.4 2.6h9.2v10.8H3.4z"/><path d="M5.8 6h4.4M5.8 8.4h4.4M5.8 10.8h2.6"/>',
     moon: '<path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z"/>',
     sun: '<circle cx="8" cy="8" r="3"/><path d="M8 1.4v1.7M8 12.9v1.7M14.6 8h-1.7M3.1 8H1.4M12.7 3.3l-1.2 1.2M4.5 11.5l-1.2 1.2M12.7 12.7l-1.2-1.2M4.5 4.5 3.3 3.3"/>',
-    arrowLeft: '<path d="M13.4 8H2.6M6.6 4l-4 4 4 4"/>'
+    arrowLeft: '<path d="M13.4 8H2.6M6.6 4l-4 4 4 4"/>',
+    sparkles: '<path d="m8 1.8 1.4 3.8 3.8 1.4-3.8 1.4L8 12.2 6.6 8.4 2.8 7l3.8-1.4L8 1.8ZM12.8 10.8l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7.7-1.7Z"/>',
+    tag: '<path d="M2.5 8.5V3.5h5l6 6-5 5-6-6Z"/><circle cx="5.5" cy="5.5" r="1" fill="currentColor"/>',
+    tree: '<path d="M3 3h3.5v3.5H3zM9.5 9.5H13v3.5H9.5zM3 9.5h3.5V13H3z"/><path d="M4.75 6.5v4.5M6.5 11.25h3"/>',
+    download: '<path d="M8 2.4v7.4"/><path d="m5 7 3 3 3-3"/><path d="M2.8 12.4h10.4"/>',
+    copy: '<rect x="5.4" y="5.4" width="7.8" height="7.8" rx="1.2"/><path d="M10.6 5.4V3.6a1.2 1.2 0 0 0-1.2-1.2H3.8a1.2 1.2 0 0 0-1.2 1.2v5.6a1.2 1.2 0 0 0 1.2 1.2H5.4"/>',
+    link: '<path d="M6.6 9.4a2.8 2.8 0 0 0 4 0l1.8-1.8a2.8 2.8 0 0 0-4-4L7.4 4.6"/><path d="M9.4 6.6a2.8 2.8 0 0 0-4 0L3.6 8.4a2.8 2.8 0 0 0 4 4l1-1"/>',
+    refresh: '<path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 2.6v3.2h-3.2"/>',
+    history: '<path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.7"/><path d="M2.6 2.6v3.2h3.2"/><path d="M8 5.4V8l2 1.2"/>',
+    flask: '<path d="M6.2 2.4h3.6"/><path d="M6.9 2.4v3.4L3.4 12a1.2 1.2 0 0 0 1 1.8h7.2a1.2 1.2 0 0 0 1-1.8L9.1 5.8V2.4"/><path d="M4.9 9.6h6.2"/>'
   };
 
   const NS = 'http://www.w3.org/2000/svg';

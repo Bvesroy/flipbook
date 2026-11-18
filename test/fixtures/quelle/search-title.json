@@ -1,0 +1,278 @@
+{
+  "query": "attention is all you need",
+  "author": null,
+  "type": "all",
+  "limit": 5,
+  "hits": [
+    {
+      "rank": 1,
+      "title": "Attention Is All You Need",
+      "authors": [
+        {
+          "name": "Ashish Vaswani",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Noam Shazeer",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Niki Parmar",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Jakob Uszkoreit",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Llion Jones",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Aidan N. Gomez",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Lukasz Kaiser",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Illia Polosukhin",
+          "orcid": null,
+          "affiliation": null
+        }
+      ],
+      "year": 2017,
+      "type": "article",
+      "id": "doi:10.48550/arxiv.1706.03762",
+      "id_resolvable": true,
+      "ids": {
+        "doi": "10.48550/arxiv.1706.03762",
+        "isbn_13": null,
+        "isbn_10": null,
+        "arxiv_id": "1706.03762"
+      },
+      "sources": [
+        "arxiv",
+        "openalex"
+      ],
+      "source_ids": {
+        "arxiv": "1706.03762",
+        "openalex": "https://openalex.org/W2626778328"
+      },
+      "score": 0.033333
+    },
+    {
+      "rank": 2,
+      "title": "Attention is All You Need in Speech Separation",
+      "authors": [
+        {
+          "name": "Cem Subakan",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Mirco Ravanelli",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Samuele Cornell",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Mirko Bronzi",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Jianyuan Zhong",
+          "orcid": null,
+          "affiliation": null
+        }
+      ],
+      "year": 2020,
+      "type": "article",
+      "id": "doi:10.1109/icassp39728.2021.9413901",
+      "id_resolvable": true,
+      "ids": {
+        "doi": "10.1109/icassp39728.2021.9413901",
+        "isbn_13": null,
+        "isbn_10": null,
+        "arxiv_id": "2010.13154"
+      },
+      "sources": [
+        "arxiv",
+        "openalex"
+      ],
+      "source_ids": {
+        "arxiv": "2010.13154",
+        "openalex": "https://openalex.org/W3163652268"
+      },
+      "score": 0.032018
+    },
+    {
+      "rank": 3,
+      "title": "Not All Attention Is All You Need",
+      "authors": [
+        {
+          "name": "Hongqiu Wu",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Hai Zhao",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Min Zhang",
+          "orcid": null,
+          "affiliation": null
+        }
+      ],
+      "year": 2021,
+      "type": "article",
+      "id": "doi:10.48550/arxiv.2104.04692",
+      "id_resolvable": true,
+      "ids": {
+        "doi": "10.48550/arxiv.2104.04692",
+        "isbn_13": null,
+        "isbn_10": null,
+        "arxiv_id": "2104.04692"
+      },
+      "sources": [
+        "arxiv",
+        "openalex"
+      ],
+      "source_ids": {
+        "arxiv": "2104.04692",
+        "openalex": "https://openalex.org/W3155713635"
+      },
+      "score": 0.031545
+    },
+    {
+      "rank": 4,
+      "title": "Tensor Product Attention Is All You Need",
+      "authors": [
+        {
+          "name": "Yifan Zhang",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Yifeng Liu",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Huizhuo Yuan",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Zhen Qin",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Yang Yuan",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Quanquan Gu",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Andrew Chi-Chih Yao",
+          "orcid": null,
+          "affiliation": null
+        }
+      ],
+      "year": 2025,
+      "type": "article",
+      "id": "doi:10.52202/085713-3748",
+      "id_resolvable": true,
+      "ids": {
+        "doi": "10.52202/085713-3748",
+        "isbn_13": null,
+        "isbn_10": null,
+        "arxiv_id": "2501.06425"
+      },
+      "sources": [
+        "arxiv",
+        "openalex"
+      ],
+      "source_ids": {
+        "arxiv": "2501.06425",
+        "openalex": "https://openalex.org/W7197014472"
+      },
+      "score": 0.029643
+    },
+    {
+      "rank": 5,
+      "title": "TransMLA: Multi-Head Latent Attention Is All You Need",
+      "authors": [
+        {
+          "name": "Fanxu Meng",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Pingzhi Tang",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Xiaojuan Tang",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Zengwei Yao",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Xing Sun",
+          "orcid": null,
+          "affiliation": null
+        },
+        {
+          "name": "Muhan Zhang",
+          "orcid": null,
+          "affiliation": null
+        }
+      ],
+      "year": 2025,
+      "type": "article",
+      "id": "doi:10.48550/arxiv.2502.07864",
+      "id_resolvable": true,
+      "ids": {
+        "doi": "10.48550/arxiv.2502.07864",
+        "isbn_13": null,
+        "isbn_10": null,
+        "arxiv_id": "2502.07864"
+      },
+      "sources": [
+        "arxiv",
+        "openalex"
+      ],
+      "source_ids": {
+        "arxiv": "2502.07864",
+        "openalex": "https://openalex.org/W4407569461"
+      },
+      "score": 0.029418
+    }
+  ]
+}

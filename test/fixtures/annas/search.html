@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Search results for “bruno latour” - Anna’s Archive</title>
+</head>
+<body>
+  <main>
+    <h1>Search results</h1>
+    <p class="text-sm">1,234 results</p>
+
+    <!-- Result 1: a complete card. -->
+    <div class="flex pt-3 border-b border-gray-100 js-aarecord-list-outer">
+      <div class="shrink-0">
+        <a id="list_cover_aarecord_id_1" class="block" href="/md5/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">
+          <img src="/covers/aa/aa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg" alt="Cover">
+        </a>
+      </div>
+      <div class="grow">
+        <a class="js-vim-focus custom-a block" href="/md5/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">We Have Never Been Modern</a>
+        <div class="text-gray-800 text-sm leading-[1.2]">
+          <a href="/search?q=bruno+latour" class="text-gray-800">
+            <span class="mdi--user-edit mdi"></span>Bruno Latour
+          </a>
+        </div>
+        <div class="font-semibold text-sm leading-[1.2] text-gray-600">English [en] · PDF · 12.4MB · 1993 · 📘 Book (non-fiction)</div>
+      </div>
+    </div>
+
+    <!-- Result 2: EPUB, no cover slot, author via a search link. -->
+    <div class="flex pt-3 border-b border-gray-100">
+      <div class="grow">
+        <a class="js-vim-focus custom-a block" href="/md5/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">Laboratory Life: The Construction of Scientific Facts</a>
+        <div>
+          <a href="/search?q=latour+woolgarlink">Bruno Latour &amp; Steve Woolgar</a>
+        </div>
+        <div class="font-semibold text-sm leading-[1.2]">English · EPUB · 2.1MB · 1986</div>
+      </div>
+    </div>
+
+    <!-- Result 3: the same MD5 again. It must not become a second row. -->
+    <div class="flex pt-3">
+      <div class="grow">
+        <a class="js-vim-focus custom-a block" href="/md5/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">We Have Never Been Modern (duplicate)</a>
+        <div class="font-semibold text-sm leading-[1.2]">English · PDF · 12.4MB · 1993</div>
+      </div>
+    </div>
+
+    <!-- A record whose href is not a hash: it must be skipped, not guessed at. -->
+    <div class="flex pt-3">
+      <div class="grow">
+        <a class="js-vim-focus custom-a block" href="/md5/not-a-hash">Something malformed</a>
+        <div class="font-semibold text-sm leading-[1.2]">English · PDF · 1.0MB · 2001</div>
+      </div>
+    </div>
+
+    <!-- An unrelated link: never a result. -->
+    <a href="/search?q=latour">Search again</a>
+  </main>
+</body>
+</html>

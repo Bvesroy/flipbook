@@ -157,7 +157,16 @@ async function listLocalFolder(folder) {
     for (const entry of entries) {
       if (SKIP_NAMES.has(entry.name)) continue;
       const full = path.join(target, entry.name);
-      if (entry.isDirectory()) {
+      let isDir = entry.isDirectory();
+      let isFil = entry.isFile();
+      if (!isDir && !isFil && entry.isSymbolicLink()) {
+        try {
+          const st = await fs.promises.stat(full);
+          isDir = st.isDirectory();
+          isFil = st.isFile();
+        } catch (_) {}
+      }
+      if (isDir) {
         if (hidden(entry.name)) continue;
         folders.push({
           type: 'folder',
@@ -169,7 +178,7 @@ async function listLocalFolder(folder) {
         });
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (!isFil) continue;
       if (hidden(entry.name)) continue;
       let bytes = null;
       try {
@@ -205,6 +214,59 @@ async function listLocalFolder(folder) {
   }
 }
 
+// ------------------------------ cloud listings -----------------------------
+
+// Reading a Drive folder costs a 500 KB page fetch, measured at 1.8-3 s. A
+// folder is opened repeatedly (in, out, back in), so the last listing is kept
+// and returned immediately; a stale one is served while a refresh runs behind
+// it. The cache is keyed by provider id and bounded, and it is deliberately
+// bypassed whenever a caller injects its own lister (that is a test or an
+// in-process caller describing a listing, not the network).
+const LISTING_TTL_MS = 5 * 60 * 1000;
+const LISTING_CACHE_MAX = 200;
+const cloudListings = new Map();   // key -> { at, listing }
+const listingRefreshes = new Map(); // key -> Promise<listing|null>
+
+function listingKey(folder) {
+  return `${folder.provider}:${folder.remote_id}`;
+}
+
+function readListing(folder) {
+  const hit = cloudListings.get(listingKey(folder));
+  if (!hit) return null;
+  // Keep the freshest entry at the end so eviction drops the coldest one.
+  cloudListings.delete(listingKey(folder));
+  cloudListings.set(listingKey(folder), hit);
+  return hit;
+}
+
+function writeListing(folder, listing) {
+  const key = listingKey(folder);
+  cloudListings.delete(key);
+  cloudListings.set(key, { at: Date.now(), listing });
+  while (cloudListings.size > LISTING_CACHE_MAX) {
+    cloudListings.delete(cloudListings.keys().next().value);
+  }
+}
+
+/** Forget a folder's cached listing, e.g. after it is removed from the library. */
+function forgetListing(folder) {
+  if (!folder || !folder.provider) return;
+  cloudListings.delete(listingKey(folder));
+  listingRefreshes.delete(listingKey(folder));
+}
+
+/** Re-read a folder once, sharing the work between simultaneous callers. */
+function refreshListing(folder, deps) {
+  const key = listingKey(folder);
+  if (listingRefreshes.has(key)) return listingRefreshes.get(key);
+  const run = listCloudFolder(folder, { ...deps, refresh: true })
+    .catch(() => null)
+    .finally(() => listingRefreshes.delete(key));
+  listingRefreshes.set(key, run);
+  return run;
+}
+
 /**
  * List a cloud folder's children through the provider's own listing.
  *
@@ -213,7 +275,7 @@ async function listLocalFolder(folder) {
  * themselves folders come back with `type: 'folder'`, so navigation into a
  * subfolder is real navigation, not a fabricated expansion.
  */
-async function listCloudFolder(folder, { listDriveFolder } = {}) {
+async function listCloudFolder(folder, { listDriveFolder, driveFolderInfo, refresh = false } = {}) {
   if (!folder || !folder.provider || !folder.remote_id) {
     return { state: 'error', message: 'This cloud folder has no provider id.', folders: [], files: [] };
   }
@@ -225,41 +287,81 @@ async function listCloudFolder(folder, { listDriveFolder } = {}) {
       files: []
     };
   }
-  const lister = listDriveFolder || require('./stream').listDriveFolder;
+
+  // An injected lister describes a listing directly; caching it would make one
+  // caller's answer leak into the next.
+  const injected = typeof listDriveFolder === 'function' || typeof driveFolderInfo === 'function';
+  if (!injected && !refresh) {
+    const hit = readListing(folder);
+    if (hit) {
+      const stale = Date.now() - hit.at > LISTING_TTL_MS;
+      return {
+        ...hit.listing,
+        cached: true,
+        stale,
+        listedAt: new Date(hit.at).toISOString(),
+        // The caller can hand this to the renderer when it lands; a folder view
+        // paints the cached listing first and patches itself when this resolves.
+        refresh: refreshListing(folder, {})
+      };
+    }
+  }
+  const stream = require('./stream');
+  // An injected lister wins so callers and tests can describe a listing
+  // without a network; otherwise read the page once for both its real title
+  // and its children.
+  const readInfo = driveFolderInfo || (listDriveFolder ? null : stream.driveFolderInfo);
   try {
-    const entries = await lister(folder.remote_id, { includeFolders: true });
+    let title = null;
+    let entries;
+    if (typeof readInfo === 'function') {
+      const info = await readInfo(folder.remote_id, { includeFolders: true });
+      title = (info && info.title) || null;
+      entries = (info && info.entries) || [];
+    } else {
+      const lister = listDriveFolder || stream.listDriveFolder;
+      entries = await lister(folder.remote_id, { includeFolders: true });
+    }
+    // A folder is never its own child: an entry carrying the id being listed
+    // would render as a subfolder that reopens the same folder forever.
+    entries = (entries || []).filter((e) => e && e.id && e.id !== folder.remote_id);
     const folders = entries
       .filter((e) => e.isFolder)
       .map((e) => ({
         type: 'folder',
-        name: e.name || 'Untitled folder',
+        name: String(e.name || 'Untitled folder').trim() || 'Untitled folder',
         provider: 'gdrive',
         remoteId: e.id,
         path: null
       }));
     const files = entries
       .filter((e) => !e.isFolder)
-      .map((e) => ({
-        type: 'file',
-        name: e.name || `drive-${String(e.id).slice(0, 8)}.pdf`,
-        provider: 'gdrive',
-        remoteId: e.id,
-        url: `https://drive.google.com/uc?export=download&id=${e.id}&confirm=t`,
-        sizeBytes: null,
-        readable: !e.name || /\.pdf$/i.test(e.name),
-        image: false,
-        ext: e.name ? path.extname(e.name).toLowerCase() : '.pdf'
-      }));
-    return {
+      .map((e) => {
+        const name = String(e.name || `drive-${String(e.id).slice(0, 8)}.pdf`).trim();
+        return {
+          type: 'file',
+          name,
+          provider: 'gdrive',
+          remoteId: e.id,
+          url: `https://drive.google.com/uc?export=download&id=${e.id}&confirm=t`,
+          sizeBytes: null,
+          readable: /\.pdf$/i.test(name),
+          image: false,
+          ext: path.extname(name).toLowerCase() || '.pdf'
+        };
+      });
+    const listing = {
       state: 'ok',
       message: null,
       provider: 'gdrive',
       remoteId: folder.remote_id,
-      name: folder.name,
+      name: title || folder.name,
       folders,
       files,
       empty: folders.length === 0 && files.length === 0
     };
+    if (!injected) writeListing(folder, listing);
+    return listing;
   } catch (err) {
     return { state: 'error', message: err.message, folders: [], files: [] };
   }
@@ -377,6 +479,7 @@ async function resolveChildFolder(rootFolder, childInfo, deps = {}) {
 
 module.exports = {
   resolveFolder,
+  forgetListing,
   resolveChildFolder,
   listLocalFolder,
   listCloudFolder,

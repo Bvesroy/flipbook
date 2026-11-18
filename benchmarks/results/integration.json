@@ -1,0 +1,398 @@
+{
+  "generatedAt": "2026-11-17T17:22:26.197Z",
+  "electron": "31.7.7",
+  "platform": "darwin arm64",
+  "checks": [
+    {
+      "name": "one shared scheduler with all five lanes",
+      "ok": true,
+      "detail": "render,network,disk,cpu,db"
+    },
+    {
+      "name": "scheduler admitted and completed work",
+      "ok": true,
+      "detail": "{\"admitted\":6,\"started\":6,\"completed\":6,\"failed\":0,\"cancelled\":0,\"dropped\":0,\"deduped\":0,\"timeouts\":0}"
+    },
+    {
+      "name": "library IPC handlers are instrumented",
+      "ok": true,
+      "detail": "ipc:library:home"
+    },
+    {
+      "name": "startup marks recorded on the real boot path",
+      "ok": true,
+      "detail": "startup:process=0.014 startup:ready=47.551 startup:ipc-registered=53.275 startup:window-ready=216.398"
+    },
+    {
+      "name": "memory budget sampled and stayed under its ceiling",
+      "ok": true,
+      "detail": "{\"level\":\"normal\",\"budgetMb\":1024}"
+    },
+    {
+      "name": "renderer mounted thumbnails",
+      "ok": true,
+      "detail": "{\"mounts\":12,\"requests\":6,\"ready\":9}"
+    },
+    {
+      "name": "thumbnail requests were served",
+      "ok": true,
+      "detail": "ready=9 memoryPaints=6 of 6 requests"
+    },
+    {
+      "name": "no renderer errors",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "scheduler": {
+    "queued": 0,
+    "active": 0,
+    "paused": false,
+    "network": {
+      "online": true,
+      "degraded": false,
+      "failures": 0,
+      "successes": 0,
+      "lastErrorAt": 0
+    },
+    "memoryLevel": "normal",
+    "lanes": {
+      "render": {
+        "active": 0,
+        "limit": 2,
+        "effectiveLimit": 2,
+        "avgMs": 82.3
+      },
+      "network": {
+        "active": 0,
+        "limit": 4,
+        "effectiveLimit": 4,
+        "avgMs": null
+      },
+      "disk": {
+        "active": 0,
+        "limit": 4,
+        "effectiveLimit": 4,
+        "avgMs": null
+      },
+      "cpu": {
+        "active": 0,
+        "limit": 2,
+        "effectiveLimit": 2,
+        "avgMs": null
+      },
+      "db": {
+        "active": 0,
+        "limit": 1,
+        "effectiveLimit": 1,
+        "avgMs": null
+      }
+    },
+    "byPriority": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 0,
+      "P3": 0
+    },
+    "counters": {
+      "admitted": 6,
+      "started": 6,
+      "completed": 6,
+      "failed": 0,
+      "cancelled": 0,
+      "dropped": 0,
+      "deduped": 0,
+      "timeouts": 0
+    },
+    "maxQueueDepth": 4000,
+    "memory": {
+      "level": "normal",
+      "budgetMb": 1024,
+      "sample": {
+        "rssMb": 259.1,
+        "heapMb": 33.2,
+        "externalMb": 42.9,
+        "budgetMb": 1024,
+        "ratio": 0.253,
+        "peakRssMb": 259.2,
+        "trackedBytes": 0,
+        "level": "normal"
+      },
+      "caches": [
+        {
+          "entries": 12,
+          "bytes": 132955,
+          "maxBytes": 50331648,
+          "hits": 6,
+          "misses": 6,
+          "sets": 12,
+          "evictions": 0,
+          "hitRate": 0.5,
+          "name": "thumbnail-l1"
+        }
+      ],
+      "trackedBytes": 0
+    }
+  },
+  "memory": {
+    "level": "normal",
+    "budgetMb": 1024,
+    "sample": {
+      "rssMb": 259.1,
+      "heapMb": 33.2,
+      "externalMb": 42.9,
+      "budgetMb": 1024,
+      "ratio": 0.253,
+      "peakRssMb": 259.2,
+      "trackedBytes": 0,
+      "level": "normal"
+    },
+    "caches": [
+      {
+        "entries": 12,
+        "bytes": 132955,
+        "maxBytes": 50331648,
+        "hits": 6,
+        "misses": 6,
+        "sets": 12,
+        "evictions": 0,
+        "hitRate": 0.5,
+        "name": "thumbnail-l1"
+      }
+    ],
+    "trackedBytes": 0
+  },
+  "thumbnails": {
+    "mounts": 12,
+    "requests": 6,
+    "batchCalls": 1,
+    "memoryPaints": 6,
+    "ready": 9,
+    "failed": 0,
+    "cancelled": 0,
+    "paintSamples": [
+      243.19999999925494,
+      243,
+      292.80000000074506,
+      309.5,
+      326.0999999977648,
+      326.30000000074506,
+      326.19999999925494,
+      326.19999999925494,
+      326.19999999925494,
+      24.899999998509884,
+      24.699999999254942,
+      24.599999997764826,
+      24.599999997764826,
+      24.5,
+      24.399999998509884
+    ],
+    "known": 6,
+    "waiting": 0,
+    "paint": {
+      "n": 15,
+      "p50": 243,
+      "p95": 326,
+      "p99": 326
+    }
+  },
+  "engine": {
+    "counters": {
+      "requests": 6,
+      "memoryHits": 0,
+      "diskHits": 0,
+      "cloudHits": 0,
+      "cloudBackoffs": 0,
+      "renders": 6,
+      "renderFailures": 0,
+      "cloudSkips": 0,
+      "invalidations": 0,
+      "warmupRenders": 0,
+      "cloudBudgetUsed": 0,
+      "cloudBudgetMax": 250
+    },
+    "memory": {
+      "entries": 12,
+      "bytes": 132955,
+      "maxBytes": 50331648,
+      "hits": 6,
+      "misses": 6,
+      "sets": 12,
+      "evictions": 0,
+      "hitRate": 0.5,
+      "name": "thumbnail-l1"
+    },
+    "disk": {
+      "dir": "/var/folders/_5/qk9tkd653n9dnvt9mbvf3r500000gn/T/flipbook-integration-2wf2lt/thumbnails/local",
+      "hits": 0,
+      "misses": 6,
+      "writes": 12,
+      "corrupt": 0,
+      "evictions": 0,
+      "writeErrors": 0,
+      "bytes": 135697,
+      "files": 18,
+      "entries": 6,
+      "newest": 1794936140487.079,
+      "oldest": 1794936140326.1753
+    },
+    "cloudDisk": {
+      "dir": "/var/folders/_5/qk9tkd653n9dnvt9mbvf3r500000gn/T/flipbook-integration-2wf2lt/thumbnails/cloud",
+      "hits": 0,
+      "misses": 0,
+      "writes": 0,
+      "corrupt": 0,
+      "evictions": 0,
+      "writeErrors": 0,
+      "bytes": 0,
+      "files": 0,
+      "entries": 0,
+      "newest": null,
+      "oldest": null
+    },
+    "cloud": {
+      "dir": "/var/folders/_5/qk9tkd653n9dnvt9mbvf3r500000gn/T/flipbook-integration-2wf2lt/thumbnails/cloud",
+      "entries": 0,
+      "withValidator": 0,
+      "ttlMs": 604800000
+    },
+    "cloudFailures": 0,
+    "scheduler": {
+      "queued": 0,
+      "active": 0,
+      "paused": false,
+      "network": {
+        "online": true,
+        "degraded": false,
+        "failures": 0,
+        "successes": 0,
+        "lastErrorAt": 0
+      },
+      "memoryLevel": "normal",
+      "lanes": {
+        "render": {
+          "active": 0,
+          "limit": 2,
+          "effectiveLimit": 2,
+          "avgMs": 82.3
+        },
+        "network": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": null
+        },
+        "disk": {
+          "active": 0,
+          "limit": 4,
+          "effectiveLimit": 4,
+          "avgMs": null
+        },
+        "cpu": {
+          "active": 0,
+          "limit": 2,
+          "effectiveLimit": 2,
+          "avgMs": null
+        },
+        "db": {
+          "active": 0,
+          "limit": 1,
+          "effectiveLimit": 1,
+          "avgMs": null
+        }
+      },
+      "byPriority": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0
+      },
+      "counters": {
+        "submitted": 6,
+        "cancelled": 0,
+        "deduped": 0,
+        "failed": 0,
+        "completed": 6,
+        "admitted": 6,
+        "started": 6,
+        "dropped": 0,
+        "timeouts": 0
+      },
+      "maxQueueDepth": 4000,
+      "groups": 0
+    },
+    "latency": {
+      "render.total": {
+        "n": 6,
+        "p50": 56.34,
+        "p95": 110.79,
+        "p99": 110.79,
+        "mean": 72.58,
+        "max": 110.79
+      },
+      "render.open": {
+        "n": 6,
+        "p50": 7.07,
+        "p95": 65.91,
+        "p99": 65.91,
+        "mean": 17.43,
+        "max": 65.91
+      },
+      "render.draw": {
+        "n": 6,
+        "p50": 31.98,
+        "p95": 88.98,
+        "p99": 88.98,
+        "mean": 43.75,
+        "max": 88.98
+      },
+      "render.encode": {
+        "n": 6,
+        "p50": 0.86,
+        "p95": 1.02,
+        "p99": 1.02,
+        "mean": 0.75,
+        "max": 1.02
+      },
+      "total.render": {
+        "n": 6,
+        "p50": 204.92,
+        "p95": 254.12,
+        "p99": 254.12,
+        "mean": 188.31,
+        "max": 254.12
+      }
+    }
+  },
+  "libraryTimings": {
+    "ipc:library:home": {
+      "n": 2,
+      "min": 0.207,
+      "p50": 0.207,
+      "p95": null,
+      "p99": null,
+      "max": 0.356,
+      "mean": 0.282,
+      "total": 0.563
+    }
+  },
+  "counters": {
+    "library:home:calls": 2,
+    "ipc:library:home:ok": 2,
+    "scheduler:started:P0": 6,
+    "scheduler:completed:P0": 6
+  },
+  "marks": {
+    "startup:process": 0.014,
+    "startup:ready": 47.551,
+    "startup:ipc-registered": 53.275,
+    "startup:window-ready": 216.398
+  },
+  "summary": {
+    "library:home:calls": 2,
+    "ipc:library:home:ok": 2,
+    "scheduler:started:P0": 6,
+    "scheduler:completed:P0": 6
+  },
+  "errors": []
+}

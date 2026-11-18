@@ -126,6 +126,20 @@ async function run() {
       await shot(`${theme}-06-inspector`);
     }
 
+    if (want('finder')) {
+      await js(`
+        window.Store.navigate('finder');
+        await window.Library.refresh();
+        return true;
+      `);
+      await wait(1200);
+      await shot(`${theme}-11-finder`);
+      await js(`window.Settings.open('finder'); return true;`);
+      await wait(700);
+      await shot(`${theme}-12-finder-settings`);
+      await js(`window.Settings.close(); return true;`);
+    }
+
     if (want('empty')) {
       await js(`
         window.Store.closeInspector();

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Flipbook app icon">
+  <rect width="128" height="128" rx="28" fill="#f4ecd8"/>
+
+  <!-- two open pages meeting at a spine -->
+  <path d="M22 40 Q46 33 62 41 L62 92 Q46 84 22 91 Z" fill="#fdfcfa" stroke="#c9bda3" stroke-width="1.5"/>
+  <path d="M106 40 Q82 33 66 41 L66 92 Q82 84 106 91 Z" fill="#fdfcfa" stroke="#c9bda3" stroke-width="1.5"/>
+  <path d="M64 40 L64 92" stroke="#a8977a" stroke-width="1.6"/>
+
+  <!-- text rules on the pages, darker on the reading side -->
+  <g stroke="#cfc4ae" stroke-width="2" stroke-linecap="round">
+    <line x1="30" y1="52" x2="55" y2="49"/>
+    <line x1="30" y1="61" x2="55" y2="58"/>
+    <line x1="30" y1="70" x2="55" y2="67"/>
+    <line x1="30" y1="79" x2="48" y2="76"/>
+  </g>
+  <g stroke="#1c1a18" stroke-width="2" stroke-linecap="round" opacity="0.72">
+    <line x1="73" y1="49" x2="98" y2="52"/>
+    <line x1="73" y1="58" x2="98" y2="61"/>
+    <line x1="73" y1="67" x2="98" y2="70"/>
+    <line x1="73" y1="76" x2="88" y2="78"/>
+  </g>
+
+  <!-- page turn lifting off the right half -->
+  <path d="M66 41 Q88 30 106 40 L106 52 Q86 44 66 53 Z" fill="#ffffff" stroke="#c9bda3" stroke-width="1.2"/>
+  <path d="M64 41 Q86 28 107 39" fill="none" stroke="#0a84ff" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

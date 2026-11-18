@@ -109,6 +109,29 @@
     return card;
   }
 
+  /**
+   * Ask the shared thumbnail loader for a file that is not a library row.
+   * The glyph underneath stays visible until the real page is ready.
+   */
+  function mountFileThumbnail(host, item, variant) {
+    if (!window.Thumbnails) {
+      if (item.image) {
+        const img = document.createElement('img');
+        img.src = 'file://' + item.path.split('/').map(encodeURIComponent).join('/');
+        img.alt = '';
+        host.appendChild(img);
+      }
+      return null;
+    }
+    return window.Thumbnails.mount(host, {
+      filePath: item.path || undefined,
+      url: item.path ? undefined : (item.url || undefined),
+      remoteId: item.remoteId || undefined,
+      variant,
+      alt: ''
+    });
+  }
+
   /** One file inside a folder. Readable files open; the rest say why not. */
   function fileCard(item, onOpen) {
     const isOnline = window.StatusIndicator ? window.StatusIndicator.isOnlineOnly(item) : false;
@@ -136,6 +159,15 @@
         art.appendChild(fileGlyph({ size: 26 }));
       });
       art.appendChild(img);
+    } else if (item.readable && (item.ext === '.pdf' || (item.name && item.name.toLowerCase().endsWith('.pdf')))) {
+      // Documents inside a folder are not library rows, so they are addressed
+      // by path. The placeholder below stays until a real first page arrives.
+      const ext = document.createElement('span');
+      ext.className = 'filecard__ext';
+      ext.textContent = 'PDF';
+      art.appendChild(fileGlyph({ size: 30 }));
+      art.appendChild(ext);
+      mountFileThumbnail(art, item, 'grid');
     } else {
       art.appendChild(fileGlyph({ size: 30 }));
       const ext = document.createElement('span');
@@ -204,6 +236,10 @@
     const glyph = document.createElement('span');
     glyph.className = 'filerow__glyph';
     glyph.appendChild(fileGlyph({ size: 15 }));
+
+    if (item.readable && (item.ext === '.pdf' || (item.name && item.name.toLowerCase().endsWith('.pdf')))) {
+      mountFileThumbnail(glyph, item, 'list');
+    }
     const name = document.createElement('span');
     name.className = 'filerow__name';
     if (window.StatusIndicator) {
@@ -347,6 +383,59 @@
 
   // -------------------------------- render --------------------------------
 
+  function sortFolderItems(items, sortKey, order) {
+    const isAsc = String(order).toLowerCase() === 'asc';
+    const dir = isAsc ? 1 : -1;
+    return [...items].sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case 'title':
+        case 'name':
+        case 'author':
+          cmp = (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base', numeric: true });
+          break;
+        case 'modified_at':
+        case 'modified': {
+          const ma = a.mtimeMs || (a.mtime ? new Date(a.mtime).getTime() : 0);
+          const mb = b.mtimeMs || (b.mtime ? new Date(b.mtime).getTime() : 0);
+          cmp = ma - mb;
+          break;
+        }
+        case 'size_bytes':
+        case 'size': {
+          const sa = a.sizeBytes ?? a.size ?? 0;
+          const sb = b.sizeBytes ?? b.size ?? 0;
+          cmp = sa - sb;
+          break;
+        }
+        case 'format':
+        case 'file_type': {
+          const extA = (a.name || '').split('.').pop().toLowerCase();
+          const extB = (b.name || '').split('.').pop().toLowerCase();
+          cmp = extA.localeCompare(extB);
+          if (cmp === 0) cmp = (a.name || '').localeCompare(b.name || '', undefined, { numeric: true });
+          break;
+        }
+        case 'last_opened_at':
+        case 'recent': {
+          const la = a.lastOpenedAt ? new Date(a.lastOpenedAt).getTime() : (a.mtimeMs || 0);
+          const lb = b.lastOpenedAt ? new Date(b.lastOpenedAt).getTime() : (b.mtimeMs || 0);
+          cmp = la - lb;
+          break;
+        }
+        case 'created_at':
+        case 'date_added':
+        default: {
+          const ca = a.birthtimeMs || a.mtimeMs || 0;
+          const cb = b.birthtimeMs || b.mtimeMs || 0;
+          cmp = ca - cb;
+          break;
+        }
+      }
+      return cmp * dir;
+    });
+  }
+
   /**
    * Render a folder listing into the content area.
    *
@@ -375,8 +464,14 @@
     }
 
     const layout = window.Store.state.layout;
-    const folders = listing.folders || [];
-    const files = (listing.files || []).filter((f) => f.readable || f.image || layout !== 'compact');
+    const sortKey = window.Store.state.sort;
+    const sortOrder = window.Store.state.sortOrder;
+
+    const rawFolders = listing.folders || [];
+    const rawFiles = (listing.files || []).filter((f) => f.readable || f.image || layout !== 'compact');
+
+    const folders = sortFolderItems(rawFolders, sortKey === 'format' ? 'name' : sortKey, sortOrder);
+    const files = sortFolderItems(rawFiles, sortKey, sortOrder);
 
     if (layout === 'list' || layout === 'detail') {
       const list = document.createElement('div');
@@ -609,8 +704,11 @@
     try {
       const res = await window.flipbook.folders.importContents(folder.id, { recursive: true });
       const ok = res.imported.length;
+      const reasons = Array.isArray(res.errors) ? res.errors.filter((entry) => entry && entry.message) : [];
       if (ok) toast(`Imported ${plural(ok, 'book')}`);
-      if (res.failed) toast(`${res.failed} file(s) could not be imported`, { kind: 'error' });
+      if (res.failed) {
+        toast(`${res.failed} file(s) could not be imported${reasons.length ? `: ${reasons[0].message}` : ''}`, { kind: 'error' });
+      }
       if (!ok && !res.failed) toast('Nothing in that folder to import');
       await window.Library.refresh();
     } catch (err) {
@@ -721,6 +819,8 @@
 
   /** Repaint the folder view, keeping handlers wired to the current state. */
   function paint() {
+    // A folder navigation supersedes the previous listing's pending previews.
+    if (window.Thumbnails && window.Thumbnails.beginView) window.Thumbnails.beginView();
     const s = window.Store.state;
     if (s.view !== 'folder' || !s.folderListing) return;
     // The toolbar title, subtitle and history arrows describe this listing, so
@@ -764,6 +864,31 @@
     } catch (err) {
       toast('Could not reconnect that folder: ' + err.message, { kind: 'error' });
     }
+  }
+
+  // A folder painted from the listing cache is refreshed in the background. When
+  // the fresh listing lands it is patched in, but only if the contents actually
+  // changed: a redundant repaint would throw away the user's scroll position.
+  function listingSignature(listing) {
+    if (!listing) return '';
+    const folders = (listing.folders || []).map((f) => f.name).join('|');
+    const files = (listing.files || []).map((f) => f.name).join('|');
+    return `${folders}::${files}`;
+  }
+
+  if (window.flipbook && window.flipbook.folders && window.flipbook.folders.onListing) {
+    window.flipbook.folders.onListing((payload) => {
+      if (!payload || !payload.listing) return;
+      const s = window.Store.state;
+      if (s.view !== 'folder') return;
+      const current = s.folderListing || {};
+      const sameFolder = (current.remoteId && payload.remoteId && current.remoteId === payload.remoteId)
+        || (payload.id != null && s.folderId === payload.id);
+      if (!sameFolder) return;
+      if (listingSignature(current) === listingSignature(payload.listing)) return;
+      window.Store.enterFolder({ ...payload.listing, folderId: payload.id });
+      paint();
+    });
   }
 
   window.FolderView = {

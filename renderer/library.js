@@ -27,6 +27,41 @@
   const isCloudBook = (book) => !!book && ((book.origin || book.source) === 'remote');
 
   /** local | remote | offline | unavailable */
+  // Above this many books the grid is windowed: the DOM only holds the rows the
+  // reader can see plus a little overscan. Below it the plain build is cheaper
+  // than the bookkeeping, so small libraries behave exactly as they always did.
+  const VIRTUAL_THRESHOLD = 80;
+  let virtualWindow = null;
+
+  /**
+   * Release the thumbnail state of every cover inside `root`.
+   *
+   * The thumbnail loader keeps an IntersectionObserver on each cover it mounts,
+   * and an observed target is held strongly until it is unobserved. Rebuilding a
+   * view without telling the loader would therefore keep every cover the user
+   * ever scrolled past alive in Blink's heap — invisible to the JS heap counter,
+   * which is exactly the kind of leak that only shows up after a long session.
+   */
+  function releaseThumbs(root) {
+    if (!root || !root.querySelectorAll) return;
+    for (const host of root.querySelectorAll('.thumb')) {
+      const state = host.__thumbState;
+      if (state && typeof state.destroy === 'function') {
+        try {
+          state.destroy();
+        } catch (_) {}
+      }
+    }
+  }
+
+  function destroyVirtual() {
+    if (!virtualWindow) return;
+    try {
+      virtualWindow.destroy();
+    } catch (_) {}
+    virtualWindow = null;
+  }
+
   function stateOf(book) {
     if (!book) return 'unavailable';
     if (isCloudBook(book)) {
@@ -118,21 +153,11 @@
     const wrap = document.createElement('div');
     wrap.className = 'book__cover';
 
-    const hasArt = book.cover_path;
-    if (hasArt) {
-      const img = document.createElement('img');
-      img.src = fileUrl(book.cover_path);
-      img.alt = '';
-      img.decoding = 'async';
-      if (lazy) img.loading = 'lazy';
-      img.addEventListener('error', () => {
-        img.remove();
-        wrap.appendChild(fallbackCover(book));
-      });
-      wrap.appendChild(img);
-    } else {
-      wrap.appendChild(fallbackCover(book));
-    }
+    // The plate is the placeholder, not a fallback: it holds the shape while
+    // the real first page is fetched, and stays if the document cannot be
+    // read at all.
+    wrap.appendChild(fallbackCover(book));
+    mountThumbnail(wrap, book, 'grid');
 
     if (book.source === 'remote' || book.origin === 'remote') {
       const offlineState = stateOf(book) === 'offline' ? 'offline' : 'online';
@@ -172,6 +197,48 @@
       wrap.appendChild(bar);
     }
     return wrap;
+  }
+
+  /**
+   * Hand a cover over to the shared thumbnail loader.
+   *
+   * Every layout goes through here, so there is one place that decides what a
+   * cover is and one cache that answers it. A library row is addressed by id;
+   * a file that is not in the library (a folder browse) by path.
+   */
+  function mountThumbnail(host, book, variant) {
+    if (!window.Thumbnails) {
+      // The loader is always present in the packaged app. If it is not, show
+      // whatever artwork already exists rather than nothing.
+      if (book.cover_path) {
+        const img = document.createElement('img');
+        img.src = fileUrl(book.cover_path);
+        img.alt = '';
+        img.loading = 'lazy';
+        host.appendChild(img);
+      }
+      return null;
+    }
+    return window.Thumbnails.mount(host, {
+      bookId: book.id != null ? book.id : undefined,
+      filePath: book.id == null ? book.path : undefined,
+      url: book.id == null ? (book.remote_url || undefined) : undefined,
+      remoteId: book.remote_id || undefined,
+      variant,
+      alt: '',
+      // The library payload carries the URL for any cover already on disk, so
+      // the first paint does not wait for a request/response.
+      preload: book.thumb_url
+        ? {
+            url: book.thumb_url,
+            variant: book.thumb_variant || variant,
+            width: book.thumb_width || null,
+            height: book.thumb_height || null,
+            aspectRatio: book.thumb_aspect || null,
+            fallback: Boolean(book.thumb_fallback)
+          }
+        : null
+    });
   }
 
   function fallbackCover(book) {
@@ -242,7 +309,7 @@
     if (totals.books === 0 && folders.length === 0) {
       wrap.appendChild(
         emptyState({
-          icon: 'books',
+          icon: 'logo',
           title: 'Start your library',
           body: 'Drop PDFs anywhere in this window, or import them from Finder. Everything stays on this Mac.',
           actions: [
@@ -266,23 +333,32 @@
       wrap.appendChild(sec);
     }
 
+    function renderBookCollection(books, max) {
+      const { layout } = window.Store.state;
+      const slice = max ? books.slice(0, max) : books;
+      if (layout === 'list' || layout === 'detail') {
+        const list = document.createElement('div');
+        list.className = 'booklist' + (layout === 'detail' ? ' booklist--detail' : '');
+        for (const b of slice) list.appendChild(bookRow(b, { detail: layout === 'detail' }));
+        return list;
+      }
+      const grid = document.createElement('div');
+      grid.className = 'bookgrid' + (layout === 'compact' ? ' bookgrid--compact' : '');
+      for (const b of slice) grid.appendChild(bookCard(b, { compact: layout === 'compact' }));
+      return grid;
+    }
+
     // ---- recently added ----
     if (added.length) {
       const sec = section('Recently Added', null, { label: 'All books', onClick: () => window.Store.navigate('all') });
-      const grid = document.createElement('div');
-      grid.className = 'bookgrid';
-      for (const book of added.slice(0, 6)) grid.appendChild(bookCard(book));
-      sec.appendChild(grid);
+      sec.appendChild(renderBookCollection(added, 6));
       wrap.appendChild(sec);
     }
 
     // ---- favorites ----
     if (favorites.length) {
       const sec = section('Favorites', null, { label: 'See all', onClick: () => window.Store.navigate('favorites') });
-      const grid = document.createElement('div');
-      grid.className = 'bookgrid';
-      for (const book of favorites.slice(0, 6)) grid.appendChild(bookCard(book));
-      sec.appendChild(grid);
+      sec.appendChild(renderBookCollection(favorites, 6));
       wrap.appendChild(sec);
     }
 
@@ -378,13 +454,7 @@
 
     const cover = document.createElement('div');
     cover.className = 'continuecard__cover';
-    if (book.cover_path) {
-      const img = document.createElement('img');
-      img.src = fileUrl(book.cover_path);
-      img.alt = '';
-      img.loading = 'lazy';
-      cover.appendChild(img);
-    }
+    mountThumbnail(cover, book, 'grid');
 
     const body = document.createElement('div');
     body.className = 'continuecard__body';
@@ -460,6 +530,14 @@
       a.className = 'book__author';
       a.textContent = authorOf(book) || formatPages(book.page_count) || 'PDF';
       card.appendChild(a);
+
+      if (book.matchedFields && book.matchedFields.length > 0) {
+        const matchBadge = document.createElement('div');
+        matchBadge.className = 'book__matchbadge';
+        const topMatch = book.matchedFields[0];
+        matchBadge.textContent = topMatch.label || 'Match';
+        card.appendChild(matchBadge);
+      }
     }
 
     card.addEventListener('click', () => {
@@ -513,13 +591,7 @@
 
     const cover = document.createElement('div');
     cover.className = 'bookrow__cover';
-    if (book.cover_path) {
-      const img = document.createElement('img');
-      img.src = fileUrl(book.cover_path);
-      img.alt = '';
-      img.loading = 'lazy';
-      cover.appendChild(img);
-    }
+    mountThumbnail(cover, book, 'list');
 
     row.appendChild(cover);
 
@@ -540,9 +612,16 @@
       if (book.page_count) bits.push(formatPages(book.page_count));
       if (book.size_bytes) bits.push(formatBytes(book.size_bytes));
       if (book.last_opened_at) bits.push(`Opened ${formatDate(book.last_opened_at)}`);
+      if (book.matchedPage) bits.push(`Page ${book.matchedPage}`);
       sub.textContent = bits.join(' · ');
       main.appendChild(t);
       main.appendChild(sub);
+      if (book.snippet) {
+        const snipEl = document.createElement('div');
+        snipEl.className = 'bookrow__snippet';
+        snipEl.innerHTML = book.snippet;
+        main.appendChild(snipEl);
+      }
       const tag = fileTag(book);
       if (tag) main.appendChild(tag);
       row.appendChild(main);
@@ -710,7 +789,18 @@
     wrap.className = 'empty';
     const glyph = document.createElement('div');
     glyph.className = 'empty__glyph';
-    glyph.appendChild(window.Icons.icon(icon, { size: 20 }));
+    if (icon === 'logo') {
+      const img = document.createElement('img');
+      img.src = 'logo.svg';
+      img.alt = 'Flipbook Logo';
+      img.className = 'empty__logo';
+      img.width = 44;
+      img.height = 44;
+      img.draggable = false;
+      glyph.appendChild(img);
+    } else {
+      glyph.appendChild(window.Icons.icon(icon, { size: 20 }));
+    }
     const t = document.createElement('div');
     t.className = 'empty__title';
     t.textContent = title;
@@ -778,17 +868,30 @@
   }
 
   function renderGrid() {
-    const { books, query, filter } = window.Store.state;
+    const { books, query, filter, searchFilters } = window.Store.state;
+    const hasSearchFilters = searchFilters && Object.keys(searchFilters).length > 0;
     const filtered = window.Store.applyFilter(books);
 
     if (filtered.length === 0) {
-      if (query) {
+      if (query || hasSearchFilters) {
+        const filterNames = hasSearchFilters ? Object.entries(searchFilters).map(([k, v]) => `${k}: ${v}`).join(', ') : '';
+        const bodyText = query && hasSearchFilters
+          ? `Nothing matches query “${query}” with active filters (${filterNames}).`
+          : query
+          ? `Nothing in your library matches “${query}”.`
+          : `No documents match active filters (${filterNames}).`;
+
         content.replaceChildren(
           emptyState({
             icon: 'search',
-            title: 'No matches',
-            body: `Nothing in your library matches “${query}”.`,
-            actions: [{ label: 'Clear Search', onClick: () => window.Library.setQuery('') }]
+            title: 'No matches found',
+            body: bodyText,
+            actions: [
+              { label: 'Clear Search & Filters', onClick: () => {
+                window.Store.clearSearchFilters();
+                window.Library.setQuery('');
+              }}
+            ]
           })
         );
         return;
@@ -805,6 +908,26 @@
       return;
     }
 
+    releaseThumbs(content);
+    destroyVirtual();
+    const { layout } = window.Store.state;
+    if (filtered.length > VIRTUAL_THRESHOLD && window.Virtual) {
+      const handle = window.Virtual.render(content, {
+        items: filtered,
+        layout,
+        overscan: 3,
+        maxMounted: layout === 'list' || layout === 'detail' ? 800 : 600,
+        createItem: (book) => (layout === 'list' || layout === 'detail')
+          ? bookRow(book, { detail: layout === 'detail' })
+          : bookCard(book, { compact: layout === 'compact' }),
+        disposeItem: (el) => releaseThumbs(el)
+      });
+      if (handle) {
+        virtualWindow = handle;
+        syncSelection();
+        return;
+      }
+    }
     content.replaceChildren(booksForLayout(filtered));
   }
 
@@ -824,7 +947,14 @@
     let title = 'Home';
     let subtitle = '';
 
-    if (s.view === 'all') {
+    if (s.query || (s.searchFilters && Object.keys(s.searchFilters).length > 0)) {
+      title = s.query ? `Search: “${s.query}”` : 'Filtered Search';
+      const meta = s.searchResultsMeta;
+      const count = s.books ? s.books.length : 0;
+      const bits = [plural(count, 'result')];
+      if (meta && meta.tookMs != null) bits.push(`${meta.tookMs}ms`);
+      subtitle = bits.join(' · ');
+    } else if (s.view === 'all') {
       title = 'All Books';
       subtitle = s.books.length ? plural(s.books.length, 'book') : '';
     } else if (s.view === 'reading') {
@@ -837,6 +967,37 @@
       const col = s.collections.find((c) => c.id === s.collectionId);
       title = col ? col.name : 'Collection';
       subtitle = col ? plural(col.count, 'book') : '';
+    } else if (s.view === 'category') {
+      const pathNodes = s.categoryPath || [];
+      title = pathNodes.length ? pathNodes[pathNodes.length - 1].name : 'Category';
+      const pathTrail = pathNodes.map((n) => n.name).join(' › ');
+      const countStr = s.books ? plural(s.books.length, 'book') : '';
+      subtitle = pathTrail && pathNodes.length > 1 ? `${pathTrail} · ${countStr}` : countStr;
+    } else if (s.view === 'tag') {
+      title = s.tagName ? `#${s.tagName}` : 'Tag';
+      subtitle = s.books ? plural(s.books.length, 'book') : '';
+    } else if (s.view === 'finder') {
+      title = 'PDF Finder';
+      subtitle = 'Find and save open-access PDFs for your books';
+    } else if (s.view === 'archives') {
+      title = 'Archives';
+      subtitle = 'Folders created by AI organization';
+    } else if (s.view === 'research') {
+      const surface = s.researchView || 'discover';
+      const titles = {
+        discover: 'Research',
+        search: 'Search arXiv',
+        categories: 'Categories',
+        latest: 'Latest submissions',
+        popular: 'Popular this quarter',
+        saved: 'Saved Papers',
+        history: 'Reading History',
+        downloads: 'Downloads',
+        paper: 'Paper'
+      };
+      title = titles[surface] || 'Research';
+      subtitle = 'arXiv';
+      if (surface === 'paper' && s.researchId) subtitle = `arXiv:${s.researchId}`;
     } else if (s.view === 'folder') {
       const listing = s.folderListing;
       title = listing ? listing.name : 'Folder';
@@ -870,7 +1031,7 @@
     const fwd = document.getElementById('navForward');
     if (!bar) return;
     const s = window.Store.state;
-    const show = s.view === 'folder';
+    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder';
     bar.hidden = !show;
     if (!show) return;
     if (back) back.disabled = !window.Store.canGoBack();
@@ -879,6 +1040,11 @@
 
   function render() {
     const s = window.Store.state;
+    // A new paint of the library supersedes whatever the previous one was
+    // still fetching: those requests are cancelled rather than queued, and the
+    // covers that are about to disappear release their observers.
+    if (window.Thumbnails) window.Thumbnails.beginView();
+    releaseThumbs(content);
     updateChrome();
     syncNavBar();
     app.classList.toggle('sidebar-hidden', !s.sidebarVisible);
@@ -891,14 +1057,43 @@
         return;
       }
       content.replaceChildren(renderHome(s.home));
+    } else if (s.view === 'research') {
+      // The research surfaces repaint themselves: they own their own scroll
+      // position and their own loading states.
+      window.Research.paint();
+      return;
+    } else if (s.view === 'discovery') {
+      // Discovery owns its five surfaces, their caches and their loading states,
+      // for the same reason Research does.
+      if (window.Discovery) {
+        window.Discovery.paint(content, s.discoveryView);
+        void content.offsetWidth;
+        content.classList.add('is-entering');
+      }
+      return;
+    } else if (s.view === 'publication') {
+      // The lookup pane owns its own state as well: a repaint here means the
+      // view was re-entered, so the runtime status is refreshed behind it.
+      window.Publications.activate();
+      return;
     } else if (s.view === 'folder') {
       window.FolderView.paint();
       void content.offsetWidth;
       content.classList.add('is-entering');
       return;
+    } else if (s.view === 'archives') {
+      window.ArchivesView.paint();
+      void content.offsetWidth;
+      content.classList.add('is-entering');
+      return;
+    } else if (s.view === 'finder') {
+      // The finder owns its own panes, selection and batch state.
+      window.FinderView.paint();
+      return;
     } else {
       renderGrid();
     }
+    syncSelection();
     // Restart the entrance animation without a frame leak.
     void content.offsetWidth;
     content.classList.add('is-entering');

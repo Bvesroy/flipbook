@@ -1,0 +1,237 @@
+{
+  "label": "mid2",
+  "generatedAt": "2026-11-17T13:48:47.679Z",
+  "sizes": {
+    "500": {
+      "size": 500,
+      "seedMs": 117.99,
+      "ipcRegisterMs": 4.466,
+      "loadMs": 156.993,
+      "home": {
+        "n": 5,
+        "min": 33.137,
+        "p50": 33.299,
+        "p95": 33.467,
+        "p99": 33.467,
+        "max": 33.467,
+        "mean": 33.301,
+        "total": 166.503
+      },
+      "grid": {
+        "n": 5,
+        "min": 35.294,
+        "p50": 50.044,
+        "p95": 65.301,
+        "p99": 65.301,
+        "max": 65.301,
+        "mean": 49.947,
+        "total": 249.733
+      },
+      "domNodesGrid": 1250,
+      "list": {
+        "n": 5,
+        "min": 33.229,
+        "p50": 33.291,
+        "p95": 33.467,
+        "p99": 33.467,
+        "max": 33.467,
+        "mean": 33.319,
+        "total": 166.597
+      },
+      "domNodesList": 427,
+      "scrollList": {
+        "n": 89,
+        "min": 15.6,
+        "p50": 16.7,
+        "p95": 17.4,
+        "p99": 17.6,
+        "max": 17.6,
+        "mean": 16.665,
+        "total": 1483.2
+      },
+      "scrollGrid": {
+        "n": 89,
+        "min": 8.4,
+        "p50": 16.7,
+        "p95": 17.4,
+        "p99": 27.5,
+        "max": 27.5,
+        "mean": 16.665,
+        "total": 1483.2
+      },
+      "scrollGridLongFrames": 0,
+      "switching": {
+        "n": 3,
+        "min": 33.242,
+        "p50": 33.331,
+        "p95": 33.441,
+        "p99": 33.441,
+        "max": 33.441,
+        "mean": 33.338,
+        "total": 100.014
+      },
+      "rendererMemoryMb": 284.3,
+      "errors": [
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop completed with undelivered notifications."
+      ],
+      "totalMs": 4453.46
+    },
+    "2000": {
+      "size": 2000,
+      "seedMs": 737.265,
+      "ipcRegisterMs": 10.442,
+      "loadMs": 153.064,
+      "home": {
+        "n": 5,
+        "min": 33.204,
+        "p50": 33.285,
+        "p95": 33.472,
+        "p99": 33.472,
+        "max": 33.472,
+        "mean": 33.319,
+        "total": 166.596
+      },
+      "grid": {
+        "n": 5,
+        "min": 82.561,
+        "p50": 83.359,
+        "p95": 116.632,
+        "p99": 116.632,
+        "max": 116.632,
+        "mean": 90.007,
+        "total": 450.037
+      },
+      "domNodesGrid": 1250,
+      "list": {
+        "n": 5,
+        "min": 83.182,
+        "p50": 83.316,
+        "p95": 83.991,
+        "p99": 83.991,
+        "max": 83.991,
+        "mean": 83.452,
+        "total": 417.258
+      },
+      "domNodesList": 427,
+      "scrollList": {
+        "n": 89,
+        "min": 6.8,
+        "p50": 16.7,
+        "p95": 16.9,
+        "p99": 26.5,
+        "max": 26.5,
+        "mean": 16.658,
+        "total": 1482.6
+      },
+      "scrollGrid": {
+        "n": 89,
+        "min": 10.8,
+        "p50": 16.7,
+        "p95": 17.5,
+        "p99": 23.2,
+        "max": 23.2,
+        "mean": 16.667,
+        "total": 1483.4
+      },
+      "scrollGridLongFrames": 0,
+      "switching": {
+        "n": 3,
+        "min": 32.313,
+        "p50": 33.391,
+        "p95": 34.223,
+        "p99": 34.223,
+        "max": 34.223,
+        "mean": 33.309,
+        "total": 99.927
+      },
+      "rendererMemoryMb": 373.6,
+      "errors": [
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop completed with undelivered notifications."
+      ],
+      "totalMs": 5034.815
+    },
+    "5000": {
+      "size": 5000,
+      "seedMs": 3147.011,
+      "ipcRegisterMs": 23.217,
+      "loadMs": 154.409,
+      "home": {
+        "n": 5,
+        "min": 33.193,
+        "p50": 33.387,
+        "p95": 33.454,
+        "p99": 33.454,
+        "max": 33.454,
+        "mean": 33.354,
+        "total": 166.771
+      },
+      "grid": {
+        "n": 5,
+        "min": 156.038,
+        "p50": 164.815,
+        "p95": 207.467,
+        "p99": 207.467,
+        "max": 207.467,
+        "mean": 171.91,
+        "total": 859.55
+      },
+      "domNodesGrid": 1250,
+      "list": {
+        "n": 5,
+        "min": 149.299,
+        "p50": 149.875,
+        "p95": 150.942,
+        "p99": 150.942,
+        "max": 150.942,
+        "mean": 149.962,
+        "total": 749.808
+      },
+      "domNodesList": 427,
+      "scrollList": {
+        "n": 89,
+        "min": 10,
+        "p50": 16.7,
+        "p95": 17.5,
+        "p99": 26.7,
+        "max": 26.7,
+        "mean": 16.656,
+        "total": 1482.4
+      },
+      "scrollGrid": {
+        "n": 89,
+        "min": 14.5,
+        "p50": 16.7,
+        "p95": 20.7,
+        "p99": 31.8,
+        "max": 31.8,
+        "mean": 17.19,
+        "total": 1529.9
+      },
+      "scrollGridLongFrames": 0,
+      "switching": {
+        "n": 3,
+        "min": 30.409,
+        "p50": 33.139,
+        "p95": 33.334,
+        "p99": 33.334,
+        "max": 33.334,
+        "mean": 32.294,
+        "total": 96.882
+      },
+      "rendererMemoryMb": 798.4,
+      "errors": [
+        "ResizeObserver loop completed with undelivered notifications."
+      ],
+      "totalMs": 6070.764
+    }
+  },
+  "electron": "31.7.7",
+  "node": "20.18.0",
+  "platform": "darwin arm64"
+}

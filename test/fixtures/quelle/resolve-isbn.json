@@ -1,0 +1,43 @@
+{
+  "title": "Histoire des religions",
+  "authors": [
+    {
+      "name": "Henri-Charles Puech",
+      "orcid": null,
+      "affiliation": null
+    }
+  ],
+  "year": 1999,
+  "venue": null,
+  "publisher": "Gallimard",
+  "doi": null,
+  "arxiv_id": null,
+  "openalex_id": null,
+  "semantic_scholar_id": null,
+  "isbn_10": "2070407136",
+  "isbn_13": "9782070407132",
+  "edition": null,
+  "page_count": 752,
+  "kind": "book",
+  "subjects": [],
+  "abstract": null,
+  "citation_count": null,
+  "is_open_access": null,
+  "pdf_url": null,
+  "local_pdf_path": null,
+  "source_url": "https://openlibrary.org/books/OL12394232M",
+  "topics": [],
+  "journal_volume": null,
+  "journal_issue": null,
+  "page_range": null,
+  "resolved_from_chain": [
+    "open_library"
+  ],
+  "citation_key": "Puech1999",
+  "x_vcoeur": {
+    "citekey": "Puech1999",
+    "vault_id": null,
+    "vault_kind": "book",
+    "confidence": null
+  }
+}

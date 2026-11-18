@@ -59,7 +59,11 @@
     coverWrap.className = 'inspector__coverwrap';
     const cover = document.createElement('div');
     cover.className = 'inspector__cover';
-    if (book.cover_path) {
+    if (window.Library && window.Library.mountThumbnail) {
+      // The inspector wants the larger of the cached sizes: this cover is
+      // where a document is actually looked at, not scanned for.
+      window.Library.mountThumbnail(cover, book, 'large');
+    } else if (book.cover_path) {
       const img = document.createElement('img');
       img.src = fileUrl(book.cover_path);
       img.alt = '';
@@ -170,6 +174,137 @@
     for (const r of rows) details.appendChild(r);
     scroll.appendChild(details);
 
+    // ---- publication metadata ----
+    // Resolved from open sources by the Quelle engine. The section paints
+    // itself: it reads the stored record and fills in when the database
+    // answers, so the rest of the inspector never waits on a lookup.
+    if (window.Publications && window.Publications.inspectorSection) {
+      const pubSection = window.Publications.inspectorSection(book);
+      if (pubSection) scroll.appendChild(pubSection);
+    }
+
+    // ---- categories ----
+    const catSec = document.createElement('div');
+    catSec.className = 'inspector__section';
+    const catLabel = document.createElement('div');
+    catLabel.className = 'inspector__label';
+    catLabel.textContent = 'Categories';
+    catSec.appendChild(catLabel);
+    const catWrap = document.createElement('div');
+    catWrap.className = 'inspector__catwrap';
+    catSec.appendChild(catWrap);
+    scroll.appendChild(catSec);
+
+    window.flipbook.categories.bookCategories(book.id).then((cats) => {
+      catWrap.replaceChildren();
+      if (!cats || !cats.length) {
+        const noCat = document.createElement('span');
+        noCat.className = 'inspector__hint-inline';
+        noCat.textContent = 'None assigned';
+        catWrap.appendChild(noCat);
+      } else {
+        for (const c of cats) {
+          const pill = document.createElement('button');
+          pill.className = 'badge badge--cat';
+          pill.type = 'button';
+          pill.textContent = c.name;
+          pill.title = `View books in ${c.name}`;
+          pill.addEventListener('click', () => window.Organization.openCategory(c.id));
+          catWrap.appendChild(pill);
+        }
+      }
+    });
+
+    // ---- tags ----
+    const tagSec = document.createElement('div');
+    tagSec.className = 'inspector__section';
+    const tagLabel = document.createElement('div');
+    tagLabel.className = 'inspector__label';
+    tagLabel.textContent = 'Tags';
+    tagSec.appendChild(tagLabel);
+
+    const tagWrap = document.createElement('div');
+    tagWrap.className = 'inspector__tagwrap';
+    tagSec.appendChild(tagWrap);
+
+    const tagInputRow = document.createElement('div');
+    tagInputRow.className = 'inspector__taginput-row';
+    const tagInput = document.createElement('input');
+    tagInput.type = 'text';
+    tagInput.className = 'input input--sm inspector__taginput';
+    tagInput.placeholder = 'Add tag…';
+    const addTagBtn = document.createElement('button');
+    addTagBtn.className = 'btn btn--sm';
+    addTagBtn.type = 'button';
+    addTagBtn.textContent = 'Add';
+
+    tagInputRow.appendChild(tagInput);
+    tagInputRow.appendChild(addTagBtn);
+    tagSec.appendChild(tagInputRow);
+
+    const refreshTags = async () => {
+      const tags = await window.flipbook.tags.bookTags(book.id);
+      tagWrap.replaceChildren();
+      if (!tags || !tags.length) {
+        const noTags = document.createElement('span');
+        noTags.className = 'inspector__hint-inline';
+        noTags.textContent = 'No tags';
+        tagWrap.appendChild(noTags);
+      } else {
+        for (const t of tags) {
+          const pill = document.createElement('span');
+          pill.className = 'tag-pill';
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'tag-pill__name';
+          nameSpan.textContent = `#${t}`;
+          nameSpan.title = `Filter by #${t}`;
+          nameSpan.addEventListener('click', () => window.Organization.openTag(t));
+
+          const removeBtn = document.createElement('button');
+          removeBtn.className = 'tag-pill__remove';
+          removeBtn.type = 'button';
+          removeBtn.setAttribute('aria-label', `Remove tag ${t}`);
+          removeBtn.appendChild(window.Icons.icon('xmark', { size: 10 }));
+          removeBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await window.flipbook.tags.removeBookTag(book.id, t);
+            toast(`Tag #${t} removed`);
+            await refreshTags();
+            await window.Organization.refreshCategories();
+          });
+
+          pill.appendChild(nameSpan);
+          pill.appendChild(removeBtn);
+          tagWrap.appendChild(pill);
+        }
+      }
+    };
+
+    const handleAddTag = async () => {
+      const val = tagInput.value.trim().replace(/^#/, '');
+      if (!val) return;
+      try {
+        await window.flipbook.tags.addBookTag(book.id, val);
+        tagInput.value = '';
+        toast(`Tag #${val} added`);
+        await refreshTags();
+        await window.Organization.refreshCategories();
+      } catch (err) {
+        toast('Could not add tag: ' + err.message, { kind: 'error' });
+      }
+    };
+
+    addTagBtn.addEventListener('click', handleAddTag);
+    tagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAddTag();
+      }
+    });
+
+    refreshTags();
+    scroll.appendChild(tagSec);
+
     // ---- organise ----
     const org = document.createElement('div');
     org.className = 'inspector__section';
@@ -181,6 +316,32 @@
     orgActions.style.display = 'flex';
     orgActions.style.gap = 'var(--space-2)';
     orgActions.appendChild(actionButton({ label: 'Collection…', icon: 'folder', onClick: () => window.Library.assignCollection(book) }));
+    orgActions.appendChild(actionButton({
+      label: 'Category…',
+      icon: 'tree',
+      onClick: async () => {
+        const all = await window.flipbook.categories.list();
+        if (!all.length) {
+          toast('No categories created yet. Create a category in the Organization sidebar first.');
+          return;
+        }
+        const options = all.map((c) => `${c.name} [ID: ${c.id}]`);
+        const chosen = await window.FB.prompt(
+          `Assign Category for "${book.title}":`,
+          options[0],
+          { confirm: 'Assign' }
+        );
+        if (!chosen) return;
+        const match = /\[ID:\s*(\d+)\]/.exec(chosen);
+        let catId = match ? Number(match[1]) : (all.find((c) => c.name.toLowerCase() === chosen.trim().toLowerCase()) || {}).id;
+        if (catId) {
+          await window.flipbook.categories.assign(book.id, [catId]);
+          toast('Category assigned');
+          await window.Organization.refreshCategories();
+          render(book);
+        }
+      }
+    }));
     orgActions.appendChild(actionButton({ label: 'Edit Pages…', icon: 'pencil', onClick: () => window.Library.editBook(book) }));
     org.appendChild(orgActions);
     scroll.appendChild(org);

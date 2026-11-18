@@ -23,7 +23,9 @@ test('a Google Drive file link becomes a direct download', () => {
   const out = normalizeShareUrl('https://drive.google.com/file/d/1AbCdEfGh123/view?usp=sharing');
   assert.equal(out.provider, 'gdrive');
   assert.equal(out.remoteId, '1AbCdEfGh123');
-  assert.ok(out.url.startsWith('https://drive.google.com/uc?export=download'));
+  // The direct host, not the share page: drive.google.com only redirects here,
+  // and that redirect measured ~0.9 s on every window (see drive-pipe.js).
+  assert.ok(out.url.startsWith('https://drive.usercontent.google.com/download'));
   assert.ok(out.url.includes('id=1AbCdEfGh123'));
 });
 
@@ -111,8 +113,10 @@ function fakeDescriptor(overrides = {}) {
 /** A document whose byte ranges are served from a local buffer, with a counter
  *  so tests can prove only the requested windows are ever read. */
 class StubDocument extends RemoteDocument {
-  constructor(bytes, descriptor) {
-    super(descriptor, {});
+  constructor(bytes, descriptor, options = {}) {
+    // Speculation off: these tests describe demand traffic exactly, and the
+    // speculative sweep has its own tests in test/progressive-stream.test.js.
+    super(descriptor, { speculative: false, ...options });
     this.backing = Buffer.from(bytes);
     this.rangeRequests = [];
     if (descriptor.length == null) this.descriptor.length = this.backing.length;
@@ -302,4 +306,215 @@ test('a server returning 200 to a range request transitions gracefully without o
   // Subsequent request [0, 5) -> bytes 'ABCDE'
   const window2 = await doc.getBytes(0, 5);
   assert.equal(Buffer.from(window2).toString(), 'ABCDE');
+});
+
+test('listDriveFolder extracts files and folders from _DRIVE_ivd payload', async () => {
+  const { listDriveFolder } = require('../main/stream.js');
+  // Mock global fetch to return an HTML page with window['_DRIVE_ivd'] containing hex escapes
+  const originalFetch = globalThis.fetch;
+  try {
+    const rawData = JSON.stringify([
+      [
+        ['file_id_0000000000000001', null, 'Chapter 1.pdf', 'application/pdf'],
+        ['file_id_0000000000000002', null, 'Subfolder Alpha', 'application/vnd.google-apps.folder'],
+        ['file_id_0000000000000003', null, 'Appendix.pdf', 'application/pdf']
+      ]
+    ]);
+    // Hex escape the payload as Google Drive does
+    const hexEscaped = rawData
+      .replace(/"/g, '\\x22')
+      .replace(/\[/g, '\\x5b')
+      .replace(/\]/g, '\\x5d');
+
+    const html = `
+      <html>
+      <head>
+        <script>
+          window['_DRIVE_ivd'] = '${hexEscaped}';
+        </script>
+      </head>
+      <body></body>
+      </html>
+    `;
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => html
+    });
+
+    const pdfsOnly = await listDriveFolder('mock-folder-id', { includeFolders: false });
+    assert.equal(pdfsOnly.length, 2);
+    assert.deepEqual(pdfsOnly.map((f) => f.name), ['Chapter 1.pdf', 'Appendix.pdf']);
+    assert.equal(pdfsOnly[0].id, 'file_id_0000000000000001');
+
+    const withFolders = await listDriveFolder('mock-folder-id', { includeFolders: true });
+    assert.equal(withFolders.length, 3);
+    assert.ok(withFolders.some((f) => f.isFolder && f.name === 'Subfolder Alpha'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('RemoteDocument emits real-time progress callbacks during chunked stream download', async () => {
+  const progressEvents = [];
+  const wholeFile = Buffer.alloc(10000, 42);
+  const descriptor = fakeDescriptor({ length: 10000, supportsRange: false });
+
+  const doc = new RemoteDocument(descriptor, {
+    onProgress: (p) => progressEvents.push({ ...p })
+  });
+
+  // Mock globalThis.fetch with a streaming ReadableStream response
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      let offset = 0;
+      const chunkSize = 2500;
+      const stream = new ReadableStream({
+        pull(controller) {
+          if (offset >= wholeFile.length) {
+            controller.close();
+            return;
+          }
+          const chunk = wholeFile.subarray(offset, offset + chunkSize);
+          offset += chunkSize;
+          controller.enqueue(chunk);
+        }
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': '10000' }),
+        body: stream
+      };
+    };
+
+    const bytes = await doc.getBytes(0, 100);
+    assert.equal(bytes.length, 100);
+    assert.ok(progressEvents.length >= 4, 'should emit progress on multiple chunks');
+    assert.equal(progressEvents[progressEvents.length - 1].received, 10000);
+    assert.equal(progressEvents[progressEvents.length - 1].percent, 100);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('RemoteDocument deduplicates concurrent full fetches into a single network call', async () => {
+  let fetchCount = 0;
+  const wholeFile = Buffer.alloc(500, 99);
+  const descriptor = fakeDescriptor({ length: 500, supportsRange: false });
+  const doc = new RemoteDocument(descriptor);
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      fetchCount++;
+      await new Promise((r) => setTimeout(r, 20));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': '500' }),
+        arrayBuffer: async () => wholeFile.buffer
+      };
+    };
+
+    // Fire 3 concurrent getBytes requests on unbuffered document
+    const [b1, b2, b3] = await Promise.all([
+      doc.getBytes(0, 50),
+      doc.getBytes(50, 100),
+      doc.getBytes(100, 150)
+    ]);
+
+    assert.equal(b1.length, 50);
+    assert.equal(b2.length, 50);
+    assert.equal(b3.length, 50);
+    assert.equal(fetchCount, 1, 'only one fetch should occur for multiple concurrent reads');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+// --------------------------- Drive folder listing --------------------------
+
+// The page Google serves for a shared folder carries the folder's own URL in
+// the account header ("Sign in" → accounts.google.com/…?continue=<folder url>).
+// Reading that href as a child produced one phantom subfolder named "Sign in"
+// whose id was the folder itself, so every folder looked empty and could only
+// navigate to itself. The real children live in the _DRIVE_ivd payload.
+const SHARED_FOLDER_ID = '1CgN7DE3pNRNh_4BA_zrrMLqWz6KquwuD';
+
+function hexEscapedDrivePayload(payload) {
+  return JSON.stringify(payload)
+    .replace(/"/g, '\\x22')
+    .replace(/\[/g, '\\x5b')
+    .replace(/\]/g, '\\x5d');
+}
+
+function sharedFolderPage(folderId, { ivd = null, title = 'Shared folder - Google Drive' } = {}) {
+  const ivdScript = ivd ? `<script>window['_DRIVE_ivd'] = '${hexEscapedDrivePayload(ivd)}';</script>` : '';
+  return `<html><head><title>${title}</title>${ivdScript}</head><body>
+    <a class="gb_bb" aria-label="Sign in"
+       href="https://accounts.google.com/ServiceLogin?hl=en&amp;passive=true&amp;continue=https://drive.google.com/drive/folders/${folderId}&amp;service=writely">
+      <span>Sign in</span>
+    </a>
+  </body></html>`;
+}
+
+async function withFetchStub(html, run) {
+  const originalFetch = globalThis.fetch;
+  try {
+    // Listings are cached for a minute in production; a stubbed page must not
+    // inherit the previous test's answer.
+    require('../main/stream.js').clearDriveListingCache();
+    globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => html });
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test('a shared Drive folder lists its real children, not the page header', async () => {
+  const { driveFolderInfo } = require('../main/stream.js');
+  const html = sharedFolderPage(SHARED_FOLDER_ID, {
+    title: 'The Data Scientist&#39;s Toolbox - Moad HANI &ndash; Google Drive',
+    ivd: [[
+      ['childfolder00000000000001', null, 'Advanced Deep Learning', 'application/vnd.google-apps.folder'],
+      ['childpdf0000000000000002', null, 'mdl.pdf', 'application/pdf']
+    ]]
+  });
+
+  const info = await withFetchStub(html, () => driveFolderInfo(SHARED_FOLDER_ID, { includeFolders: true }));
+
+  assert.deepEqual(info.entries.map((e) => e.name), ['Advanced Deep Learning', 'mdl.pdf']);
+  assert.ok(info.entries.some((e) => e.isFolder && e.name === 'Advanced Deep Learning'));
+  assert.ok(!info.entries.some((e) => e.id === SHARED_FOLDER_ID), 'the folder is never its own child');
+  assert.ok(!info.entries.some((e) => e.name === 'Sign in'));
+  assert.equal(info.title, "The Data Scientist's Toolbox - Moad HANI");
+});
+
+test('a folder whose only link points back at itself reads as empty, not as a self-loop', async () => {
+  const { driveFolderInfo } = require('../main/stream.js');
+  const html = `<html><head><title>Empty folder</title></head><body>
+    <div data-id="${SHARED_FOLDER_ID}"></div>
+    <a href="/drive/folders/${SHARED_FOLDER_ID}">open</a>
+    <a class="gb_bb" aria-label="Sign in"
+       href="https://accounts.google.com/ServiceLogin?continue=https://drive.google.com/drive/folders/${SHARED_FOLDER_ID}">Sign in</a>
+  </body></html>`;
+
+  const info = await withFetchStub(html, () => driveFolderInfo(SHARED_FOLDER_ID, { includeFolders: true }));
+  assert.deepEqual(info.entries, []);
+});
+
+test('listDriveFolder keeps the same child contract as driveFolderInfo', async () => {
+  const { listDriveFolder } = require('../main/stream.js');
+  const html = sharedFolderPage(SHARED_FOLDER_ID, {
+    ivd: [[
+      ['childfolder00000000000001', null, 'Subfolder Alpha', 'application/vnd.google-apps.folder'],
+      ['childpdf0000000000000002', null, 'Chapter 1.pdf', 'application/pdf']
+    ]]
+  });
+
+  const pdfs = await withFetchStub(html, () => listDriveFolder(SHARED_FOLDER_ID, { includeFolders: false }));
+  assert.deepEqual(pdfs.map((f) => f.name), ['Chapter 1.pdf']);
 });

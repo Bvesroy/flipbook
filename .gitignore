@@ -28,3 +28,8 @@ shots/
 # python bytecode (skill and tooling runs)
 __pycache__/
 .venv/
+
+# gitsy / swarm working files
+.gitsy/
+_icon_tmp/
+build/swarm/
