@@ -247,7 +247,7 @@ SHOT_THEME=dark SHOT_W=1200 npx electron tools/shoot.js
 
 | Version | Date | Packages | Notes |
 | --- | --- | --- | --- |
-| [v0.1.0](https://github.com/Bvesroy/flipbook/releases/tag/v0.1.0) | 2026-11-19 | `FlipBook-0.1.0-arm64.dmg` (129 MB), `FlipBook-0.1.0-arm64-mac.zip` (123 MB), `SHA256SUMS.txt` | First packaged build: library, reader, page editing, split-view comparison, research discovery, PDF finder, Anna's Archive |
+| [v0.1.0](https://github.com/Bvesroy/flipbook/releases/tag/v0.1.0) | 2026-11-19 | `FlipBook-0.1.0-arm64.dmg` (134 MB), `FlipBook-0.1.0-arm64-mac.zip` (129 MB), `SHA256SUMS.txt` | First packaged build: library, reader, page editing, split-view comparison, research discovery, PDF finder, Anna's Archive |
 
 `SHA256SUMS.txt` ships as a release asset. Releases are built with `CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dmg zip`, unsigned on purpose.
 
