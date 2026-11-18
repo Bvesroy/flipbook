@@ -218,6 +218,100 @@ async function run() {
     }
   }
 
+  // tab strip: three documents, a renamed tab, a colour, a group and the
+  // tab menu open, in whichever appearance the run is on.
+  if (want('tabs')) {
+    await js(`
+      window.FB.applyTheme(${JSON.stringify('light')});
+      window.Store.navigate('all');
+      await window.Library.refresh();
+      await window.TabManager.init();
+      await window.TabManager.closeAllTabs();
+      const books = window.Store.state.books.filter((b) => b.path).slice(0, 3);
+      for (const book of books) { await window.TabManager.openBook(book.id); }
+      return books.length;
+    `).then((n) => console.log('[tabs] opened', n));
+    await wait(4200);
+
+    const ready = await js(`
+      const tm = window.TabManager;
+      const ws = tm.workspace;
+      if (!ws || ws.tabs.length < 2) return false;
+      const ids = ws.tabs.map((t) => t.id);
+      tm.renameTab(ids[0], 'Quantum Computing');
+      tm.setColor([ids[0]], 'blue');
+      if (ids[2]) {
+        tm.setColor([ids[2]], 'teal');
+        window.__prompt = window.FB.prompt;
+        window.FB.prompt = async () => 'Research';
+        await tm.createGroupWithTabs([ids[2]]);
+        window.FB.prompt = window.__prompt;
+      }
+      await tm.openBook(ws.tabs[1].bookId);
+      return true;
+    `);
+    await wait(2600);
+    if (ready) {
+      await shot('tabs-01-light');
+      // the tab context menu, as a right-click would show it
+      await js(`
+        const tab = document.querySelector('#tabScroller .tab.is-active');
+        if (tab) tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 320, clientY: 46 }));
+        return true;
+      `);
+      await wait(500);
+      await shot('tabs-02-menu');
+
+      await js(`
+        window.FB.applyTheme('dark');
+        window.Reader.setPaper('dark');
+        return true;
+      `);
+      await wait(900);
+      await shot('tabs-03-dark');
+      await js(`window.TabManager.closeAllTabs(); window.Reader.hide(); window.FB.applyTheme('light'); return true;`);
+      await wait(600);
+    }
+  }
+
+  // split-view workspace: two local documents, the comparison drawer, notes.
+  // The pair is chosen at runtime because a library can contain share links
+  // that no longer resolve; a pair that fails to open is skipped, not shipped
+  // as a screenshot.
+  if (want('workspace')) {
+    // A saved workspace restores each pane's last zoom, which can leave a page
+    // wider than the panel it is now shown in. Start the shot from a clean
+    // layout so both documents open at fit-width.
+    await js(`localStorage.removeItem('flipbook.workspace.v1'); window.FB.applyTheme('light'); window.Store.navigate('all'); await window.Library.refresh(); return true;`);
+    await wait(600);
+    const candidates = await js(`
+      const books = (window.Store.state.books || []).filter((b) => (b.origin || b.source) !== 'remote');
+      return JSON.stringify(books.slice(0, 6).map((b) => b.id));
+    `);
+    const ids = JSON.parse(candidates || '[]');
+    for (let i = 0; i + 1 < ids.length; i += 1) {
+      await js(`window.Workspace.close(); return true;`);
+      await wait(250);
+      await js(`window.Workspace.openSplit(${ids[i]}, ${ids[i + 1]}); return true;`);
+      await wait(3400);
+      // A mounted pane keeps its empty state in the DOM but hidden, so the test
+      // is whether both panels ended up ready, not whether an empty node exists.
+      const ready = await js(`return document.querySelectorAll('.ws__slot .pane.is-ready').length;`);
+      if (ready >= 2) {
+        await shot('workspace-01-split');
+        await js(`window.Workspace.showCompare(); return true;`);
+        await wait(1600);
+        await shot('workspace-02-compare');
+        await js(`window.Workspace.showNotes(); return true;`);
+        await wait(900);
+        await shot('workspace-03-notes');
+        break;
+      }
+    }
+    await js(`window.Workspace.close(); return true;`);
+    await wait(400);
+  }
+
   // settings and modal surfaces
   if (want('settings')) {
     await js(`window.FB.applyTheme('light'); window.Store.navigate('all'); await window.Library.refresh(); return true;`);

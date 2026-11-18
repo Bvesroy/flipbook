@@ -2,7 +2,51 @@
 
 Notable changes to Flipbook. Entries are grouped by the phase of work that produced them, drawn from the actual commit history. This project is pre-1.0: the format and feature set still move.
 
+## [0.1.0] — 2026-11-19
+
+First packaged release: a signed-out, notarised-by-nobody dmg and zip for Apple
+Silicon, published with SHA-256 sums, plus the documentation to go with it.
+
+### Added
+
+- Split-view workspace: two documents in one window, independent page, zoom,
+  scroll, search and annotations, a draggable divider, presets, swap, maximize,
+  scroll sync (independent / page / proportional / manual), a comparison drawer
+  that reports only what extracted text supports, and notes that keep their
+  citation. `⌘⇧\`, documented in `docs/split-view.md`.
+- `test/split-model.test.js` — 20 assertions over the layout model.
+- MIT licence, release artifacts, refreshed README with new screenshots.
+
+### Changed
+
+- README: download section, release table, test counts (723 tests, 711 pass),
+  and a voice with a pulse.
+- `tools/shoot.js` now captures the split view (`SHOT_ONLY=workspace`).
+
+### Known
+
+- The app is unsigned; macOS needs a right-click → Open on first launch.
+- There is no CI. A workflow was tried and withdrawn: `npm ci` builds native
+  modules against the runner's Node while the tests load them from Electron,
+  so the suite fails with `ERR_DLOPEN_FAILED`.
+
+
 ## Unreleased
+
+### Tabs — many documents in one window
+
+- **The reader became a workspace.** A document no longer has to be closed to open another. Each tab carries its own page, zoom and scroll position, so two tabs on the same PDF can hold two different places, and closing a tab does not disturb any other.
+- **A real tab strip.** Tabs flex between 92 px and 210 px and then scroll; middle-click closes, double-click renames in place, drag reorders, and Command- or Shift-click selects several at once for colouring. The strip carries live state: a spinner while a document parses, a dot for a cloud book, an error mark with a reason, and a dirty dot while annotation writes are in flight.
+- **Names that are not filenames.** A tab can be renamed to anything, persisted, and reset back to the document's title. The document never moves, and the library never learns the new name.
+- **Nine colours plus a picker.** `red orange yellow green blue purple pink teal grey`, or any hex. Colour is an accent — a hairline at the tab's leading edge and a tint on the group chip — never a filled surface, which is what keeps nine of them legible in both appearances.
+- **Groups.** Create, rename, recolour, reorder, fold, ungroup, or close a group's tabs. Dragging a tab onto a chip files it; group members stay contiguous at the first member's position, so the block moves as a block. Collapsing a group whose tab is active moves the reader to a tab that is actually on screen.
+- **The session comes back.** Tabs, order, active tab, custom names, colours, groups, pinning and per-tab reading position are written ~600 ms after any edit, synchronously when the window closes, and restored on launch. The write is atomic (temp file, `fsync`, rename) with a one-generation backup, so a crash mid-write leaves the previous session readable. A crash is detected (`closedCleanly: false`) and reported rather than silently restored, and a tab whose book has vanished restores as an explained error instead of an empty frame.
+- **One parse per document.** A refcounted registry shares pdf.js documents between tabs, caps parallel parses at three, and releases the stream and the document only when the last tab lets go. A tab switch moves the existing surface rather than building a second viewer, so page, search and loaded annotations cannot reset.
+- **Split View from the tab menu.** Two panes, one focused pane; the toolbar, page counter, bookmarks, notes and find follow the focus.
+- **Shortcuts and menus.** `⌘T`, `⌘W` (the window, when no tabs are open), `⌘⇧T` to reopen, `⌘1…9` (9 is the last tab), `⌘⌥←/→` and `⌃⇥` to cycle, `⌘\` to split, `⌥⌘S` to save a snapshot. The Window menu lists the open tabs with the same accelerators and is rebuilt from the live workspace. Library views moved to `⌃1…⌃6`.
+- **A New Tab surface.** A tab with no document is a real state: recent books, `Open PDF…`, and `Browse Library`, rather than an empty page.
+- **Bugs this uncovered and fixed.** page-flip's `destroy()` detaches its container, which left the pane's element outside the document and made every document switch blank; the pane now re-attaches before it renders.
+- **Tests.** 23 model assertions (`test/tabs-model.test.js`), 9 session-store assertions (`test/session.test.js`) and 11 live-renderer subtests (`test/tabs-ui.test.js`) covering two documents in one window, per-tab position, rename, colour, groups, middle-click close with reopen, pinning, split view, and a reload that restores the workspace. Documented in [`docs/tabs.md`](docs/tabs.md).
 
 ### Split view — two documents in one window, each with its own state
 

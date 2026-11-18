@@ -2,16 +2,32 @@
   <img src="docs/assets/logo.svg" width="104" alt="Flipbook icon">
   <h1>Flipbook</h1>
   <p><em>Organise, read and edit PDF books with flip pages.</em></p>
-  <p><code>v0.1.0</code> · macOS · Electron · JavaScript</p>
+  <p><code>v0.1.0</code> · macOS · Electron · JavaScript · MIT</p>
 </div>
 
 ---
 
-Flipbook is a desktop reading application for a personal PDF and EPUB library. You point it at files, it keeps them in one place with covers and metadata, and it opens them in a page-turning reader that behaves like a physical book rather than a scroll box. It also edits: pages can be rotated, deleted, reordered, extracted or merged without leaving the app.
+Somewhere on this Mac there is a folder — `Papers`, `Books`, `Downloads (2)` — with 516 PDFs in it, eleven of which you have actually read. Flipbook is for that folder. 🗂️
 
-It is built for the case where you have a folder of books, a computer, and no patience for a web reader that forgets where you were.
+It keeps PDFs and EPUBs in one library with real covers, opens them in a reader that turns pages like a book instead of a scroll box, and — because PDFs never behave — rotates, deletes, reorders, extracts, merges and re-typesets pages without leaving the app. It remembers your page, because scrolling back to page 214 by hand is a hobby nobody asked for. 📖
 
-<img src="docs/assets/library-home.png" alt="The Flipbook library showing continue-reading and recently-added shelves">
+Two documents side by side in one window, with independent zoom and a draggable divider, is the feature that turns "I'll compare these later" into "I compared them". 🔍
+
+It is a personal tool that grew opinions. There is no account, no sync, no telemetry and no cloud library — your books stay in `~/Library/Application Support/flipbook`, where you can back them up like an adult.
+
+**[Download the app](#get-it)** · **[What it actually does](#what-it-actually-does)** · **[Build it yourself](#install-and-run)**
+
+## Get it
+
+Grab `FlipBook-0.1.0-arm64.dmg` from the [latest release](https://github.com/Bvesroy/flipbook/releases/latest), drag `FlipBook.app` into `Applications`, and open it. Apple Silicon only; an Intel build would be a rebuild away and has not been attempted.
+
+The build is **not signed and not notarised** — paying Apple $99/year to prove I wrote my own PDF reader is a lifestyle choice this project declined. On first launch macOS will insist the app is damaged or from an unidentified developer. It is neither. Right-click → **Open**, or:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/FlipBook.app
+```
+
+If you would rather trust source over a binary, `npm start` runs the working tree, which is the thing the tests actually cover.
 
 ## What it actually does
 
@@ -82,13 +98,13 @@ npm start
 
 ## Tests
 
-Flipbook is tested with Node's built-in test runner — the store, folder resolution and navigation, storage state machines, PDF editor operations, EPUB parsing, remote streaming, offline caching, library queries, the AI pipeline, the PDF finder, and research discovery's ranking, citation, graph, queue and cache engines. Current result on this machine: **678 pass, 0 fail, 11 skipped** out of 689. The skipped suites are window-dependent and run under their own runners.
+Flipbook is tested with Node's built-in test runner — the store, folder resolution and navigation, storage state machines, PDF editor operations, EPUB parsing, remote streaming, offline caching, library queries, the AI pipeline, the PDF finder, and research discovery's ranking, citation, graph, queue and cache engines. Current result on this machine: **711 pass, 0 fail, 12 skipped** out of 723. The skipped suites are window-dependent and run under their own runners.
 
 ```bash
 npm test
 ```
 
-The window-dependent suites drive a real `BrowserWindow`, so they are run separately: `npm run test:ui` (reader), `npm run test:ai` (AI panel), `npm run test:discovery` (discovery surfaces and settings), and `npm run test:discovery:live` (a real document through the real academic sources — needs the network).
+The window-dependent suites drive a real `BrowserWindow`, so they are run separately: `npm run test:ui` (reader), `npm run test:ai` (AI panel), `npm run test:discovery` (discovery surfaces and settings), `npm run test:workspace` (the split view, two real PDFs in one window), `npm run test:tabs` (the tab strip), and `npm run test:discovery:live` (a real document through the real academic sources — needs the network).
 
 ### The packaged app is not the working tree
 
@@ -205,15 +221,16 @@ Deleting the app does not delete this directory. Back it up if the library matte
 Stated plainly, because they are real:
 
 - **macOS only in practice.** Nothing prevents a Linux or Windows build, but it has not been attempted or tested.
-- **Not sandboxed for distribution.** No code signing, notarization or packaging config beyond a minimal `build` block in `package.json`. `electron-builder` is a devDependency and no release has been produced.
+- **Released unsigned.** `electron-builder` produces the dmg and zip in [`dist/`](dist) and the release carries them with SHA-256 sums, but nothing is signed or notarised, so macOS complains on first launch. See [Get it](#get-it).
 - **EPUB support is partial.** EPUB files are parsed and paginated into a combined HTML document for reading; EPUB-specific layout and CSS quirks are not fully handled.
 - **Streamed books can be cached offline.** Opening a share link streams into memory; right-clicking or inspecting allows downloading to `.flipbook/offline/` for permanent offline access.
 - **Streaming needs Range support for large files.** A host that returns the whole body on every request is fetched once and capped at 512 MB.
 - **No sync, no cloud library, no export.** The library is local to one machine.
 - **Single window.** Nothing is multiplexed across windows.
-- **`npm test` is not the entry point** — use `npm run test:electron`, as above.
+- **`npm test` runs headless, the windowed suites do not.** The default runner is the real Electron binary in `ELECTRON_RUN_AS_NODE` mode; anything that opens a `BrowserWindow` has its own script.
 - **Screenshots in `shots/`** are generated by `npx electron tools/shoot.js` and `npm run test:folder`, and gitignored; they are visual QA output. The images in `docs/assets/` are downscaled captures from that harness.
 - **Versions are pre-1.0.** The schema, the IPC surface and the database file have all changed during development. There are no migrations promised between releases.
+- **No CI.** The suite runs locally (see [Tests](#tests)); a GitHub Actions workflow was tried, hit the native-module ABI mismatch between `npm ci` and the Electron runtime, and was removed rather than left red.
 
 ## Development notes
 
@@ -226,8 +243,16 @@ npx electron tools/shoot.js                 # writes shots/*.png
 SHOT_THEME=dark SHOT_W=1200 npx electron tools/shoot.js
 ```
 
+## Releases
+
+| Version | Date | Packages | Notes |
+| --- | --- | --- | --- |
+| [v0.1.0](https://github.com/Bvesroy/flipbook/releases/tag/v0.1.0) | 2026-11-19 | `FlipBook-0.1.0-arm64.dmg` (129 MB), `FlipBook-0.1.0-arm64-mac.zip` (123 MB), `SHA256SUMS.txt` | First packaged build: library, reader, page editing, split-view comparison, research discovery, PDF finder, Anna's Archive |
+
+`SHA256SUMS.txt` ships as a release asset. Releases are built with `CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dmg zip`, unsigned on purpose.
+
 ## License
 
-No license file is present in this repository. All rights reserved by default — the code is public to read, not to reuse. If you want a different arrangement, open an issue.
+MIT — see [`LICENSE`](LICENSE). Copy it, fork it, ship it in a product, just keep the copyright notice. The "all rights reserved" paragraph that used to live here was accurate for exactly as long as it took to add a licence file.
 
 Code adapted from third-party projects is listed in [`NOTICE`](NOTICE), with its original licence text. The PDF Finder's discovery architecture is adapted from ZotFetch (MIT, © Fabio Dossi).
