@@ -5,12 +5,30 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.js",
-    "test:electron": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/*.test.js",
+    "test": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/*.test.js",
+    "test:electron": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test test/*.test.js",
     "test:ui": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/reader-ui.test.js",
+    "test:ai": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/ai-ui.test.js",
+    "check:ai": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox tools/ai-check.js",
+    "test:publication": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox test/quelle-ui.test.js",
     "test:folder": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu tools/folder-check.js",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "install:app": "bash tools/install-app.sh",
+    "dist": "electron-builder",
+    "bench:drive": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron tools/drive-bench.js",
+    "bench:drive:ab": "node tools/drive-ab.js",
+    "bench:drive:app": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu tools/drive-e2e.js",
+    "bench:thumbs": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/engine.js",
+    "bench:thumbs:baseline": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/baseline.js",
+    "bench:thumbs:report": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/report.js",
+    "check:thumbnails": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu tools/thumbnail-check.js",
+    "test:import": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/import-ui.test.js",
+    "test:zlib": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/zlib-ui.test.js",
+    "test:discovery": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/discovery-ui.test.js",
+    "check:zlib": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron tools/zlib-live.js",
+    "test:discovery:live": "DISCOVERY_LIVE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/discovery-live.test.js",
+    "test:workspace": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/workspace-ui.test.js",
+    "test:tabs": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/tabs-ui.test.js"
   },
   "devDependencies": {
     "electron": "^31.0.0",
@@ -27,12 +45,38 @@
   "build": {
     "appId": "com.flipbook.app",
     "productName": "FlipBook",
+    "icon": "build/icon.icns",
+    "directories": {
+      "app": ".",
+      "buildResources": "build",
+      "output": "dist"
+    },
     "files": [
-      "main.js",
-      "main/**/*",
-      "preload.js",
-      "renderer/**/*",
-      "node_modules/**/*"
-    ]
-  }
+      "**/*",
+      "!app/**",
+      "!dist/**",
+      "!backups/**",
+      "!backup/**",
+      "!shots/**",
+      "!test/**",
+      "!benchmarks/**",
+      "!docs/**",
+      "!tools/**",
+      "!_icon_tmp/**",
+      "!*.md"
+    ],
+    "mac": {
+      "target": [
+        "dir"
+      ],
+      "category": "public.app-category.productivity"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bvesroy/flipbook.git"
+  },
+  "homepage": "https://github.com/Bvesroy/flipbook#readme",
+  "private": true
 }

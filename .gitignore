@@ -24,3 +24,7 @@ shots/
 # This directory holds real downloaded books; it must never be committed.
 .flipbook/
 .flipbook/offline/
+
+# python bytecode (skill and tooling runs)
+__pycache__/
+.venv/

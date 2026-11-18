@@ -27,6 +27,10 @@ A public Google Drive *folder* link can be added as a whole: every PDF and subfo
 
 **Make Available Offline.** Any remote book can be downloaded to local disk cache (`.flipbook/offline/`) with one click from the context menu or inspector. Downloaded copies are verified against size and remote ETags, and read seamlessly from disk with zero network required.
 
+**Research Discovery.** Open a PDF and Flipbook looks for the literature around it: work that resembles it, the papers it came from, the papers that cite it, and anything published since. It asks 21 open sources — arXiv, Crossref, OpenCitations, Europe PMC, PubMed, DOAJ, Unpaywall, Zenodo, HAL, OSF, OpenAIRE, OpenAlex, Semantic Scholar, CORE, NASA ADS, IEEE and the book archives — and sorts what comes back into similar, newer, foundational, citing, alternative, emerging and interdisciplinary work. Every card prints the reasons it was chosen. Citations come from OpenCitations and Crossref and are called citations; similarity is Flipbook's own inference from shared text and is called similarity. The percentage on a card is labelled *Flipbook's estimated relevance scores, not scientific measurements*, because that is what it is. Five sidebar surfaces (**Discover**, **Explore**, **Reading Queue**, **Research Topics**, **Recent Discoveries**) plus a compact **Related** tab in the reader. Nothing runs in the foreground while you read, and notifications are in-app only and off until you turn them on. Details in [`docs/research-discovery.md`](docs/research-discovery.md).
+
+**PDF Finder.** Select the papers you are missing and let the finder look for open-access copies: it reads each book's DOI, arXiv id, PMID/PMCID, ISBN and title, asks Unpaywall, Semantic Scholar, OpenAlex, Europe PMC, CORE, arXiv, open repositories and the publisher's own landing page in priority order, proves the answer is really a PDF, and adds the file to the book it belongs to — same row, same bookmarks, same reading position. Batch Downloads runs the whole selection with bounded concurrency, per-domain pacing and a per-item failure reason (`No open PDF found`, `Authentication required`, `Rate limited`, …) that survives a restart. It never solves a CAPTCHA, signs in for you or evades a paywall. Details in [`docs/pdf-finder.md`](docs/pdf-finder.md); the discovery architecture is adapted from [ZotFetch](https://github.com/fdossi/zotfetch) (MIT), attributed in [`NOTICE`](NOTICE).
+
 **Folder Links & Live Directory Browsing.** Point Flipbook at any local directory on this Mac (`⌘⇧D`). Flipbook tracks the folder in place using macOS security-scoped bookmarks, resolves real filesystem contents dynamically on demand, and supports unlimited recursive subfolder nesting with responsive breadcrumb navigation and Finder integration.
 
 **Online-Only Status Indicators.** Files requiring an internet connection display a small green status indicator directly at the end of their filename across all views (shelf, grid, list, inspector, and search results).
@@ -64,6 +68,12 @@ npm start
 
 <img src="docs/assets/reader-page-overview.png" alt="Page overview showing a thumbnail grid of every page">
 
+**Split view.** `⌘⇧\` (or the `▥` button in the reader toolbar) opens the comparison workspace: two documents in one window, each with its own page, zoom, scroll, search and annotations. The divider is draggable, presets cover 50/50 through 30/70, and scroll sync can match the page number, the fraction of each document, or nothing at all. `Compare` reports shared phrases and one-sided paragraphs from extracted text — and says so when a document has no extractable text. Notes keep the citation; the arrangement survives a restart. See [`docs/split-view.md`](docs/split-view.md).
+
+<img src="docs/assets/split-view.png" alt="Two PDFs side by side in the split-view workspace, each with its own page and zoom controls">
+
+<img src="docs/assets/split-compare.png" alt="The Compare drawer listing metadata for both documents, with the panels still visible to its left">
+
 **Edit.** Open a book in the editor to rotate, delete, reorder, extract or merge pages, or to insert and pull text. Each operation backs the book up first and writes through a temporary file, so a failure cannot leave you with a half-written PDF. Merging replaces the current book, so the backup is what you fall back to if you change your mind.
 
 **Folder Links.** Link any directory (`⌘⇧D`) to browse real files and nested subfolders directly inside Flipbook. Security-scoped bookmarks keep folders accessible across restarts. Breadcrumb trails, back/forward history (`⌘[` / `⌘]`), Finder revelation, and relocation dialogs keep navigation fluid.
@@ -72,11 +82,36 @@ npm start
 
 ## Tests
 
-Flipbook is tested with Node's built-in test runner — 201 tests across 4 suites covering the store, folder resolution and navigation, storage state machines, PDF editor operations, EPUB parsing, remote streaming, offline caching, and library queries. Current result on this machine: **199 pass, 0 fail, 2 skipped**. The skipped tests are window-dependent UI tests that run under the dedicated UI test runners.
+Flipbook is tested with Node's built-in test runner — the store, folder resolution and navigation, storage state machines, PDF editor operations, EPUB parsing, remote streaming, offline caching, library queries, the AI pipeline, the PDF finder, and research discovery's ranking, citation, graph, queue and cache engines. Current result on this machine: **678 pass, 0 fail, 11 skipped** out of 689. The skipped suites are window-dependent and run under their own runners.
 
 ```bash
 npm test
 ```
+
+The window-dependent suites drive a real `BrowserWindow`, so they are run separately: `npm run test:ui` (reader), `npm run test:ai` (AI panel), `npm run test:discovery` (discovery surfaces and settings), and `npm run test:discovery:live` (a real document through the real academic sources — needs the network).
+
+### The packaged app is not the working tree
+
+`FlipBook.app` is a snapshot: electron-builder copies the tree into `app.asar`
+at build time and nothing links it back. Editing `main/` or `renderer/` changes
+what `npm start` shows and nothing else — the app in `/Applications` keeps
+running whatever existed the last time it was packaged.
+
+One command closes that gap:
+
+```bash
+npm run install:app            # pack, ad-hoc sign, smoke test, replace /Applications/FlipBook.app
+npm run install:app -- --dry   # pack and verify only, /Applications untouched
+npm run install:app -- --fast  # reuse an already packed dist/mac-arm64/FlipBook.app
+```
+
+It refuses to install a bundle that does not match the tree: every packed file
+under `main/`, `renderer/` and `preload.js` is compared byte for byte, then the
+bundle is launched against a throwaway profile and must expose a rendered
+Flipbook page before it replaces anything. Signing discovery is off
+(`CSC_IDENTITY_AUTO_DISCOVERY=false`) because the only identity on this machine
+is invalid for the codesigning policy; the bundle is ad-hoc signed instead,
+which is fine locally and not shippable.
 
 **`npm test` will fail on a recent Node.js** with `NODE_MODULE_VERSION` mismatch: `better-sqlite3` is compiled against Electron's ABI, not your system Node's. That is expected, and it's why the real test command is:
 
@@ -119,7 +154,12 @@ renderer/
   index.html         single window
   tokens.css         design tokens — type, space, colour, radius, motion
   library.js         library views, collections, search
-  viewer.js          PDF rendering, page-flip binding, zoom
+  viewer.js          reader chrome: page-flip surface, toolbar, bookmarks, find
+  tabs/              tab model, document registry, per-tab pane, tab bar, tab manager
+  split-model.js     split-view layout model — sizes, placement, sync, persistence
+  compare-core.js    document comparison over extracted text
+  pane.js            one document surface inside the split view
+  workspace.js       split view shell — tabs, panels, splitters, comparison, notes
   editor.js          page management UI
   annotate.js        annotation layer
   folder.js          folder navigation, breadcrumbs, nesting, context menus
@@ -152,6 +192,8 @@ Everything lives under the Electron user-data directory (`~/Library/Application 
 | `flipbook.db` | SQLite: books, folders, tags, bookmarks, notes, annotations, reading history |
 | `books/` | imported PDF/EPUB copies and rendered covers |
 | `offline/` | downloaded offline copies of remote files (`.flipbook/offline/`) |
+| `Research/PDF Finder/` | PDFs the finder downloaded, plus `.part` files for interrupted transfers |
+| macOS Keychain | finder API credentials and the institutional proxy, under `com.flipbook.pdf-finder` |
 | sidecar `.json` | annotation layers, stored next to the book |
 
 Streamed books are the exception: by default they stream in memory without touching disk, unless explicitly saved for offline reading via "Make Available Offline".
@@ -187,3 +229,5 @@ SHOT_THEME=dark SHOT_W=1200 npx electron tools/shoot.js
 ## License
 
 No license file is present in this repository. All rights reserved by default — the code is public to read, not to reuse. If you want a different arrangement, open an issue.
+
+Code adapted from third-party projects is listed in [`NOTICE`](NOTICE), with its original licence text. The PDF Finder's discovery architecture is adapted from ZotFetch (MIT, © Fabio Dossi).

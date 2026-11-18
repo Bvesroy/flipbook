@@ -3,10 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
 <title>Flipbook</title>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="research.css">
+<link rel="stylesheet" href="discovery.css">
+<link rel="stylesheet" href="finder.css">
+<link rel="stylesheet" href="quelle.css">
+<link rel="stylesheet" href="annas.css">
+<link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="tabs/tabs.css">
+<link rel="stylesheet" href="workspace.css">
+<link rel="stylesheet" href="spaces.css">
 </head>
 <body>
 
@@ -16,7 +25,10 @@
   <!-- ---------- Sidebar ---------- -->
   <aside id="sidebar" class="sidebar" aria-label="Library navigation">
     <div class="sidebar__titlebar" data-drag>
-      <span class="sidebar__wordmark">Flipbook</span>
+      <div class="sidebar__brand">
+        <img class="sidebar__logo" src="logo.svg" alt="Flipbook" width="18" height="18" draggable="false">
+        <span class="sidebar__wordmark">Flipbook</span>
+      </div>
     </div>
 
     <nav class="sidebar__scroll" id="sidebarNav">
@@ -38,6 +50,136 @@
           <span class="navitem__icon" data-icon="heart"></span>
           <span class="navitem__label">Favorites</span>
         </button>
+        <button class="navitem" data-view="archives">
+          <span class="navitem__icon" data-icon="archive"></span>
+          <span class="navitem__label">Archives</span>
+          <span class="navitem__count" id="countArchives"></span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="discoveryGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Discovery</span>
+        </div>
+        <button class="navitem" data-view="discovery" data-discovery="discover">
+          <span class="navitem__icon" data-icon="compass"></span>
+          <span class="navitem__label">Discover</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="explore">
+          <span class="navitem__icon" data-icon="search"></span>
+          <span class="navitem__label">Explore</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="queue">
+          <span class="navitem__icon" data-icon="bookmark"></span>
+          <span class="navitem__label">Reading Queue</span>
+          <span class="navitem__count" id="countDiscoveryQueue"></span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="topics">
+          <span class="navitem__icon" data-icon="tree"></span>
+          <span class="navitem__label">Research Topics</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="recent">
+          <span class="navitem__icon" data-icon="sparkles"></span>
+          <span class="navitem__label">Recent Discoveries</span>
+          <span class="navitem__count" id="countDiscoveryNew"></span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="researchGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">arXiv</span>
+        </div>
+        <button class="navitem" data-view="research" data-research="search">
+          <span class="navitem__icon" data-icon="search"></span>
+          <span class="navitem__label">Search arXiv</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="categories">
+          <span class="navitem__icon" data-icon="tree"></span>
+          <span class="navitem__label">Categories</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="latest">
+          <span class="navitem__icon" data-icon="clock"></span>
+          <span class="navitem__label">Latest</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="popular">
+          <span class="navitem__icon" data-icon="sparkles"></span>
+          <span class="navitem__label">Popular</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="saved">
+          <span class="navitem__icon" data-icon="bookmark"></span>
+          <span class="navitem__label">Saved Papers</span>
+          <span class="navitem__count" id="countResearchSaved"></span>
+        </button>
+        <button class="navitem" data-view="research" data-research="history">
+          <span class="navitem__icon" data-icon="history"></span>
+          <span class="navitem__label">Reading History</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="downloads">
+          <span class="navitem__icon" data-icon="download"></span>
+          <span class="navitem__label">Downloads</span>
+          <span class="navitem__count" id="countResearchDownloads"></span>
+        </button>
+        <button class="navitem" data-view="publication">
+          <span class="navitem__icon" data-icon="book"></span>
+          <span class="navitem__label">Publication Lookup</span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="annasGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Anna’s Archive</span>
+        </div>
+        <button class="navitem" data-view="research" data-research="annas">
+          <span class="navitem__icon" data-icon="search"></span>
+          <span class="navitem__label">Search Books</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="annas-saved">
+          <span class="navitem__icon" data-icon="bookmark"></span>
+          <span class="navitem__label">Saved Books</span>
+          <span class="navitem__count" id="countAnnasSaved"></span>
+        </button>
+        <button class="navitem" data-view="research" data-research="annas-downloads">
+          <span class="navitem__icon" data-icon="download"></span>
+          <span class="navitem__label">Acquisitions</span>
+          <span class="navitem__count" id="countAnnasDownloads"></span>
+        </button>
+        <button class="navitem" data-view="research" data-research="annas-settings">
+          <span class="navitem__icon" data-icon="gear"></span>
+          <span class="navitem__label">Archive Settings</span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="finderGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">PDF Finder</span>
+        </div>
+        <button class="navitem" data-view="finder">
+          <span class="navitem__icon" data-icon="download"></span>
+          <span class="navitem__label">Batch Downloads</span>
+        </button>
+        <button class="navitem" id="finderSettingsBtn">
+          <span class="navitem__icon" data-icon="gear"></span>
+          <span class="navitem__label">Finder Settings</span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="organizationGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Organization</span>
+          <div class="navgroup__actions">
+            <button class="iconbtn iconbtn--xs" id="aiOrganizeBtn" title="AI Organize Library" aria-label="AI Organize Library">
+              <span data-icon="sparkles"></span>
+            </button>
+            <button class="iconbtn iconbtn--xs" id="newCategoryBtn" title="New Category" aria-label="New category">
+              <span data-icon="plus"></span>
+            </button>
+          </div>
+        </div>
+        <button class="sidebar__action-btn" id="aiOrganizeActionBtn" title="Launch AI agent to organize library">
+          <span class="sidebar__action-icon" data-icon="sparkles"></span>
+          <span class="sidebar__action-label">AI Organize Library</span>
+        </button>
+        <div id="categoryTree" class="category-tree" role="tree" aria-label="Organization hierarchy"></div>
       </div>
 
       <div class="navgroup">
@@ -149,14 +291,38 @@
 
 <!-- ============ Reader (own window surface) ============ -->
 <div id="reader" class="reader" hidden>
-  <div class="reader__stage" id="readerStage">
-    <div id="book" class="reader__book"></div>
+  <!-- Tab strip. The traffic lights sit over the leading edge, so the strip
+       reserves room for them instead of hiding under them. -->
+  <div class="reader__tabbar" id="readerTabBar" role="tablist" aria-label="Open documents" data-drag hidden>
+    <div class="tabbar__scroller" id="tabScroller"></div>
+    <div class="tabbar__actions">
+      <button class="iconbtn iconbtn--xs tabbar__new" id="tabNewBtn" title="New Tab (⌘T)" aria-label="New tab"><span data-icon="plus"></span></button>
+    </div>
+  </div>
+
+  <div class="reader__body" id="readerBody">
+    <div class="reader__stage" id="readerStage" tabindex="-1"></div>
     <button class="reader__nav reader__nav--prev" id="navPrev" aria-label="Previous page">
       <span data-icon="chevron-left"></span>
     </button>
     <button class="reader__nav reader__nav--next" id="navNext" aria-label="Next page">
       <span data-icon="chevron-right"></span>
     </button>
+
+    <!-- New Tab surface. A tab with no document is a real state, not an error. -->
+    <div class="reader__start" id="readerStart" hidden>
+      <div class="start">
+        <div class="start__mark"><span data-icon="books"></span></div>
+        <h2 class="start__title">New Tab</h2>
+        <p class="start__hint">Open another PDF, or pick up something you were reading.</p>
+        <div class="start__actions">
+          <button class="btn btn--primary" id="startOpenBtn" type="button">Open PDF…</button>
+          <button class="btn btn--quiet" id="startBrowseBtn" type="button">Browse Library</button>
+        </div>
+        <div class="start__label">Recently read</div>
+        <div class="start__recent" id="startRecent"></div>
+      </div>
+    </div>
   </div>
 
   <header class="reader__chrome reader__chrome--top" data-drag>
@@ -168,7 +334,10 @@
       <button class="iconbtn" id="readerTocBtn" title="Page Overview" aria-label="Page overview"><span data-icon="grid"></span></button>
       <button class="iconbtn" id="readerMarkBtn" title="Add Bookmark (⌘⇧B)" aria-label="Add bookmark"><span data-icon="bookmark"></span></button>
       <button class="iconbtn" id="readerNotesBtn" title="Notes & Bookmarks" aria-label="Notes and bookmarks"><span data-icon="note"></span></button>
+      <button class="iconbtn" id="readerSplitBtn" title="Split View (⌘⇧\)" aria-label="Open split view"><span class="reader__glyph">▥</span></button>
       <button class="iconbtn" id="readerAnnotateBtn" title="Annotate" aria-label="Annotate"><span data-icon="pen"></span></button>
+      <button class="iconbtn" id="readerAiBtn" title="Flipbook AI (⌘⇧A)" aria-label="Flipbook AI"><span data-icon="sparkles"></span></button>
+      <button class="iconbtn" id="readerDiscoverBtn" title="Related Research" aria-label="Related research"><span data-icon="compass"></span></button>
       <button class="iconbtn" id="readerAudioBtn" title="Page Turn Sound" aria-label="Page turn sound"><span data-icon="speaker"></span></button>
       <button class="iconbtn" id="readerDisplayBtn" title="Reading Appearance" aria-label="Reading appearance"><span data-icon="textformat"></span></button>
       <button class="iconbtn" id="readerThemeBtn" title="Toggle Dark Paper" aria-label="Toggle dark paper"><span data-icon="moon"></span></button>
@@ -225,10 +394,12 @@
       <div class="segmented segmented--tabs" role="tablist">
         <button class="segmented__btn is-active" data-rtab="bookmarks" role="tab">Bookmarks</button>
         <button class="segmented__btn" data-rtab="notes" role="tab">Notes</button>
+        <button class="segmented__btn" data-rtab="related" role="tab">Related</button>
       </div>
       <button class="iconbtn iconbtn--xs" id="readerPanelClose" aria-label="Close panel"><span data-icon="xmark"></span></button>
     </div>
     <div class="reader__panel-body" id="readerPanelBody"></div>
+    <div class="reader__panel-body rdisc" id="readerRelated" hidden></div>
   </aside>
 
   <!-- Page overview: a thumbnail of every page, used to jump anywhere in the book -->
@@ -278,6 +449,40 @@
 </div>
 
 <!-- ============ Settings ============ -->
+  <!-- Flipbook AI: the document assistant. A sibling of the reader so opening it
+       never changes the page layout or the page-flip geometry. -->
+  <aside class="ai" id="aiPanel" aria-label="Flipbook AI" hidden>
+    <header class="ai__head" data-drag>
+      <div class="ai__brand">
+        <span class="ai__mark" data-icon="sparkles"></span>
+        <div class="ai__ident">
+          <div class="ai__name">Flipbook AI</div>
+          <div class="ai__doc" id="aiDocName">No document</div>
+        </div>
+      </div>
+      <div class="ai__headbtns">
+        <button class="iconbtn iconbtn--xs" id="aiNewBtn" title="New conversation" aria-label="New conversation"><span data-icon="plus"></span></button>
+        <button class="iconbtn iconbtn--xs" id="aiClearHlBtn" title="Clear highlights" aria-label="Clear highlights"><span data-icon="highlight"></span></button>
+        <button class="iconbtn iconbtn--xs" id="aiCloseBtn" title="Close (Esc)" aria-label="Close assistant"><span data-icon="xmark"></span></button>
+      </div>
+    </header>
+
+    <div class="ai__status" id="aiStatus"></div>
+    <div class="ai__feed" id="aiFeed" aria-live="polite"></div>
+
+    <footer class="ai__composer">
+      <div class="ai__ctxbar" id="aiContext"></div>
+      <div class="ai__inputwrap">
+        <textarea id="aiInput" class="ai__input" rows="1" placeholder="Ask about this document…" aria-label="Ask about this document"></textarea>
+        <div class="ai__inputbar">
+          <span class="ai__hint">⌘↩ to send</span>
+          <button class="btn btn--quiet btn--sm" id="aiStop" hidden>Stop</button>
+          <button class="btn btn--primary btn--sm ai__send" id="aiSend">Ask</button>
+        </div>
+      </div>
+    </footer>
+  </aside>
+
 <div class="sheet-scrim" id="settingsScrim" hidden>
   <div class="sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <header class="sheet__head">
@@ -290,8 +495,142 @@
       <button class="sheet__tab" data-stab="library">Library</button>
       <button class="sheet__tab" data-stab="shortcuts">Shortcuts</button>
       <button class="sheet__tab" data-stab="storage">Storage</button>
+      <button class="sheet__tab" data-stab="backup">Backup</button>
+      <button class="sheet__tab" data-stab="finder">PDF Finder</button>
+      <button class="sheet__tab" data-stab="ai">Flipbook AI</button>
+      <button class="sheet__tab" data-stab="discovery">Research</button>
+      <button class="sheet__tab" data-stab="zlib">Z-Library</button>
     </nav>
     <div class="sheet__body" id="settingsBody"></div>
+  </div>
+</div>
+
+<!-- ============ Backup & Restore Sheet ============ -->
+<div class="sheet-scrim" id="backupScrim" hidden>
+  <div class="sheet sheet--backup" id="backupSheet" role="dialog" aria-modal="true" aria-labelledby="backupTitle">
+    <header class="sheet__head">
+      <h2 class="sheet__title" id="backupTitle">Backup & Restore</h2>
+      <button class="iconbtn iconbtn--xs" id="backupClose" aria-label="Close backup"><span data-icon="xmark"></span></button>
+    </header>
+    <nav class="sheet__tabs" role="tablist" id="backupTabs">
+      <button class="sheet__tab is-active" data-btab="export">Export Backup</button>
+      <button class="sheet__tab" data-btab="restore">Import & Restore</button>
+    </nav>
+    <div class="sheet__body" id="backupBody">
+      <!-- Export Pane -->
+      <div id="backupExportPane">
+        <div class="backup-summary" id="backupSummaryCard"></div>
+
+        <div class="backup-section-header">
+          <span>Include in Backup</span>
+          <div class="backup-select-toggles">
+            <button type="button" class="btn btn--quiet btn--xs" id="backupSelectAllBtn">Select All</button>
+            <button type="button" class="btn btn--quiet btn--xs" id="backupDeselectAllBtn">Deselect All</button>
+          </div>
+        </div>
+
+        <div class="backup-options-grid" id="backupOptionsList"></div>
+
+        <div class="backup-progress-card" id="backupExportProgress" hidden>
+          <div class="backup-progress-header">
+            <span id="backupExportStatusText">Backing up library…</span>
+            <span id="backupExportPercentText">0%</span>
+          </div>
+          <div class="loading__bar"><div class="loading__fill" id="backupExportProgressFill"></div></div>
+          <div class="backup-progress-actions">
+            <button type="button" class="btn btn--quiet btn--sm" id="backupExportCancelBtn">Cancel</button>
+          </div>
+        </div>
+
+        <div class="sheet__footer" id="backupExportFooter">
+          <div class="backup-footer-info" id="backupFooterInfo">Ready to back up</div>
+          <button type="button" class="btn btn--primary" id="backupStartExportBtn">Export Backup…</button>
+        </div>
+      </div>
+
+      <!-- Restore Pane -->
+      <div id="backupRestorePane" hidden>
+        <div class="backup-restore-picker">
+          <p class="backup-help-text">Choose a <code>.flipbookbackup</code> archive from another Mac or an earlier backup to restore your library, organization, and preferences.</p>
+          <div class="backup-picker-row">
+            <button type="button" class="btn btn--primary" id="backupChooseArchiveBtn">Choose Backup Archive…</button>
+            <span class="backup-chosen-path" id="backupChosenPathText">No archive selected</span>
+          </div>
+        </div>
+
+        <!-- Inspection card shown once archive is selected -->
+        <div class="backup-inspection-card" id="backupInspectionCard" hidden>
+          <div class="inspection-header">
+            <span class="inspection-title" id="inspectionTitle">Archive Contents</span>
+            <span class="inspection-badge" id="inspectionVersionBadge">v1.0.0</span>
+          </div>
+          <div class="inspection-stats" id="inspectionStats"></div>
+          <div class="inspection-warnings" id="inspectionWarnings" hidden></div>
+        </div>
+
+        <!-- Conflict handling & options -->
+        <div class="backup-restore-options" id="backupRestoreOptions" hidden>
+          <div class="backup-section-header">
+            <span>Restoration Strategy</span>
+          </div>
+          <div class="strategy-radios">
+            <label class="radio-label">
+              <input type="radio" name="restoreConflictStrategy" value="replace" checked>
+              <div class="radio-text">
+                <strong>Clean Restore (Replace Current Library)</strong>
+                <span>Recommended when migrating to a new Mac. Restores the exact library state. An automatic safety snapshot is saved before restoring.</span>
+              </div>
+            </label>
+            <label class="radio-label">
+              <input type="radio" name="restoreConflictStrategy" value="merge">
+              <div class="radio-text">
+                <strong>Merge with Current Library</strong>
+                <span>Preserves current books and adds non-duplicate items from the archive.</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="backup-section-header" style="margin-top: 14px;">
+            <span>Settings & Caches</span>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="restorePreferencesCheckbox" checked>
+            <span>Restore layout, sorting, and reading appearance preferences</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="restoreOfflineCheckbox" checked>
+            <span>Restore offline downloaded copies of cloud documents</span>
+          </label>
+        </div>
+
+        <div class="backup-progress-card" id="backupRestoreProgress" hidden>
+          <div class="backup-progress-header">
+            <span id="backupRestoreStatusText">Restoring library…</span>
+            <span id="backupRestorePercentText">0%</span>
+          </div>
+          <div class="loading__bar"><div class="loading__fill" id="backupRestoreProgressFill"></div></div>
+          <div class="backup-progress-actions">
+            <button type="button" class="btn btn--quiet btn--sm" id="backupRestoreCancelBtn">Cancel</button>
+          </div>
+        </div>
+
+        <div class="sheet__footer" id="backupRestoreFooter" hidden>
+          <div class="backup-footer-info" id="backupRestoreFooterInfo">Ready to restore</div>
+          <button type="button" class="btn btn--primary" id="backupStartRestoreBtn">Restore Library</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ AI Organize Library Modal ============ -->
+<div class="sheet-scrim" id="aiOrganizeScrim" hidden>
+  <div class="sheet sheet--ai" id="aiOrganizeSheet" role="dialog" aria-modal="true" aria-labelledby="aiOrganizeTitle">
+    <header class="sheet__head">
+      <h2 class="sheet__title" id="aiOrganizeTitle">AI Organize Library</h2>
+      <button class="iconbtn iconbtn--xs" id="aiOrganizeClose" aria-label="Close AI Organize"><span data-icon="xmark"></span></button>
+    </header>
+    <div class="sheet__body" id="aiOrganizeBody"></div>
   </div>
 </div>
 
@@ -303,9 +642,18 @@
       <button class="menuitem" data-sort="created_at">Date Added</button>
       <button class="menuitem" data-sort="title">Title</button>
       <button class="menuitem" data-sort="author">Author</button>
-      <button class="menuitem" data-sort="last_opened_at">Last Opened</button>
+      <button class="menuitem" data-sort="last_opened_at">Recently Opened</button>
+      <button class="menuitem" data-sort="modified_at">Last Modified</button>
+      <button class="menuitem" data-sort="format">File Type</button>
       <button class="menuitem" data-sort="page_count">Length</button>
       <button class="menuitem" data-sort="size_bytes">File Size</button>
+    </div>
+  </div>
+  <div class="popover__section">
+    <div class="popover__label">Order</div>
+    <div class="menu" id="orderMenu">
+      <button class="menuitem" data-order="asc">Ascending</button>
+      <button class="menuitem" data-order="desc">Descending</button>
     </div>
   </div>
   <div class="popover__section">
@@ -317,6 +665,28 @@
       <button class="menuitem" data-filter="inprogress">In Progress</button>
       <button class="menuitem" data-filter="finished">Finished</button>
     </div>
+  </div>
+  <div class="popover__section" id="storageFilterSection">
+    <div class="popover__label">Storage</div>
+    <div class="menu" id="storageFilterMenu">
+      <button class="menuitem is-active" data-search-filter="storage" data-filter-val="all">All Storage</button>
+      <button class="menuitem" data-search-filter="storage" data-filter-val="local">Local Files Only</button>
+      <button class="menuitem" data-search-filter="storage" data-filter-val="cloud">Cloud / Streamed</button>
+      <button class="menuitem" data-search-filter="storage" data-filter-val="offline">Offline Cached</button>
+    </div>
+  </div>
+  <div class="popover__section" id="fileTypeFilterSection">
+    <div class="popover__label">File Type</div>
+    <div class="menu" id="fileTypeFilterMenu">
+      <button class="menuitem is-active" data-search-filter="fileType" data-filter-val="all">All Formats</button>
+      <button class="menuitem" data-search-filter="fileType" data-filter-val="pdf">PDF Documents</button>
+      <button class="menuitem" data-search-filter="fileType" data-filter-val="epub">EPUB Books</button>
+    </div>
+  </div>
+  <div class="popover__section" id="activeFiltersSection" hidden>
+    <div class="popover__label">Active Filters</div>
+    <div class="filter-chips" id="filterChips"></div>
+    <button class="btn btn--quiet btn--xs" id="clearAllFiltersBtn" style="margin-top:6px;width:100%">Clear All Filters</button>
   </div>
 </div>
 
@@ -358,17 +728,51 @@
 <script src="icons.js"></script>
 <script src="store.js"></script>
 <script src="ui.js"></script>
+<script src="tabs/tab-model.js"></script>
+<script src="split-model.js"></script>
+<script src="workspace/space-model.js"></script>
+<script src="tabs/document-registry.js"></script>
+<script src="tabs/document-pane.js"></script>
+<script src="tabs/tab-bar.js"></script>
+<script src="virtual-list.js"></script>
+<script src="thumbnails.js"></script>
 <script src="status-indicator.js"></script>
 <script src="library.js"></script>
 <script src="remove-sheet.js"></script>
 <script src="folder.js"></script>
+<script src="research.js"></script>
+<script src="quelle.js"></script>
+<script src="annas.js"></script>
 <script src="offline.js"></script>
 <script src="inspector.js"></script>
+<script src="finder.js"></script>
 <script src="settings.js"></script>
+<script src="compare-core.js"></script>
+<script src="pane.js"></script>
 <script src="viewer.js"></script>
+<script src="tabs/tab-manager.js"></script>
+<script src="workspace.js"></script>
+<script src="spaces/host.js"></script>
+<script src="spaces/assistant.js"></script>
+<script src="spaces/notes.js"></script>
+<script src="spaces/related.js"></script>
+<script src="spaces/search.js"></script>
+<script src="spaces/overview.js"></script>
+<script src="spaces/collections.js"></script>
+<script src="spaces/history.js"></script>
+<script src="spaces/organize.js"></script>
+<script src="spaces/snapshots.js"></script>
+<script src="discovery.js"></script>
 <script src="panel.js"></script>
 <script src="editor.js"></script>
 <script src="annotate.js"></script>
+<script src="ai-highlight.js"></script>
+<script src="ai-text.js"></script>
+<script src="ai.js"></script>
+<script src="backup-ui.js"></script>
+<script src="organization.js"></script>
+<script src="ai-organize.js"></script>
+<script src="archives.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
