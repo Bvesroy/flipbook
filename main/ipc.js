@@ -541,17 +541,20 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       return { book: null, reason: `${path.basename(filePath)} is no longer at that location.` };
     }
     try {
+      if (process.env.FLIPBOOK_IMPORT_DEBUG) {
+        try { console.log('IMPORT', filePath, 'size', fs.statSync(filePath).size, 'rows', store.listBooks ? store.listBooks({}).length : '?'); } catch (_) {}
+      }
       const existing = store.resolveBookForFile({
         path: filePath,
         title: path.basename(filePath, path.extname(filePath)),
         sizeBytes: fs.statSync(filePath).size
       });
-      if (existing) return { book: existing, reused: true, reason: null };
+      if (existing) { if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT reuse resolve', existing.id, existing.title); return { book: existing, reused: true, reason: null }; }
       // Copying the file into the library gives it a new path, so a second
       // import of the same PDF would look new and shelve a duplicate. Size and
       // content answer it properly.
       const same = await findSameFile(store, filePath);
-      if (same) return { book: same, reused: true, reason: null };
+      if (same) { if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT reuse same', same.id, same.title); return { book: same, reused: true, reason: null }; }
       return { book: await importPdf(store, filePath, booksDir), reason: null };
     } catch (err) {
       const message = err && err.message ? err.message : String(err || 'unknown error');
@@ -621,6 +624,7 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
         continue;
       }
       const result = await importOne(p);
+      if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT result', p && path.basename(String(p)).slice(0, 40), '=>', result.book ? [result.book.id, result.book.title, result.reused] : result.reason);
       if (result.book) imported.push(result.book);
       else errors.push({ path: typeof p === 'string' ? p : null, message: result.reason });
     }
@@ -1311,6 +1315,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     const errors = [];
     for (const p of pdfs) {
       const result = await importOne(p);
+      if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT result', p && path.basename(String(p)).slice(0, 40), '=>', result.book ? [result.book.id, result.book.title, result.reused] : result.reason);
       if (result.book) imported.push(result.book);
       else errors.push({ path: p, message: result.reason });
     }

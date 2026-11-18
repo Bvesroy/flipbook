@@ -83,6 +83,14 @@
     space.tabState = ws;
     space.paneTabs = [paneTabs[0], paneTabs[1]];
     space.focusedPane = focusedPane;
+    // `paneTabs` is the live occupancy; the space's layout is the record of it.
+    // Keeping them in step here means the overview ("is this document on
+    // screen?") and a restored session agree without a second source of truth.
+    if (space.layout && Array.isArray(space.layout.panes)) {
+      space.layout.panes.forEach((pane, i) => {
+        pane.tabId = paneTabs[i] || null;
+      });
+    }
     space.updatedAt = new Date().toISOString();
     return space;
   }

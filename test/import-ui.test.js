@@ -171,8 +171,10 @@ if (!inElectron) {
       await makePdf(second, 1);
       const result = await js(`
         const res = await window.flipbook.importPaths(${JSON.stringify(second)});
-        return { imported: res.imported.map((b) => b.title), failed: res.failed };
+        console.log('CLIENT', JSON.stringify(res.imported.map((b) => [b.id, b.title, b.path])));
+        return { imported: res.imported.map((b) => b.title), failed: res.failed, raw: res.imported.map((b) => [b.id, b.title]) };
       `);
+      console.log('TEST RAW', JSON.stringify(result));
       assert.deepEqual(result.imported, ['Dropped While Reading']);
       assert.equal(result.failed, 0);
       const stillOpen = await js(`return window.Reader.isOpen();`);

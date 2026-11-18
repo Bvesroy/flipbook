@@ -18,6 +18,7 @@
     "bench:drive": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron tools/drive-bench.js",
     "bench:drive:ab": "node tools/drive-ab.js",
     "bench:drive:app": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu tools/drive-e2e.js",
+    "bench:workspace": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/workspace/bench-workspace.js",
     "bench:thumbs": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/engine.js",
     "bench:thumbs:baseline": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/baseline.js",
     "bench:thumbs:report": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/report.js",

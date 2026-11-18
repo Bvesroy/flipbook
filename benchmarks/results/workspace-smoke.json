@@ -1,0 +1,112 @@
+{
+  "label": "smoke",
+  "at": "2026-11-18T22:59:32.671Z",
+  "dataset": {
+    "books": 120,
+    "pagesPerBook": 80,
+    "pages": 9600,
+    "buildMs": 94,
+    "dbBytes": 7327744
+  },
+  "search": {
+    "common-term": {
+      "n": 20,
+      "min": 6.99,
+      "p50": 7.228,
+      "p95": 8.446,
+      "p99": 8.589,
+      "max": 8.589,
+      "mean": 7.445,
+      "total": 148.894,
+      "documents": 120,
+      "hits": 328,
+      "scope": "library"
+    },
+    "document-specific": {
+      "n": 20,
+      "min": 1.866,
+      "p50": 1.925,
+      "p95": 1.975,
+      "p99": 2.329,
+      "max": 2.329,
+      "mean": 1.937,
+      "total": 38.74,
+      "documents": 10,
+      "hits": 30,
+      "scope": "library"
+    },
+    "phrase": {
+      "n": 20,
+      "min": 7.523,
+      "p50": 7.719,
+      "p95": 9.513,
+      "p99": 9.856,
+      "max": 9.856,
+      "mean": 8.013,
+      "total": 160.265,
+      "documents": 120,
+      "hits": 353,
+      "scope": "library"
+    },
+    "no-hits": {
+      "n": 20,
+      "min": 0.035,
+      "p50": 0.036,
+      "p95": 0.046,
+      "p99": 0.048,
+      "max": 0.048,
+      "mean": 0.038,
+      "total": 0.763,
+      "documents": 0,
+      "hits": 0,
+      "scope": "library"
+    },
+    "scoped": {
+      "n": 20,
+      "min": 1.453,
+      "p50": 1.509,
+      "p95": 1.579,
+      "p99": 1.583,
+      "max": 1.583,
+      "mean": 1.522,
+      "total": 30.434,
+      "scope": "document"
+    }
+  },
+  "snapshots": {
+    "save": {
+      "n": 10,
+      "min": 0.028,
+      "p50": 0.033,
+      "p95": 0.057,
+      "p99": 0.057,
+      "max": 0.057,
+      "mean": 0.038,
+      "total": 0.381
+    },
+    "restore": {
+      "n": 20,
+      "min": 0.011,
+      "p50": 0.013,
+      "p95": 0.02,
+      "p99": 1.735,
+      "max": 1.735,
+      "mean": 0.099,
+      "total": 1.989
+    },
+    "payloadBytes": 2588,
+    "tabs": 32
+  },
+  "relationships": {
+    "list": {
+      "n": 20,
+      "min": 0.006,
+      "p50": 0.006,
+      "p95": 0.008,
+      "p99": 0.008,
+      "max": 0.008,
+      "mean": 0.006,
+      "total": 0.129
+    }
+  }
+}

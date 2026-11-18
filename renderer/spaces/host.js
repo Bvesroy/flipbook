@@ -867,10 +867,7 @@
       closeDrawer();
       return;
     }
-    if (!meta) {
-      if (e.key === 'Escape' && state.drawer && !state.overlay) closeDrawer();
-      return;
-    }
+    if (!meta) return;
     if (e.metaKey && e.ctrlKey) return;
 
     // ⌘⌥1–9 switches workspace; ⌘1–9 stays with tabs.
@@ -883,22 +880,27 @@
       }
       return;
     }
-    if (e.altKey) return;
+    // ⌘⌥⇧O is the overview, because ⌘⇧O already imports a folder.
+    if (e.altKey) {
+      if (key === 'o') {
+        e.preventDefault();
+        runCommand('space.overview');
+      }
+      return;
+    }
     if (!e.shiftKey && key === 'y') {
       e.preventDefault();
       runCommand('history.open');
       return;
     }
     if (!e.shiftKey) return;
+    // Inside a field, a shifted letter belongs to the field. Search is the one
+    // exception: it is a jump out of writing, and it keeps the draft.
+    if (isTyping(e.target) && key !== 'f') return;
 
     if (key === 'f') {
       e.preventDefault();
       runCommand('search.cross');
-      return;
-    }
-    if (key === 'o') {
-      e.preventDefault();
-      runCommand('space.overview');
       return;
     }
     if (key === 'k') {
@@ -913,7 +915,6 @@
     }
     if (key === 'n') {
       e.preventDefault();
-      if (isTyping(e.target)) return;
       runCommand('panel.notes');
       return;
     }
