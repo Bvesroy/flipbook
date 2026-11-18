@@ -221,7 +221,7 @@ Deleting the app does not delete this directory. Back it up if the library matte
 Stated plainly, because they are real:
 
 - **macOS only in practice.** Nothing prevents a Linux or Windows build, but it has not been attempted or tested.
-- **Released unsigned.** `electron-builder` produces the dmg and zip in [`dist/`](dist) and the release carries them with SHA-256 sums, but nothing is signed or notarised, so macOS complains on first launch. See [Get it](#get-it).
+- **Released unsigned.** `electron-builder` produces the dmg and zip in `dist/` and the release carries them with SHA-256 sums, but nothing is signed or notarised, so macOS complains on first launch. See [Get it](#get-it).
 - **EPUB support is partial.** EPUB files are parsed and paginated into a combined HTML document for reading; EPUB-specific layout and CSS quirks are not fully handled.
 - **Streamed books can be cached offline.** Opening a share link streams into memory; right-clicking or inspecting allows downloading to `.flipbook/offline/` for permanent offline access.
 - **Streaming needs Range support for large files.** A host that returns the whole body on every request is fetched once and capped at 512 MB.
