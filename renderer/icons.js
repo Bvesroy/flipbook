@@ -38,6 +38,7 @@
     folder: '<path d="M2.2 4.2a1 1 0 0 1 1-1h3l1.4 1.8h5.2a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V4.2Z"/>',
     archive: '<rect x="2.2" y="3.4" width="11.6" height="2.6" rx=".7"/><path d="M3.4 6v6.4a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V6"/><path d="M6.3 9.1h3.4"/>',
     check: '<path d="m3.4 8.4 3 3 6.2-6.6"/>',
+    shelf: '<path d="M2.9 3.4h2.3v9.2H2.9z"/><path d="M5.9 2.6h2.3v10H5.9z"/><path d="m9.1 3.1 2.2-.5.9 9.9-2.2.5z"/>',
     ellipsis: '<circle cx="3.4" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.6" cy="8" r="1" fill="currentColor" stroke="none"/>',
     info: '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.2v3.6M8 5.3v.1"/>',
     clock: '<circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.3 1.4"/>',

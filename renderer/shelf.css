@@ -1,0 +1,443 @@
+/* ============================================================================
+   Shelf layout — the library as a curved row of books, in three dimensions.
+
+   Contract: tokens only for surfaces and type (tokens.css); no raw hex in the
+   component layer except the cloth palette below, which is a material, not a
+   theme colour. Full-bleed, one screen, owns its own gestures.
+
+   Structure per book (this is what makes the effect):
+     .shelfview__book     the 3D pivot, transformed every frame
+       .shelfview__spine  the plane facing the reader at rest  (translateZ d/2)
+       .shelfview__cover  a perpendicular plane, turned 90deg  (rotateY 90)
+   At the centre the pivot turns -90deg, which swings the cover out to face the
+   reader; off-centre the spine faces out. That quarter turn is the effect.
+
+   File ownership: renderer/shelf.css — Shelf module only.
+   ========================================================================== */
+
+.shelfview {
+  /* Local materials. The cloth palette is deliberately muted: spine titles sit
+     on these in warm white, and a saturated cloth would fight the covers. */
+  --cloth-1: #6b2f2c;
+  --cloth-2: #4d5340;
+  --cloth-3: #3c4a57;
+  --cloth-4: #8a6a2f;
+  --cloth-5: #2c3a55;
+  --cloth-6: #5a3348;
+  --cloth-7: #3d5148;
+  --spine-ink: rgba(248, 242, 232, 0.92);
+  --spine-foil: rgba(248, 242, 232, 0.42);
+  --shelf-floor: radial-gradient(46% 54px at 50% 50%, rgba(28, 26, 24, 0.26), rgba(28, 26, 24, 0) 74%);
+
+  --ruler-area: 88px;
+  --shelf-h: 380px;
+  --shelf-d: 253px;
+  --shelf-ws: 27px;
+
+  position: relative;
+  height: calc(100% + var(--space-6) + var(--space-16));
+  margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) calc(-1 * var(--space-16));
+  overflow: hidden;
+  contain: layout style;
+  background: var(--bg-content);
+  outline: none;
+  perspective: 1400px;
+  perspective-origin: 50% 41%;
+}
+
+:root[data-theme='dark'] .shelfview {
+  --shelf-floor: radial-gradient(46% 54px at 50% 50%, rgba(236, 232, 224, 0.12), rgba(236, 232, 224, 0) 74%);
+}
+
+/* The floor: a soft pool where the row meets the surface, so the books are
+   standing on something instead of floating. */
+.shelfview__floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 260px;
+  pointer-events: none;
+  background: var(--shelf-floor);
+  filter: blur(2px);
+}
+
+/* ---- stage ---------------------------------------------------------------- */
+
+.shelfview__stage {
+  /* A zero-size pivot at the row's centre: every book's transform is measured
+     from here, which is also the perspective origin. Anchoring it to the pane's
+     top-left put the quarter-turned centre cover at the far edge. */
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  touch-action: pan-y;
+}
+
+.shelfview__book {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.shelfview__book[hidden] {
+  display: none;
+}
+
+/* ---- faces ---------------------------------------------------------------- */
+
+.shelfview__spine,
+.shelfview__cover {
+  position: absolute;
+  height: var(--shelf-h);
+  top: calc(-0.5 * var(--shelf-h));
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.shelfview__spine {
+  width: var(--shelf-ws);
+  left: calc(-0.5 * var(--shelf-ws));
+  transform: translateZ(calc(0.5 * var(--shelf-d)));
+  border-radius: 2px 0 0 2px;
+  background: var(--cloth, var(--bg-cover-plate));
+  overflow: hidden;
+  cursor: pointer;
+}
+
+/* Rounding and a raking light: the spine is a cylinder, not a stripe. */
+.shelfview__spine::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.34),
+    rgba(255, 255, 255, 0.12) 42%,
+    rgba(0, 0, 0, 0.2)
+  );
+}
+
+.shelfview__spine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: var(--shade, 0);
+  pointer-events: none;
+}
+
+.shelfview__spine-title {
+  position: absolute;
+  left: 50%;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--spine-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.shelfview__cover {
+  width: var(--shelf-d);
+  left: calc(-0.5 * var(--shelf-d));
+  transform: rotateY(90deg) translateZ(calc(0.5 * var(--shelf-ws)));
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--bg-cover-plate);
+  box-shadow: var(--shadow-cover);
+  cursor: pointer;
+}
+
+.shelfview__cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: var(--shade, 0);
+  pointer-events: none;
+}
+
+.shelfview__cover img,
+.shelfview__cover canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* placeholder face for a book with no artwork yet */
+.shelfview__plate {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  text-align: center;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0) 62%),
+    var(--bg-cover-plate);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+
+.shelfview__plate-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--fg-primary);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+.shelfview__plate-rule {
+  width: 22px;
+  height: 1px;
+  margin: 0 auto;
+  background: var(--accent);
+  opacity: 0.7;
+}
+
+/* ---- open ring ------------------------------------------------------------ */
+
+.shelfview__ring {
+  position: absolute;
+  z-index: 5;
+  width: 42px;
+  height: 42px;
+  margin: -21px 0 0 -21px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  background: var(--bg-scrim);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  transform: scale(0);
+  transform-origin: 50% 50%;
+  will-change: transform;
+  color: var(--accent-fg);
+}
+
+.shelfview__ring svg {
+  width: 12px;
+  height: 12px;
+  margin-left: 2px;
+}
+
+/* ---- caption -------------------------------------------------------------- */
+
+.shelfview__caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  text-align: center;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.shelfview__mask {
+  position: relative;
+  overflow: hidden;
+  width: min(80vw, 640px);
+  text-align: center;
+}
+
+.shelfview__title {
+  display: block;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-tight);
+  color: var(--fg-primary);
+  /* Titles run long: elide rather than clip, and never reflow the mask. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.shelfview__sub {
+  display: block;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+
+.shelfview__rule {
+  display: block;
+  width: 18px;
+  height: 1px;
+  /* The mask is a full caption width wide; the rule is centred inside it
+     rather than pinned to its left edge. */
+  margin: 0 auto;
+  background: var(--accent);
+}
+
+.shelfview__meta {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+}
+
+/* ---- arrows --------------------------------------------------------------- */
+
+.shelfview__arrow {
+  position: absolute;
+  z-index: 6;
+  width: 36px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  color: var(--fg-tertiary);
+  border-radius: var(--radius-sm);
+}
+
+.shelfview__arrow svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.shelfview__arrow:hover {
+  color: var(--accent-fg);
+  background: var(--bg-hover);
+}
+
+.shelfview__arrow--l {
+  left: var(--space-5);
+}
+
+.shelfview__arrow--r {
+  right: var(--space-5);
+}
+
+/* ---- ruler ----------------------------------------------------------------- */
+
+.shelfview__ruler {
+  position: absolute;
+  left: var(--space-8);
+  right: var(--space-8);
+  bottom: var(--space-5);
+  height: 40px;
+  user-select: none;
+  z-index: 4;
+}
+
+.shelfview__line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 13px;
+  height: 1px;
+  background: var(--fg-tertiary);
+  opacity: 0.5;
+}
+
+.shelfview__tick {
+  position: absolute;
+  top: 12.5px;
+  width: 1px;
+  background: var(--fg-tertiary);
+}
+
+.shelfview__tick--maj {
+  height: 8px;
+  background: var(--fg-secondary);
+  opacity: 0.75;
+}
+
+.shelfview__tick--min {
+  height: 4px;
+  opacity: 0.4;
+}
+
+.shelfview__dot {
+  position: absolute;
+  top: 9px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg-content);
+  will-change: left;
+}
+
+.shelfview__hit {
+  position: absolute;
+  left: calc(-1 * var(--space-6));
+  right: calc(-1 * var(--space-6));
+  top: calc(-1 * var(--space-4));
+  bottom: calc(-1 * var(--space-10));
+}
+
+.shelfview__count {
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  color: var(--fg-tertiary);
+}
+
+/* ---- no books yet ---------------------------------------------------------- */
+
+.shelfview__none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: var(--space-8);
+}
+
+/* ---- small shelves ---------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .shelfview__title {
+    font-size: var(--text-xl);
+  }
+
+  .shelfview__arrow--l {
+    left: var(--space-2);
+  }
+
+  .shelfview__arrow--r {
+    right: var(--space-2);
+  }
+
+  .shelfview__ruler {
+    left: var(--space-5);
+    right: var(--space-5);
+  }
+
+  .shelfview__count {
+    display: none;
+  }
+}

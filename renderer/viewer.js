@@ -746,20 +746,48 @@
     }, 260);
   }
 
+  let horizontalAccum = 0;
+  let horizontalFlipTimer = null;
+
   reader.addEventListener(
     'wheel',
     (e) => {
       const pane = activePane();
       if (!pane) return;
       if (!e.ctrlKey) {
-        // Two fingers scrolling a zoomed page: pan by the trackpad delta scaled
-        // by the chosen sensitivity.
+        // Two fingers scrolling:
+        // Case A: When zoomed in, pan by trackpad delta
         const record = panes[focused];
-        if (!record || !record.stage.classList.contains('is-zoomed')) return;
-        e.preventDefault();
-        const factor = scrollFactor();
-        record.stage.scrollLeft += e.deltaX * factor;
-        record.stage.scrollTop += e.deltaY * factor;
+        if (record && record.stage && record.stage.classList.contains('is-zoomed')) {
+          e.preventDefault();
+          const factor = scrollFactor();
+          record.stage.scrollLeft += e.deltaX * factor;
+          record.stage.scrollTop += e.deltaY * factor;
+          return;
+        }
+
+        // Case B: In normal unzoomed reading, two-finger horizontal swipe/sliding turns the page
+        const dX = e.deltaX;
+        const dY = e.deltaY;
+        if (Math.abs(dX) > Math.abs(dY) && Math.abs(dX) > 4) {
+          e.preventDefault();
+          horizontalAccum += dX;
+          clearTimeout(horizontalFlipTimer);
+          horizontalFlipTimer = setTimeout(() => {
+            horizontalAccum = 0;
+          }, 180);
+
+          const SWIPE_THRESHOLD = 50;
+          if (Math.abs(horizontalAccum) >= SWIPE_THRESHOLD) {
+            if (horizontalAccum > 0) {
+              pane.next();
+            } else {
+              pane.prev();
+            }
+            horizontalAccum = 0;
+          }
+          return;
+        }
         return;
       }
       e.preventDefault();

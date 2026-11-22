@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
 <title>Flipbook</title>
+<link rel="stylesheet" href="shelf.css">
+<link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="research.css">
@@ -258,6 +260,9 @@
           </button>
           <button class="segmented__btn" data-layout="detail" title="Detailed List" aria-label="Detailed list">
             <span data-icon="list-detail"></span>
+          </button>
+          <button class="segmented__btn" data-layout="shelf" title="Cover Shelf" aria-label="Cover shelf">
+            <span data-icon="shelf"></span>
           </button>
         </div>
 
@@ -808,6 +813,8 @@
 <script src="backup-ui.js"></script>
 <script src="organization.js"></script>
 <script src="ai-organize.js"></script>
+<script src="shelf.js"></script>
+<script src="archive.js"></script>
 <script src="archives.js"></script>
 <script src="panelui.js"></script>
 <script src="leon-vasari-effects.js"></script>

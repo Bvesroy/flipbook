@@ -1,0 +1,603 @@
+/* ============================================================================
+   Archive home — the film-archive design language, applied to a library.
+
+   One page, one accent, one scale of type. Warm paper, lampblack ink, cobalt
+   for everything that is an instrument (labels, read-head, play ring), and a
+   single hairline weight for every rule. Film grain sits over the whole sheet
+   so the screen reads as print, not as glass.
+
+   Structure
+     .home--archive        the page: paper, grain, sections below the hero
+       .archive__hero      exactly one content pane tall
+         .archive__bar     ident (left) / actions (right)
+         .archive__stage   the curved shelf (window.Shelf mounts here)
+         .tape             twin-reel deck: readout, reels, magnetic ribbon
+         .archive__foot    interaction hint + volume count
+
+   File ownership: renderer/archive.css — Archive module only.
+   ========================================================================== */
+
+.home--archive {
+  /* Paper & pigment. The archive is one material: printed card. */
+  --arch-paper: #ece8e0;
+  --arch-sheet: #f3f0ea;
+  --arch-ink: #141414;
+  --arch-muted: #6d6a63;
+  --arch-cobalt: #1f3fb0;
+  --arch-cobalt-contrast: #f3f0ea;
+  --arch-hairline: rgba(20, 20, 20, 0.14);
+  --arch-rule: rgba(20, 20, 20, 0.9);
+  --arch-play-bg: rgba(236, 232, 224, 0.84);
+  --arch-reel-surface: rgba(20, 20, 20, 0.05);
+  --arch-reel-track: rgba(31, 63, 176, 0.24);
+  --arch-reel-pack: rgba(20, 20, 20, 0.78);
+  --arch-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --arch-floor: radial-gradient(
+    50% 50% at 50% 40%,
+    rgba(40, 32, 20, 0.3),
+    rgba(40, 32, 20, 0.1) 55%,
+    transparent 72%
+  );
+
+  /* Instruments: letterspaced, tabular, never decorative. */
+  --arch-label-size: 10.5px;
+  --arch-label-track: 0.14em;
+
+  margin: calc(-1 * var(--space-6)) calc(-1 * var(--space-6)) calc(-1 * var(--space-16));
+  /* The archive is the page, not a column in it: the shelf has to reach the
+     window edges, so the shared `.home` measure and stack are released. */
+  max-width: none;
+  display: block;
+  min-height: 100%;
+  background: var(--arch-paper);
+  color: var(--arch-ink);
+}
+
+:root[data-theme='dark'] .home--archive {
+  --arch-paper: #111214;
+  --arch-sheet: #181a1e;
+  --arch-ink: #eceae4;
+  --arch-muted: #98968f;
+  --arch-cobalt: #6f93ff;
+  --arch-cobalt-contrast: #0d1017;
+  --arch-hairline: rgba(236, 234, 228, 0.14);
+  --arch-rule: rgba(236, 234, 228, 0.68);
+  --arch-play-bg: rgba(17, 18, 20, 0.82);
+  --arch-reel-surface: rgba(236, 234, 228, 0.06);
+  --arch-reel-track: rgba(111, 147, 255, 0.28);
+  --arch-reel-pack: rgba(236, 234, 228, 0.22);
+  --arch-floor: radial-gradient(
+    50% 50% at 50% 40%,
+    rgba(0, 0, 0, 0.72),
+    rgba(111, 147, 255, 0.14) 55%,
+    transparent 74%
+  );
+}
+
+/* ---- the hero ------------------------------------------------------------- */
+
+.archive__hero {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  height: calc(100vh - var(--toolbar-height));
+  height: calc(100dvh - var(--toolbar-height));
+  min-height: 520px;
+  /* Grid rows round to whole pixels; without this the sheet is one pixel
+     taller than the pane and the page gains a phantom scroll. */
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* Fixed paper / film grain. Multiply on paper, screen on charcoal: the sheet
+   has to gain tooth, not lose light. */
+.archive__grain {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  opacity: 0.55;
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.45 0 0 0 0 0.42 0 0 0 0 0.38 0 0 0 0.22 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+:root[data-theme='dark'] .archive__grain {
+  mix-blend-mode: screen;
+  opacity: 0.16;
+}
+
+/* ---- archival labels ------------------------------------------------------ */
+
+.archive__mark,
+.archive__meta,
+.archive__link,
+.archive__box,
+.archive__hint,
+.archive__count,
+.tape__index,
+.tape__title,
+.tape__author,
+.tape__pages {
+  font-family: var(--font-ui);
+  font-weight: var(--weight-semibold);
+  font-size: var(--arch-label-size);
+  line-height: 1;
+  letter-spacing: var(--arch-label-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.archive__bar {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6) 0;
+}
+
+.archive__ident {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.archive__mark {
+  color: var(--arch-cobalt);
+}
+
+.archive__meta {
+  color: var(--arch-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.archive__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  flex: none;
+}
+
+.archive__link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--arch-cobalt);
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--arch-ease);
+}
+
+.archive__link:hover {
+  opacity: 0.62;
+}
+
+/* The boxed label primitive: 21px tall, hairline keyline, no fill. */
+.archive__box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 21px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--arch-rule);
+  background: transparent;
+  color: var(--arch-ink);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--arch-ease),
+    color var(--duration-fast) var(--arch-ease);
+}
+
+.archive__box:hover {
+  background: var(--arch-ink);
+  color: var(--arch-sheet);
+}
+
+/* ---- the shelf ------------------------------------------------------------ */
+
+.archive__stage {
+  position: relative;
+  min-height: 0;
+  z-index: 2;
+}
+
+/* The shelf keeps its own geometry and gestures; the archive only re-dresses
+   it. Every value below is a material, not a behaviour. */
+.archive .shelfview {
+  --bg-content: transparent;
+  --bg-cover-plate: var(--arch-sheet);
+  --fg-primary: var(--arch-ink);
+  --fg-secondary: var(--arch-muted);
+  --fg-tertiary: var(--arch-muted);
+  --fg-quaternary: var(--arch-muted);
+  --accent: var(--arch-cobalt);
+  --accent-fg: var(--arch-cobalt);
+  --border-hairline: var(--arch-hairline);
+  --shelf-floor: var(--arch-floor);
+  --ruler-area: 0px;
+
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  outline: none;
+}
+
+:root[data-theme='dark'] .archive .shelfview {
+  --shelf-floor: var(--arch-floor);
+}
+
+.archive .shelfview__floor {
+  filter: blur(6px);
+  opacity: 0.9;
+}
+
+/* The tape deck states the position, so the ruler has nothing left to say. */
+.archive .shelfview__ruler {
+  display: none;
+}
+
+.archive .shelfview__title {
+  color: var(--arch-cobalt);
+  font-size: clamp(24px, 2.6vw, 40px);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.015em;
+  line-height: 1.08;
+}
+
+.archive .shelfview__sub {
+  color: var(--arch-cobalt);
+  font-size: 9.5px;
+  letter-spacing: 0.24em;
+}
+
+.archive .shelfview__rule {
+  background: var(--arch-cobalt);
+  width: 18px;
+  margin: 0 auto;
+}
+
+.archive .shelfview__meta {
+  color: var(--arch-ink);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Play ring pinned to the active cover: the one instrument you can press. */
+.archive .shelfview__ring {
+  border: 1px solid var(--arch-cobalt);
+  background: var(--arch-play-bg);
+  color: var(--arch-cobalt);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.archive .shelfview__ring:hover {
+  background: var(--arch-cobalt);
+  color: var(--arch-cobalt-contrast);
+}
+
+/* Hairline arrows on the caption line, where the archive puts them. */
+.archive .shelfview__arrow {
+  color: var(--arch-cobalt);
+  top: calc(41% + var(--shelf-h, 320px) * 0.5 + 36px);
+  width: 36px;
+  height: 36px;
+  border-radius: 0;
+}
+
+.archive .shelfview__arrow:hover {
+  color: var(--arch-cobalt);
+  background: none;
+  opacity: 0.6;
+}
+
+.archive .shelfview__arrow--l {
+  left: calc(50% - min(22vw, 290px));
+}
+
+.archive .shelfview__arrow--r {
+  right: calc(50% - min(22vw, 290px));
+  left: auto;
+}
+
+/* ---- tape deck ------------------------------------------------------------ */
+
+.tape {
+  position: relative;
+  z-index: 6;
+  display: grid;
+  gap: var(--space-1);
+  padding: 0 var(--space-6) var(--space-1);
+}
+
+.tape__readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 0 52px;
+  min-height: 14px;
+}
+
+.tape__now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--arch-cobalt);
+}
+
+.tape__title {
+  color: var(--arch-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(46vw, 420px);
+}
+
+.tape__spec {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--arch-muted);
+  min-width: 0;
+}
+
+.tape__spec > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+
+.tape__dotdot {
+  opacity: 0.4;
+}
+
+.tape__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 40px;
+}
+
+/* Reels: rewind on the left, fast-forward on the right. Both are buttons,
+   because both do work. */
+.tape__reel {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  color: var(--arch-cobalt);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--arch-ease);
+}
+
+.tape__reel:hover {
+  transform: scale(1.06);
+}
+
+.tape__reel svg {
+  width: 36px;
+  height: 36px;
+  display: block;
+}
+
+.tape__housing {
+  opacity: 0.6;
+}
+
+.tape__pack {
+  fill: var(--arch-reel-pack);
+  stroke-opacity: 0.45;
+}
+
+.tape__hub {
+  fill: var(--arch-paper);
+}
+
+.tape__axle {
+  opacity: 0.9;
+}
+
+/* The ribbon: two oxide guide rails, a tension substrate, twenty-three
+   magnetic-head notches and the read-head carriage that rides them. */
+.tape__track {
+  position: relative;
+  flex: 1;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.tape__track:focus-visible {
+  outline: 1.5px solid var(--arch-cobalt);
+  outline-offset: 4px;
+}
+
+.tape__rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--arch-reel-track);
+}
+
+.tape__rail--t {
+  top: 4px;
+}
+
+.tape__rail--b {
+  bottom: 4px;
+}
+
+.tape__substrate {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  bottom: 5px;
+  background: var(--arch-reel-surface);
+}
+
+.tape__fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 1.5px;
+  width: 0;
+  margin-top: -0.75px;
+  background: var(--arch-cobalt);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.tape__bars {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.tape__bar {
+  display: block;
+  border-radius: var(--radius-pill);
+  background: var(--arch-cobalt);
+  will-change: transform, opacity;
+}
+
+.tape__bar--film {
+  width: 2px;
+  height: 12px;
+  opacity: 0.55;
+}
+
+.tape__bar--head {
+  width: 1px;
+  height: 6px;
+  opacity: 0.25;
+}
+
+.tape__head {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  will-change: left;
+}
+
+.tape__head-body {
+  display: block;
+  width: 10px;
+  height: 28px;
+  border: 1px solid var(--arch-cobalt);
+  background: var(--arch-paper);
+}
+
+.tape__head-pin {
+  position: absolute;
+  width: 2px;
+  height: 16px;
+  background: var(--arch-cobalt);
+}
+
+/* ---- foot ---------------------------------------------------------------- */
+
+.archive__foot {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-6) var(--space-4);
+  color: var(--arch-muted);
+}
+
+.archive__count {
+  color: var(--arch-muted);
+}
+
+/* ---- the library below the sheet ----------------------------------------- */
+
+.home--archive > .section {
+  padding: 0 var(--space-6);
+  border-top: 1px solid var(--arch-hairline);
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+}
+
+.home--archive > .section:first-of-type {
+  margin-top: var(--space-10);
+}
+
+.home--archive .section__title {
+  font-family: var(--font-reader);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-regular);
+  letter-spacing: -0.01em;
+  color: var(--arch-ink);
+}
+
+.home--archive .section__action {
+  color: var(--arch-cobalt);
+}
+
+.home--archive .section__action:hover {
+  color: var(--arch-cobalt);
+}
+
+/* ---- small panes --------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .archive__meta {
+    display: none;
+  }
+
+  .tape__readout {
+    padding: 0 6px;
+  }
+
+  .tape__spec {
+    display: none;
+  }
+
+  .tape__title {
+    max-width: 52vw;
+  }
+
+  .archive .shelfview__arrow--l {
+    left: var(--space-2);
+  }
+
+  .archive .shelfview__arrow--r {
+    right: var(--space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archive__link,
+  .archive__box,
+  .tape__reel {
+    transition: none;
+  }
+}

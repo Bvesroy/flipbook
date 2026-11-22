@@ -23,6 +23,7 @@
     researchCategory: null,   // archive/category the reader is browsing
     discoveryView: 'discover', // discover | explore | queue | topics | recent
     discoveryId: null,        // canonical key when a discovery detail is open
+    shelf: localStorage.getItem('flipbook.shelf') || 'all',
     authorName: null,
     layout: localStorage.getItem('flipbook.layout') || 'grid',
     sort: localStorage.getItem('flipbook.sort') || 'created_at',
@@ -76,6 +77,11 @@
     } catch (err) {
       /* storage full or unavailable: the setting is still applied in memory */
     }
+  }
+
+  function setShelf(shelf) {
+    persist('flipbook.shelf', shelf);
+    set({ shelf });
   }
 
   function setLayout(layout) {
@@ -325,6 +331,7 @@
     set,
     emit,
     setLayout,
+    setShelf,
     setSort,
     setSortOrder,
     toggleSortOrder,
