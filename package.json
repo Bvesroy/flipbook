@@ -8,12 +8,16 @@
     "test": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/*.test.js",
     "test:electron": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test test/*.test.js",
     "test:ui": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/reader-ui.test.js",
+    "test:shelf": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/shelf-ui.test.js",
+    "test:highlight": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/highlight-ui.test.js",
     "test:ai": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/ai-ui.test.js",
+    "test:text:ui": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/text-ui.test.js",
     "check:ai": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox tools/ai-check.js",
     "test:publication": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox test/quelle-ui.test.js",
     "test:folder": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu tools/folder-check.js",
     "pack": "electron-builder --dir",
     "install:app": "bash tools/install-app.sh",
+    "install:launcher": "bash tools/install-launcher.sh",
     "dist": "electron-builder",
     "bench:drive": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron tools/drive-bench.js",
     "bench:drive:ab": "node tools/drive-ab.js",
@@ -22,6 +26,9 @@
     "bench:thumbs": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/engine.js",
     "bench:thumbs:baseline": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/baseline.js",
     "bench:thumbs:report": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/thumbnails/report.js",
+    "bench:text": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/text/bench.js",
+    "bench:text:fixture": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/text/make-fixture.js",
+    "bench:text:report": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron benchmarks/text/report.js",
     "check:thumbnails": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu tools/thumbnail-check.js",
     "test:import": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/import-ui.test.js",
     "test:zlib": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/zlib-ui.test.js",
@@ -29,13 +36,32 @@
     "check:zlib": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron tools/zlib-live.js",
     "test:discovery:live": "DISCOVERY_LIVE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/discovery-live.test.js",
     "test:workspace": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/workspace-ui.test.js",
-    "test:tabs": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/tabs-ui.test.js"
+    "test:tabs": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/tabs-ui.test.js",
+    "test:journal": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/journal-ui.test.js",
+    "test:deep-research": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox test/deep-research-ui.test.js",
+    "test:sticky": "env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/sticky-notes-ui.test.js",
+    "test:handwriting": "env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/handwriting-ui.test.js",
+    "test:settings:core": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test test/settings-core.test.js",
+    "test:settings:ui": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/settings-ui.test.js",
+    "test:librarian": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/librarian.test.js",
+    "test:librarian:ui": "env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/librarian-ui.test.js",
+    "test:cloud": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/cloud-core.test.js",
+    "test:cloud:contracts": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/cloud-contracts.test.js",
+    "test:cloud:ui": "env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --no-sandbox --disable-gpu --test-concurrency=1 --test test/cloud-ui.test.js",
+    "test:reading": "env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/reading-ui.test.js",
+    "test:pageturn": "env -u ELECTRON_RUN_AS_NODE ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/pageturn-ui.test.js",
+    "test:cloud:providers": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/cloud-providers.test.js",
+    "test:cloud:all": "npm run test:cloud && npm run test:cloud:providers && npm run test:cloud:contracts && npm run test:cloud:ui",
+    "test:settings:wiring": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/settings-wiring.test.js",
+    "test:settings": "npm run test:settings:core && npm run test:settings:wiring && npm run test:settings:ui",
+    "test:pageturn:contract": "node --test test/pageturn-contract.test.js"
   },
   "devDependencies": {
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "adm-zip": "^0.6.0",
     "better-sqlite3": "^11.10.0",
     "canvas": "^3.2.3",
@@ -64,6 +90,12 @@
       "!docs/**",
       "!tools/**",
       "!_icon_tmp/**",
+      "!.superpowers/**",
+      "!.gitup/**",
+      "!.gitsy/**",
+      "!.tmp.driveupload/**",
+      "!.tmp.drivedownload/**",
+      "!*.tmp.js",
       "!*.md"
     ],
     "mac": {
@@ -79,5 +111,8 @@
     "url": "git+https://github.com/Bvesroy/flipbook.git"
   },
   "homepage": "https://github.com/Bvesroy/flipbook#readme",
-  "private": true
+  "private": true,
+  "allowScripts": {
+    "electron@31.7.7": true
+  }
 }
