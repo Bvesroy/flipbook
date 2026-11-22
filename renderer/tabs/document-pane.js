@@ -177,22 +177,25 @@
       await Promise.all(initialRenders);
 
       this.measureBase();
-      this.flip = new St.PageFlip(this.el, {
-        width: Math.max(200, this.baseW),
-        height: Math.max(200, this.baseH),
-        size: 'stretch',
-        drawShadow: true,
-        flippingTime: 400,
-        startPage: initialZeroIdx,
-        showCover: false,
-        swipeDistance: 20,
-        clickEvent: true,
-        disableFlipByClick: false,
-        mobileScrollSupport: true,
-        usePortrait: false,
-        maxShadowOpacity: 0.7,
-        minFlipWidth: 40
-      });
+      const flipOpts = (window.FlipbookSettings && window.FlipbookSettings.getPageFlipOptions)
+        ? window.FlipbookSettings.getPageFlipOptions(this.baseW, this.baseH, initialZeroIdx)
+        : {
+            width: Math.max(200, this.baseW),
+            height: Math.max(200, this.baseH),
+            size: 'stretch',
+            drawShadow: true,
+            flippingTime: 400,
+            startPage: initialZeroIdx,
+            showCover: false,
+            swipeDistance: 20,
+            clickEvent: true,
+            disableFlipByClick: false,
+            mobileScrollSupport: true,
+            usePortrait: false,
+            maxShadowOpacity: 0.7,
+            minFlipWidth: 40
+          };
+      this.flip = new St.PageFlip(this.el, flipOpts);
 
       this.flip.loadFromHTML(this.el.querySelectorAll('.page'));
 
@@ -200,7 +203,17 @@
         this.syncNearby();
         if (this.hooks.onFlip) this.hooks.onFlip(this.page);
       });
-      this.flip.on('changeState', () => {
+      this.flip.on('changeState', (e) => {
+        const state = e && e.data != null ? e.data : (this.flip && this.flip.getState ? this.flip.getState() : '');
+        if (state === 'flipping' || state === 'user_fold' || state === 'fold_corner') {
+          this.el.classList.add('is-page-flipping');
+          this.el.style.setProperty('--flip-shadow-intensity', '0.52');
+          this.el.style.setProperty('--flip-curl-radius', '6px');
+        } else {
+          this.el.classList.remove('is-page-flipping');
+          this.el.style.setProperty('--flip-shadow-intensity', '0.35');
+          this.el.style.setProperty('--flip-curl-radius', '2px');
+        }
         this.syncNearby();
         if (this.hooks.onState) this.hooks.onState(this.page);
       });
@@ -218,6 +231,28 @@
 
     // ------------------------------ navigation -----------------------------
 
+    async slidePageTo(targetZeroBased, direction = null) {
+      if (!this.flip) return;
+      const idx = Math.max(0, Math.min(Math.round(targetZeroBased), this.total - 1));
+      const current = this.flip.getCurrentPageIndex ? this.flip.getCurrentPageIndex() : 0;
+      if (idx === current) return this.page;
+
+      const dir = direction != null ? direction : (idx < current ? -1 : 1);
+      const stage = this.el;
+      const outClass = dir > 0 ? 'reader-slide-out-left' : 'reader-slide-out-right';
+      const inClass = dir > 0 ? 'reader-slide-in-right' : 'reader-slide-in-left';
+
+      stage.classList.add(outClass);
+      setTimeout(() => stage.classList.remove(outClass), 200);
+
+      const result = await this.goToPage(idx);
+
+      stage.classList.add(inClass);
+      setTimeout(() => stage.classList.remove(inClass), 200);
+
+      return result;
+    }
+
     async goToPage(zeroBased) {
       if (!this.flip) return;
       const idx = Math.max(0, Math.min(Math.round(zeroBased), this.total - 1));
@@ -233,8 +268,8 @@
         if (rightIdx < this.total) renders.push(this.renderPageAtIndex(rightIdx, this.renderedScale));
         await Promise.all(renders);
       }
-      if (typeof this.flip.flipToPage === 'function') this.flip.flipToPage(idx);
-      else if (typeof this.flip.flip === 'function') this.flip.flip(idx);
+      if (typeof this.flip.flip === 'function') this.flip.flip(idx);
+      else if (typeof this.flip.flipToPage === 'function') this.flip.flipToPage(idx);
       else if (typeof this.flip.turnToPage === 'function') this.flip.turnToPage(idx);
       this.syncNearby();
       return this.page;

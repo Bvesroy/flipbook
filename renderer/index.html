@@ -16,6 +16,9 @@
 <link rel="stylesheet" href="tabs/tabs.css">
 <link rel="stylesheet" href="workspace.css">
 <link rel="stylesheet" href="spaces.css">
+<link rel="stylesheet" href="settings/settings.css">
+<link rel="stylesheet" href="panelui-components.css">
+<link rel="stylesheet" href="leon-vasari-effects.css">
 </head>
 <body>
 
@@ -347,6 +350,18 @@
   </header>
 
   <footer class="reader__chrome reader__chrome--bottom">
+    <div id="readerScrubPreview" class="scrub-preview" hidden>
+      <div class="scrub-preview__card">
+        <div class="scrub-preview__thumb">
+          <canvas id="scrubPreviewCanvas" width="120" height="160"></canvas>
+          <div class="scrub-preview__shimmer" id="scrubPreviewShimmer"></div>
+        </div>
+        <div class="scrub-preview__info">
+          <span class="scrub-preview__page" id="scrubPreviewPage">Page 1</span>
+          <span class="scrub-preview__total" id="scrubPreviewTotal">/ 0</span>
+        </div>
+      </div>
+    </div>
     <input type="range" class="reader__scrub" id="readerScrub" min="0" max="0" value="0" aria-label="Reading progress">
     <div class="reader__meta">
       <button class="btn btn--quiet btn--sm" id="readerPrev"><span data-icon="chevron-left"></span> Prev</button>
@@ -746,7 +761,28 @@
 <script src="offline.js"></script>
 <script src="inspector.js"></script>
 <script src="finder.js"></script>
-<script src="settings.js"></script>
+<script src="settings/core/definitions/core.js"></script>
+<script src="settings/core/definitions/advanced.js"></script>
+<script src="settings/core/definitions/system.js"></script>
+<script src="settings/core/registry.js"></script>
+<script src="settings/core/persistence.js"></script>
+<script src="settings/core/history.js"></script>
+<script src="settings/core/profiles.js"></script>
+<script src="settings/core/store.js"></script>
+<script src="settings/core/transfer.js"></script>
+<script src="settings/appearance.js"></script>
+<script src="settings/search.js"></script>
+<script src="settings/preview.js"></script>
+<script src="settings/profiles-ui.js"></script>
+<script src="settings/history-ui.js"></script>
+<script src="settings/transfer-ui.js"></script>
+<script src="settings/diagnostics.js"></script>
+<script src="settings/shortcuts-ui.js"></script>
+<script src="settings/panels.js"></script>
+<script src="settings/ui.js"></script>
+<script src="settings/app-integration.js"></script>
+<script src="settings/index.js"></script>
+<script src="panelui.js"></script>
 <script src="compare-core.js"></script>
 <script src="pane.js"></script>
 <script src="viewer.js"></script>
@@ -773,6 +809,8 @@
 <script src="organization.js"></script>
 <script src="ai-organize.js"></script>
 <script src="archives.js"></script>
+<script src="panelui.js"></script>
+<script src="leon-vasari-effects.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

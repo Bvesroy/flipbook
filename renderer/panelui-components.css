@@ -1,0 +1,771 @@
+/* ============================================================================
+   PanelUI Component & Motion Architecture (from npx create-panelui-app)
+   Applied to FlipBook Desktop Application.
+
+   Principles:
+   - UI-thread feel & physics-driven springs (stiffness: 300, damping: 20, mass: 0.4)
+   - Tactile press feedback (AnimatedPressable: scale 0.97 on active press with spring release)
+   - Spring-driven Switch toggling with thumb elongation & recoil
+   - Floating glass dialogs, sheets, and toast notifications
+   - Accessible WCAG 2.2 AA & prefers-reduced-motion discipline
+   ========================================================================== */
+
+/* =========================================================================
+   1. ANIMATED PRESSABLE (TACTILE BUTTONS & CARDS)
+   ========================================================================= */
+
+/* Base tactile interaction for standard buttons */
+.btn,
+.iconbtn,
+.tb-btn,
+.set-btn,
+.set-seg-btn,
+.modal__btn,
+.panelui-pressable {
+  position: relative;
+  transition: transform var(--duration-base) var(--ease-spring-bounce),
+              box-shadow var(--duration-base) var(--ease-out),
+              background-color var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out),
+              opacity var(--duration-fast) var(--ease-out);
+  will-change: transform;
+}
+
+/* Hover micro-lift */
+@media (hover: hover) and (pointer: fine) {
+  .btn:not(:disabled):hover,
+  .set-btn:not(:disabled):hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .iconbtn:not(:disabled):hover,
+  .tb-btn:not(:disabled):hover {
+    transform: translateY(-0.5px);
+  }
+}
+
+/* Press state: scale down with rapid timing (PanelUI AnimatedPressable) */
+.btn:not(:disabled):active,
+.set-btn:not(:disabled):active,
+.modal__btn:not(:disabled):active {
+  transform: scale(var(--press-scale-btn, 0.97)) translateY(0) !important;
+  opacity: 0.92;
+  transition: transform var(--duration-press, 80ms) var(--ease-out),
+              opacity var(--duration-press, 80ms) var(--ease-out) !important;
+}
+
+.iconbtn:not(:disabled):active,
+.tb-btn:not(:disabled):active {
+  transform: scale(var(--press-scale-icon, 0.94)) translateY(0) !important;
+  opacity: 0.88;
+  transition: transform var(--duration-press, 80ms) var(--ease-out),
+              opacity var(--duration-press, 80ms) var(--ease-out) !important;
+}
+
+/* Card & Cover tactile press feedback */
+.set-card,
+.set-profile-card,
+.book__cover {
+  transition: transform var(--duration-base) var(--ease-spring-smooth),
+              box-shadow var(--duration-base) var(--ease-spring-smooth);
+}
+
+.set-profile-card:active {
+  transform: scale(var(--press-scale-card, 0.985));
+  transition: transform var(--duration-press, 80ms) var(--ease-out);
+}
+
+/* Dropzone tactile breathing & dragover */
+.dz {
+  transition: transform var(--duration-base) var(--ease-spring-bounce),
+              border-color var(--duration-base) var(--ease-out),
+              background-color var(--duration-base) var(--ease-out),
+              box-shadow var(--duration-base) var(--ease-out) !important;
+}
+
+.dz:hover {
+  transform: scale(1.012);
+  box-shadow: 0 8px 24px rgba(10, 132, 255, 0.12);
+}
+
+.dz.drag-over,
+.dz:active {
+  transform: scale(1.025) !important;
+  box-shadow: 0 12px 36px var(--accent-subtle) !important;
+}
+
+/* =========================================================================
+   2. PANELUI SPRING SWITCH
+   ========================================================================= */
+
+.set-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  background: rgba(120, 120, 128, 0.24);
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  padding: 2px;
+  transition: background-color var(--duration-switch) var(--ease-out),
+              box-shadow var(--duration-switch) var(--ease-out);
+  outline: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-theme='dark'] .set-switch {
+  background: rgba(120, 120, 128, 0.38);
+}
+
+.set-switch.is-on {
+  background: var(--accent, #0a84ff);
+}
+
+.set-switch:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+/* Switch Thumb with Spring Recoil & Travel */
+.set-switch__thumb {
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 1px rgba(0, 0, 0, 0.15);
+  transform: translateX(0);
+  transition: transform var(--duration-switch) var(--ease-spring-bounce),
+              width var(--duration-press) var(--ease-out);
+  will-change: transform, width;
+}
+
+.set-switch.is-on .set-switch__thumb {
+  transform: translateX(18px);
+}
+
+/* Physical stretch deformation on press (iOS / PanelUI Reanimated physical feedback) */
+.set-switch:active .set-switch__thumb {
+  width: 24px;
+  transform: scaleX(1.15);
+}
+
+.set-switch.is-on:active .set-switch__thumb {
+  transform: translateX(14px) scaleX(1.15);
+}
+
+/* =========================================================================
+   3. PANELUI SEGMENTED CONTROLS & TABS
+   ========================================================================= */
+
+.set-segmented {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+  position: relative;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+:root[data-theme='dark'] .set-segmented {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.set-seg-btn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  position: relative;
+  z-index: 1;
+  transition: color var(--duration-fast) var(--ease-out),
+              transform var(--duration-press) var(--ease-out);
+}
+
+.set-seg-btn:hover:not(.is-active) {
+  color: var(--fg-primary);
+}
+
+.set-seg-btn:active {
+  transform: scale(0.96);
+}
+
+.set-seg-btn.is-active {
+  background: var(--bg-elevated, #ffffff);
+  color: var(--fg-primary, #000000);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0.5px 1px rgba(0, 0, 0, 0.08);
+  font-weight: 600;
+  animation: panelui-pill-pop var(--duration-pill) var(--ease-spring-snappy);
+}
+
+:root[data-theme='dark'] .set-seg-btn.is-active {
+  background: #3a3a3c;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+@keyframes panelui-pill-pop {
+  0% { transform: scale(0.95); }
+  60% { transform: scale(1.02); }
+  100% { transform: scale(1); }
+}
+
+/* Document Tab Strip Interactive Feedback */
+.tab {
+  transition: transform var(--duration-fast) var(--ease-spring-smooth),
+              background var(--duration-fast) var(--ease-out),
+              color var(--duration-fast) var(--ease-out),
+              box-shadow var(--duration-fast) var(--ease-out) !important;
+}
+
+.tab:active {
+  transform: scale(0.98);
+}
+
+.tab.is-active {
+  animation: panelui-tab-pop var(--duration-base) var(--ease-spring-snappy);
+}
+
+@keyframes panelui-tab-pop {
+  0% { transform: translateY(1px) scale(0.98); }
+  70% { transform: translateY(-0.5px) scale(1.005); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+/* =========================================================================
+   4. PANELUI DIALOG & MODAL SPRING ENTRANCE
+   ========================================================================= */
+
+.modal-scrim,
+.sheet-scrim {
+  transition: opacity var(--duration-slow) var(--ease-spring-smooth);
+}
+
+.modal,
+.sheet--settings-system {
+  animation: panelui-modal-in var(--duration-slow) var(--ease-spring-bounce) both;
+  will-change: transform, opacity;
+}
+
+@keyframes panelui-modal-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.sheet--settings-system.is-closing {
+  animation: panelui-modal-out var(--duration-fast) var(--ease-out) forwards;
+}
+
+@keyframes panelui-modal-out {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.97) translateY(8px);
+  }
+}
+
+/* Popover spring reveal */
+.popover {
+  animation: panelui-popover-in var(--duration-fast) var(--ease-spring-snappy) both;
+  transform-origin: top right;
+}
+
+@keyframes panelui-popover-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* =========================================================================
+   5. PANELUI TOAST SYSTEM
+   ========================================================================= */
+
+#toast,
+.toast {
+  border-radius: var(--radius-xl, 14px);
+  backdrop-filter: blur(20px) saturate(190%);
+  -webkit-backdrop-filter: blur(20px) saturate(190%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.08);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  transition: opacity var(--duration-toast) var(--ease-spring-bounce),
+              transform var(--duration-toast) var(--ease-spring-bounce),
+              box-shadow var(--duration-toast) var(--ease-out);
+}
+
+#toast.on,
+.toast.is-on {
+  animation: panelui-toast-in var(--duration-toast) var(--ease-spring-bounce) both;
+}
+
+@keyframes panelui-toast-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(24px) scale(0.92);
+  }
+  75% {
+    transform: translateX(-50%) translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+/* =========================================================================
+   6. PANELUI FLUID SHIMMER SKELETON
+   ========================================================================= */
+
+.skeleton::after,
+.cover-placeholder::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.12) 50%,
+    transparent 100%
+  ) !important;
+  transform: translateX(-100%);
+  animation: panelui-shimmer 1.5s var(--ease-in-out) infinite !important;
+}
+
+:root[data-theme='light'] .skeleton::after,
+:root[data-theme='light'] .cover-placeholder::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.06) 50%,
+    transparent 100%
+  ) !important;
+}
+
+@keyframes panelui-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* =========================================================================
+   7. READER VIEWPORT MOTION & PAGE TURN LIGHTING
+   ========================================================================= */
+
+#vw {
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+/* 3D Page Curl Dynamics & Dynamic Shadow Falloff */
+.reader.is-page-flipping {
+  --flip-shadow-intensity: 0.52;
+}
+
+.reader .stf__outerShadow {
+  opacity: var(--flip-shadow-intensity, 0.4);
+  pointer-events: none;
+}
+
+.reader .stf__innerShadow {
+  opacity: var(--flip-shadow-intensity, 0.4);
+  pointer-events: none;
+}
+
+/* Center spine specular lighting crease */
+.reader .reader__stage {
+  position: relative;
+}
+
+.reader .reader__stage::after {
+  content: '';
+  position: absolute;
+  top: 5%;
+  bottom: 5%;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.12) 15%,
+    rgba(0, 0, 0, 0.22) 50%,
+    rgba(0, 0, 0, 0.12) 85%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0.85;
+}
+
+:root[data-theme='dark'] .reader .reader__stage::after {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 15%,
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(255, 255, 255, 0.06) 85%,
+    transparent 100%
+  );
+}
+
+/* =========================================================================
+   8. BOOK COVER OPENING & CLOSING CHOREOGRAPHY (SHARED-AXIS TRANSITION)
+   ========================================================================= */
+
+.book-opening-proxy {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  transform-origin: center center;
+  border-radius: var(--radius-sm, 4px);
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.25);
+  animation: book-cover-open 380ms var(--ease-spring-bounce) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes book-cover-open {
+  0% {
+    opacity: 0.95;
+    transform: perspective(1000px) rotateY(0deg) scale(1);
+  }
+  45% {
+    opacity: 1;
+    transform: perspective(1000px) rotateY(-18deg) scale(1.06) translateZ(40px);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(1000px) rotateY(0deg) scale(1.15) translateZ(0);
+  }
+}
+
+.reader-entering {
+  animation: reader-stage-enter 360ms var(--ease-spring-smooth) both;
+}
+
+@keyframes reader-stage-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.96) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.reader-closing {
+  animation: reader-stage-exit 260ms var(--ease-out) both;
+}
+
+@keyframes reader-stage-exit {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+}
+
+/* =========================================================================
+   9. FULLSCREEN CHROME AUTOHIDE & MOMENTUM PEEK
+   ========================================================================= */
+
+.reader.is-full .reader__chrome--top,
+.reader.is-full .reader__chrome--bottom {
+  transition: transform 320ms var(--ease-spring-bounce),
+              opacity 260ms var(--ease-out),
+              box-shadow 320ms var(--ease-out) !important;
+  will-change: transform, opacity;
+}
+
+/* Peek states: user is hovering near the edge */
+.reader.is-full.peek-top:not(.edge-top) .reader__chrome--top {
+  opacity: 0.75 !important;
+  transform: translateY(calc(-100% + 22px)) !important;
+  pointer-events: auto !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.reader.is-full.peek-bottom:not(.edge-bottom) .reader__chrome--bottom {
+  opacity: 0.75 !important;
+  transform: translateY(calc(100% - 20px)) !important;
+  pointer-events: auto !important;
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.28);
+}
+
+/* Edge reveal states: user reached edge or entered chrome */
+.reader.is-full.edge-top .reader__chrome--top {
+  opacity: 1 !important;
+  transform: translateY(0) !important;
+  pointer-events: auto !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.reader.is-full.edge-bottom .reader__chrome--bottom {
+  opacity: 1 !important;
+  transform: translateY(0) !important;
+  pointer-events: auto !important;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* =========================================================================
+   10. PAGE SCRUB & THUMBNAIL FILMSTRIP PREVIEW
+   ========================================================================= */
+
+.reader__chrome--bottom {
+  position: absolute;
+  overflow: visible !important;
+}
+
+.scrub-preview {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  pointer-events: none;
+  animation: panelui-popover-in var(--duration-fast) var(--ease-spring-snappy) both;
+  transition: left 120ms cubic-bezier(0.2, 0.9, 0.3, 1),
+              opacity var(--duration-fast) var(--ease-out),
+              transform var(--duration-fast) var(--ease-spring-snappy);
+}
+
+.scrub-preview__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--bg-elevated, #ffffff);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg, 10px);
+  padding: 8px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.32), 0 2px 8px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+}
+
+:root[data-theme='dark'] .scrub-preview__card {
+  background: rgba(36, 36, 38, 0.92);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.scrub-preview__thumb {
+  position: relative;
+  width: 120px;
+  height: 160px;
+  background: var(--bg-cover-plate, #2c2c2e);
+  border-radius: var(--radius-sm, 4px);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.scrub-preview__thumb canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.scrub-preview__shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+.scrub-preview__thumb.is-loading .scrub-preview__shimmer {
+  animation: panelui-shimmer 1.2s infinite;
+}
+
+.scrub-preview__info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: var(--text-xs, 11px);
+  font-weight: 600;
+  color: var(--fg-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.scrub-preview__total {
+  color: var(--fg-secondary);
+  font-weight: 400;
+}
+
+/* Scrub input track & thumb interaction */
+.reader__scrub {
+  -webkit-appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.25);
+  outline: none;
+  cursor: pointer;
+  transition: height var(--duration-fast) var(--ease-out),
+              background var(--duration-fast) var(--ease-out);
+}
+
+.reader__scrub:hover {
+  height: 8px;
+  background: rgba(120, 120, 128, 0.35);
+}
+
+.reader__scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease-spring-bounce),
+              box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.reader__scrub:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.reader__scrub:active::-webkit-slider-thumb {
+  transform: scale(1.35);
+  box-shadow: 0 0 0 4px var(--accent-subtle);
+}
+
+/* =========================================================================
+   10. HORIZONTAL SLIDING PAGE TRANSITION ENGINE
+   PanelUI spring physics (stiffness 300, damping 20, mass 0.4)
+   ========================================================================= */
+
+.reader__book.reader-slide-out-left {
+  animation: reader-page-slide-out-left 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.reader__book.reader-slide-out-right {
+  animation: reader-page-slide-out-right 120ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.reader__book.reader-slide-in-right {
+  animation: reader-page-slide-in-right 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.reader__book.reader-slide-in-left {
+  animation: reader-page-slide-in-left 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes reader-page-slide-out-left {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-40px, 0, 0) scale(0.985);
+    opacity: 0.65;
+  }
+}
+
+@keyframes reader-page-slide-out-right {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(40px, 0, 0) scale(0.985);
+    opacity: 0.65;
+  }
+}
+
+@keyframes reader-page-slide-in-right {
+  0% {
+    transform: translate3d(40px, 0, 0) scale(0.985);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes reader-page-slide-in-left {
+  0% {
+    transform: translate3d(-40px, 0, 0) scale(0.985);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+/* =========================================================================
+   11. ACCESSIBILITY: REDUCED MOTION OVERRIDES (WCAG 2.2 AA)
+   ========================================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .iconbtn,
+  .tb-btn,
+  .set-btn,
+  .set-seg-btn,
+  .set-switch,
+  .set-switch__thumb,
+  .modal,
+  .sheet--settings-system,
+  .popover,
+  #toast,
+  .toast,
+  .tab,
+  .dz,
+  .skeleton::after,
+  .cover-placeholder::after,
+  .book-opening-proxy,
+  .reader-entering,
+  .reader-closing,
+  .scrub-preview,
+  .reader__book.reader-slide-out-left,
+  .reader__book.reader-slide-out-right,
+  .reader__book.reader-slide-in-right,
+  .reader__book.reader-slide-in-left {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .set-switch.is-on .set-switch__thumb {
+    transform: translateX(18px) !important;
+  }
+}

@@ -574,22 +574,26 @@
     const bw = baseW;
     const bh = baseH;
 
-    flip = new St.PageFlip(BE, {
-      width: Math.max(200, bw),
-      height: Math.max(200, bh),
-      size: 'stretch',
-      drawShadow: true,
-      flippingTime: 400,
-      startPage: initialZeroIdx,
-      showCover: false,
-      swipeDistance: 20,
-      clickEvent: true,
-      disableFlipByClick: false,
-      mobileScrollSupport: true,
-      usePortrait: false,
-      maxShadowOpacity: 0.7,
-      minFlipWidth: 40
-    });
+    const flipOpts = (window.FlipbookSettings && window.FlipbookSettings.getPageFlipOptions)
+      ? window.FlipbookSettings.getPageFlipOptions(bw, bh, initialZeroIdx)
+      : {
+          width: Math.max(200, bw),
+          height: Math.max(200, bh),
+          size: 'stretch',
+          drawShadow: true,
+          flippingTime: 400,
+          startPage: initialZeroIdx,
+          showCover: false,
+          swipeDistance: 20,
+          clickEvent: true,
+          disableFlipByClick: false,
+          mobileScrollSupport: true,
+          usePortrait: false,
+          maxShadowOpacity: 0.7,
+          minFlipWidth: 40
+        };
+
+    flip = new St.PageFlip(BE, flipOpts);
 
     flip.loadFromHTML(BE.querySelectorAll('.page'));
 
