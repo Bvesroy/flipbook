@@ -876,6 +876,46 @@
   }
   syncSidebarToggle(Store.state.sidebarVisible);
 
+  // ---- Mode switcher: General ↔ Journal ----
+  const modeSwitcher = $('modeSwitcher');
+
+  function syncModeSwitcher(view) {
+    if (!modeSwitcher) return;
+    const isJournal = view === 'journal';
+    modeSwitcher.dataset.mode = isJournal ? 'journal' : 'general';
+    modeSwitcher.setAttribute('aria-label', isJournal ? 'Switch to General mode' : 'Switch to Journal mode');
+    modeSwitcher.title = isJournal
+      ? 'Switch to General mode (⌘⇧J)'
+      : 'Switch to Journal mode (⌘⇧J)';
+    modeSwitcher.setAttribute('aria-pressed', String(isJournal));
+  }
+
+  if (modeSwitcher) {
+    modeSwitcher.addEventListener('click', () => {
+      const isJournal = modeSwitcher.dataset.mode === 'journal';
+      if (isJournal) {
+        Store.navigate('home');
+      } else {
+        Store.navigate('journal');
+        if (window.JournalView) window.JournalView.load();
+      }
+    });
+  }
+
+  // Keep the pill in sync whenever the view changes
+  Store.subscribe((s) => syncModeSwitcher(s.view));
+  syncModeSwitcher(Store.state.view);
+
+  // Keyboard shortcut ⌘⇧J (matches the File menu "New Journal" ⌘⇧J but with
+  // no modifier conflict — navigate vs create — so we check the target view)
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'J') {
+      if (!modeSwitcher) return;
+      modeSwitcher.click();
+      e.preventDefault();
+    }
+  });
+
   // Layout switch
   document.querySelectorAll('[data-layout]').forEach((btn) => {
     btn.addEventListener('click', () => {
