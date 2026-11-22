@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="settings/settings.css">
 <link rel="stylesheet" href="app.css">
+<!-- AGENT 2: navigation system -->
+<link rel="stylesheet" href="nav/nav.css">
 <link rel="stylesheet" href="shelf.css">
 <link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="research.css">
@@ -778,6 +780,17 @@
 <script src="vendor/page-flip.browser.js"></script>
 <script src="icons.js"></script>
 <script src="store.js"></script>
+<!-- AGENT 2: navigation system (must load before app.js) -->
+<script src="nav/router.js"></script>
+<script src="nav/shortcut-registry.js"></script>
+<script src="nav/history.js"></script>
+<script src="nav/theme.js"></script>
+<script src="nav/sidebar-resize.js"></script>
+<script src="nav/command-palette.js"></script>
+<script src="nav/universal-search.js"></script>
+<script src="nav/section-switcher.js"></script>
+<script src="nav/favorites.js"></script>
+<script src="nav/context-menu.js"></script>
 <!-- Settings client: reads the registry and values from the main process and
      keeps them in step with its broadcast. Loaded before every feature module
      that consumes a preference. -->
@@ -908,6 +921,8 @@
 <script src="explorer/shell.js"></script>
 <script src="explorer/entry.js"></script>
 <script src="app.js"></script>
+<!-- AGENT 2: nav index (runs after app.js so Library/Settings/Reader are defined) -->
+<script src="nav/index.js"></script>
 <script src="cloud/cloud-view.js"></script>
 <script src="cloud/all-files.js"></script>
 </body>
