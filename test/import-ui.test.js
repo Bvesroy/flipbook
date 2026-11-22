@@ -30,11 +30,15 @@ if (!inElectron) {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'flipbook-import-ui-'));
   app.setPath('userData', sandbox);
 
-  async function makePdf(target, pages = 2) {
+  async function makePdf(target, pages = 2, label = '') {
     const doc = await PDFDocument.create();
     for (let i = 0; i < pages; i += 1) {
       const page = doc.addPage([200, 300]);
       page.drawText(`Page ${i + 1}`, { x: 20, y: 150 });
+      // Two fixtures with the same page count are byte-identical otherwise, and
+      // the library dedupes on content — which is correct, and useless for a
+      // test that expects a new book.
+      if (label) page.drawText(label, { x: 20, y: 120 });
     }
     fs.writeFileSync(target, await doc.save());
     return target;
@@ -168,17 +172,30 @@ if (!inElectron) {
       assert.equal(opened.isOpen, true, 'the reader really is open');
 
       const second = path.join(sandbox, 'Dropped While Reading.pdf');
-      await makePdf(second, 1);
+      await makePdf(second, 1, 'Dropped while reading');
       const result = await js(`
         const res = await window.flipbook.importPaths(${JSON.stringify(second)});
-        console.log('CLIENT', JSON.stringify(res.imported.map((b) => [b.id, b.title, b.path])));
-        return { imported: res.imported.map((b) => b.title), failed: res.failed, raw: res.imported.map((b) => [b.id, b.title]) };
+        return { imported: res.imported.map((b) => b.title), failed: res.failed };
       `);
-      console.log('TEST RAW', JSON.stringify(result));
       assert.deepEqual(result.imported, ['Dropped While Reading']);
       assert.equal(result.failed, 0);
       const stillOpen = await js(`return window.Reader.isOpen();`);
       assert.equal(stillOpen, true, 'and the open book was not disturbed');
+    });
+
+    await t.test('importing the same bytes again reuses the book instead of shelving a duplicate', async () => {
+      const before = await js(`const books = await window.flipbook.listBooks({}); return books.map((b) => [b.id, b.title]);`);
+      const copy = path.join(sandbox, 'Selected Book (download again).pdf');
+      fs.copyFileSync(book, copy);
+      const res = await js(`
+        const out = await window.flipbook.importPaths(${JSON.stringify(copy)});
+        const books = await window.flipbook.listBooks({});
+        return { imported: out.imported.map((b) => [b.id, b.title]), total: books.length };
+      `);
+      assert.equal(res.total, before.length, 'the library did not grow');
+      const original = before.find(([id]) => id === (res.imported[0] || [])[0]);
+      assert.ok(original, 'the import answered with the book that was already there');
+      assert.equal(original[1], 'Selected Book');
     });
 
     await t.test('a file that is not there is described, not swallowed', async () => {

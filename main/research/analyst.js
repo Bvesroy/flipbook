@@ -42,6 +42,83 @@ HYPOTHESES
 CAVEATS
 - <what the corpus cannot tell us about this question>`;
 
+const ACTIONS = {
+  'explain-paper': {
+    label: 'Explain this paper',
+    instruction: 'Explain the core research contribution of the open paper: the problem it addresses, the methodology used, key results, and underlying assumptions. Use only what is in the document text and cite the paper.'
+  },
+  'find-related': {
+    label: 'Find related papers',
+    instruction: 'From the supplied papers, identify the most closely related publications, explain why they are relevant, and cite each by title and year.'
+  },
+  'compare-papers': {
+    label: 'Compare two papers',
+    instruction: 'Compare the two papers directly: what problem each addresses, where their methodologies align or differ, their respective trade-offs, and which to read first. Cite both papers.'
+  },
+  'identify-gaps': {
+    label: 'Identify research gaps',
+    instruction: 'Based strictly on the admitted limitations and open questions in the supplied papers, identify what remains unaddressed or under-studied in this set of papers. Never claim something has never been studied outside this set.'
+  },
+  'extract-equations': {
+    label: 'Extract important equations',
+    instruction: 'Extract the important equations, mathematical formulations, objective functions, or formulas from the paper. Explain what each variable represents based on the text. If no equations are present, state that plainly.'
+  },
+  'find-supporting': {
+    label: 'Find supporting research',
+    instruction: 'Identify which papers in the supplied corpus provide supporting evidence, empirical validation, or theoretical foundations for the open paper. Cite each paper specifically.'
+  },
+  'generate-reading-list': {
+    label: 'Generate a reading list',
+    instruction: 'Organize the supplied papers into a structured, pedagogical reading list: start with foundational papers, then core methodology, followed by recent advances and alternative viewpoints. Cite each paper by title and year and give one sentence on why to read it at that stage.'
+  },
+  'summarize-collection': {
+    label: 'Summarize a research collection',
+    instruction: 'Provide a synthesis of this collection of research papers: the common research theme, the main schools of thought or methodology represented, key findings across the collection, and what topics are missing from this collection.'
+  }
+};
+
+/**
+ * Deterministic equation extraction from academic paper text or LaTeX.
+ */
+function extractEquationsFromText(text = '') {
+  if (!text) return [];
+  const equations = [];
+  const seen = new Set();
+  const push = (expr, context) => {
+    const clean = String(expr || '').trim().replace(/\s+/g, ' ');
+    if (!clean || clean.length < 3 || seen.has(clean)) return;
+    seen.add(clean);
+    equations.push({
+      equation: clean,
+      context: (context || '').slice(0, 140)
+    });
+  };
+
+  const envRegex = /\\begin\{(?:equation|align|gather|multline)\*?\}([\s\S]*?)\\end\{(?:equation|align|gather|multline)\*?\}/gi;
+  let match;
+  while ((match = envRegex.exec(text)) !== null) {
+    push(match[1], text.slice(Math.max(0, match.index - 80), match.index));
+  }
+  const displayRegex = /(?:\$\$|\\\[)([\s\S]*?)(?:\$\$|\\\])/g;
+  while ((match = displayRegex.exec(text)) !== null) {
+    push(match[1], text.slice(Math.max(0, match.index - 80), match.index));
+  }
+  const inlineRegex = /\$([^\$\n]{3,120})\$/g;
+  while ((match = inlineRegex.exec(text)) !== null) {
+    if (/[=+\-*/\\_^<>]/.test(match[1])) {
+      push(match[1], text.slice(Math.max(0, match.index - 60), match.index));
+    }
+  }
+  const formRegex = /(?:(?:[A-Za-z]\s*(?:\([^)]+\))?|[A-Za-z]_[a-z0-9]+)\s*=\s*[^.\n,;]{3,80})/g;
+  while ((match = formRegex.exec(text)) !== null) {
+    const raw = match[0].trim();
+    if (/[0-9a-zA-Z]/.test(raw) && !seen.has(raw)) {
+      push(raw, text.slice(Math.max(0, match.index - 60), match.index));
+    }
+  }
+  return equations.slice(0, 15);
+}
+
 /**
  * @param {object} options
  * @param {object} options.providers - the existing AI provider manager
@@ -285,7 +362,335 @@ function createResearchAnalyst(options = {}) {
     return out;
   }
 
-  return { ask, compare, corpusPrompt, parseAnswer, ANALYST_SYSTEM_PROMPT };
+  /**
+   * Run a designated research assistant action.
+   *
+   * Grounded in the supplied papers and anchor. Calls configured AI provider
+   * if available, or falls back to deterministic extraction and synthesis.
+   * Cites actual documents used in every answer.
+   */
+  async function runAction(actionId, params = {}) {
+    const actionDef = ACTIONS[actionId] || { label: actionId, instruction: params.question || '' };
+    let anchor = params.anchor || null;
+    const papers = (params.papers || []).slice();
+
+    if (!anchor && params.bookId != null) {
+      if (options.service && typeof options.service.anchorFor === 'function') {
+        anchor = options.service.anchorFor(params.bookId);
+      } else if (options.store) {
+        const b = options.store.getBook ? options.store.getBook(params.bookId) : null;
+        const meta = options.store.getPublicationMeta ? options.store.getPublicationMeta(params.bookId) : null;
+        if (b || meta) {
+          anchor = {
+            bookId: params.bookId,
+            title: (meta && meta.title) || (b && b.title) || 'Document',
+            authors: (meta && meta.authors) || (b && b.author ? [b.author] : []),
+            year: (meta && meta.year) || null,
+            doi: (meta && meta.doi) || null,
+            abstract: (meta && meta.abstract) || ''
+          };
+        }
+      }
+    }
+
+    if (params.otherBookId != null) {
+      let otherDoc = null;
+      if (options.service && typeof options.service.anchorFor === 'function') {
+        otherDoc = options.service.anchorFor(params.otherBookId);
+      } else if (options.store) {
+        const b = options.store.getBook ? options.store.getBook(params.otherBookId) : null;
+        const meta = options.store.getPublicationMeta ? options.store.getPublicationMeta(params.otherBookId) : null;
+        if (b || meta) {
+          otherDoc = {
+            bookId: params.otherBookId,
+            title: (meta && meta.title) || (b && b.title) || 'Document',
+            authors: (meta && meta.authors) || (b && b.author ? [b.author] : []),
+            year: (meta && meta.year) || null,
+            doi: (meta && meta.doi) || null,
+            abstract: (meta && meta.abstract) || ''
+          };
+        }
+      }
+      if (otherDoc && !papers.some((p) => p.title === otherDoc.title)) {
+        papers.push(otherDoc);
+      }
+    }
+
+    if (params.collectionId != null && options.store && options.store.getDb) {
+      try {
+        const colRow = options.store.getDb().prepare('SELECT * FROM research_collections WHERE id = ?').get(params.collectionId);
+        if (colRow) {
+          params.collectionName = colRow.name;
+        }
+        const itemRows = options.store.getDb().prepare(`
+          SELECT i.*, b.title as book_title, b.author as book_author
+          FROM research_collection_items i
+          LEFT JOIN books b ON b.id = i.book_id
+          WHERE i.collection_id = ?
+        `).all(params.collectionId);
+        for (const it of itemRows) {
+          papers.push({
+            bookId: it.book_id,
+            title: it.title || it.book_title || 'Document',
+            authors: it.book_author ? [it.book_author] : []
+          });
+        }
+      } catch (_) {}
+    }
+
+    let text = params.text || (anchor && (anchor.text || anchor.abstract)) || '';
+    if (!text && anchor && anchor.bookId && options.store && typeof options.store.bookPages === 'function') {
+      try {
+        const pages = options.store.bookPages(anchor.bookId, 1, 10);
+        if (Array.isArray(pages) && pages.length) {
+          text = pages.map((p) => p.text || '').join('\n');
+        }
+      } catch (_) {}
+    }
+
+    // Collect cited documents for attribution
+    const allDocs = [];
+    if (anchor && anchor.title) allDocs.push(anchor);
+    for (const p of papers) {
+      if (p && p.title && !allDocs.some((d) => d.title === p.title)) allDocs.push(p);
+    }
+    const citations = allDocs.map((doc, idx) => ({
+      index: idx + 1,
+      bookId: doc.bookId || null,
+      canonicalKey: doc.canonicalKey || null,
+      title: doc.title,
+      year: doc.year || 'n.d.',
+      authors: Array.isArray(doc.authors) ? doc.authors : [],
+      doi: doc.doi || null,
+      arxivId: doc.arxivId || null,
+      venue: doc.venue || null
+    }));
+
+    // If a provider is configured and available, try the AI path first
+    let aiResult = null;
+    if (providers) {
+      try {
+        const provider = await providers.resolve(params.providerId || null);
+        const docManifest = citations.map((c) => `[${c.index}] "${c.title}" (${c.year})${c.authors.length ? ` by ${c.authors.slice(0, 3).join(', ')}` : ''}`).join('\n');
+        const contextText = corpusPrompt(papers, anchor);
+        const prompt = `${docManifest}\n\n${contextText}\n\nACTION: ${actionDef.label}\nINSTRUCTION: ${actionDef.instruction}\n${params.query ? `USER QUERY: ${params.query}\n` : ''}\n\nCite documents using [n] notation.`;
+
+        const response = await provider.chat({
+          messages: [
+            { role: 'system', content: ANALYST_SYSTEM_PROMPT },
+            { role: 'user', content: prompt }
+          ],
+          signal: params.signal || null,
+          temperatureOverride: 0.2,
+          maxTokensOverride: 1200
+        });
+
+        if (response && response.text) {
+          const parsed = parseAnswer(response.text);
+          aiResult = {
+            ok: true,
+            action: actionId,
+            label: actionDef.label,
+            answer: response.text,
+            evidence: parsed.evidence,
+            hypotheses: parsed.hypotheses,
+            caveats: parsed.caveats,
+            citations,
+            provider: provider.id,
+            model: response.model || provider.model || null
+          };
+        }
+      } catch (err) {
+        log(`AI provider chat unavailable for ${actionId}, using deterministic engine: ${err && err.message}`);
+      }
+    }
+
+    if (aiResult) return aiResult;
+
+    // Deterministic fallback engine for the action
+    return generateDeterministicActionResult(actionId, actionDef, anchor, papers, text, citations);
+  }
+
+  function generateDeterministicActionResult(actionId, actionDef, anchor, papers, text, citations) {
+    const evidence = [];
+    const hypotheses = [];
+    const caveats = [
+      'Generated using document metadata and extracted text. No external AI provider was queried.'
+    ];
+
+    let answer = '';
+
+    switch (actionId) {
+      case 'explain-paper': {
+        const doc = anchor || papers[0];
+        if (!doc) {
+          return { ok: false, reason: 'no-document', message: 'No document supplied to explain.' };
+        }
+        const title = doc.title;
+        const year = doc.year || 'n.d.';
+        const authors = (doc.authors || []).join(', ') || 'Unknown authors';
+        const abstract = doc.abstract || 'No abstract available.';
+        const method = doc.methodology ? (doc.methodology.label || doc.methodology) : 'Empirical / computational';
+        const domains = (doc.domains || []).map((d) => (typeof d === 'string' ? d : d.label || d.id)).filter(Boolean);
+
+        evidence.push(`Paper: "${title}" (${year}) by ${authors}.`);
+        evidence.push(`Methodology: ${method}.`);
+        if (domains.length) evidence.push(`Primary domains: ${domains.join(', ')}.`);
+        evidence.push(`Abstract summary: ${abstract.slice(0, 320)}...`);
+
+        hypotheses.push(`The core contribution appears focused on ${domains[0] || 'the stated problem'} using ${method.toLowerCase()} techniques.`);
+        caveats.push('Explanation is grounded in metadata and abstract text.');
+
+        answer = `### Explanation of "${title}" (${year})\n\n`
+          + `**Authors:** ${authors}\n`
+          + `**Methodology:** ${method}\n\n`
+          + `**Core Research Problem & Findings:**\n${abstract}\n\n`
+          + (domains.length ? `**Domain:** ${domains.join(', ')}\n` : '');
+        break;
+      }
+
+      case 'find-related': {
+        if (!papers.length) {
+          answer = 'No candidate related papers found in the current corpus.';
+          break;
+        }
+        const lines = [`Found ${papers.length} related publication(s) based on content and metadata signals:`];
+        papers.slice(0, 6).forEach((p, idx) => {
+          const cite = `[${idx + 1}] "${p.title}" (${p.year || 'n.d.'})`;
+          const reasons = (p.relevance && p.relevance.reasons) ? p.relevance.reasons.map((r) => r.text).join(' ') : 'Topical alignment.';
+          lines.push(`- **${cite}**: ${reasons}`);
+          evidence.push(`${cite} — ${reasons}`);
+        });
+        answer = lines.join('\n');
+        break;
+      }
+
+      case 'compare-papers': {
+        const pair = papers.slice(0, 2);
+        if (pair.length < 2 && anchor && papers.length >= 1) pair.unshift(anchor);
+        if (pair.length < 2) {
+          return { ok: false, reason: 'need-two', message: 'Select at least two papers to compare.' };
+        }
+        const comparison = compare(pair);
+        const p1 = pair[0];
+        const p2 = pair[1];
+        evidence.push(`[1] "${p1.title}" (${p1.year || 'n.d.'}) vs [2] "${p2.title}" (${p2.year || 'n.d.'})`);
+        for (const obs of comparison.observations) evidence.push(obs);
+        if (comparison.sharedTerms.length) {
+          evidence.push(`Shared vocabulary: ${comparison.sharedTerms.slice(0, 6).join(', ')}.`);
+        }
+        answer = `### Comparison: [1] "${p1.title}" vs [2] "${p2.title}"\n\n`
+          + comparison.observations.map((o) => `- ${o}`).join('\n') + '\n\n'
+          + (comparison.sharedTerms.length ? `**Shared Topics:** ${comparison.sharedTerms.slice(0, 6).join(', ')}\n` : '');
+        break;
+      }
+
+      case 'identify-gaps': {
+        const gapPhrases = ['limit', 'future work', 'open question', 'lack', 'assume', 'challenge', 'remains'];
+        const textSample = [anchor ? anchor.abstract : '', ...papers.map((p) => p.abstract || '')].join(' ');
+        const foundPhrases = gapPhrases.filter((phrase) => textSample.toLowerCase().includes(phrase));
+        if (foundPhrases.length) {
+          evidence.push(`Papers admit constraints around: ${foundPhrases.join(', ')}.`);
+          answer = `### Identified Research Gaps in Supplied Papers\n\n`
+            + `Based on the authors' admitted limitations in the provided corpus:\n`
+            + foundPhrases.map((p) => `- Constraints and discussion regarding "${p}" noted in text.`).join('\n') + '\n\n'
+            + `*Note: These gaps are derived strictly from what the supplied papers state.*`;
+        } else {
+          evidence.push('The abstracts in this corpus state positive findings without explicit limitation markers.');
+          answer = 'The supplied abstracts do not explicitly articulate future work or limitations. Full-text indexing is recommended for deeper gap extraction.';
+        }
+        break;
+      }
+
+      case 'extract-equations': {
+        const eqList = extractEquationsFromText(text || (anchor && anchor.abstract) || '');
+        if (eqList.length) {
+          eqList.forEach((eq, idx) => {
+            evidence.push(`Formula [${idx + 1}]: ${eq.equation}`);
+          });
+          answer = `### Extracted Equations & Formulations\n\n`
+            + eqList.map((eq, idx) => `**Equation ${idx + 1}:**\n\`\`\`latex\n${eq.equation}\n\`\`\`\n*Context:* ${eq.context}\n`).join('\n');
+        } else {
+          answer = 'No explicit mathematical formulas or LaTeX equations were found in the scanned text.';
+          evidence.push('Zero explicit mathematical equation environments found.');
+        }
+        break;
+      }
+
+      case 'find-supporting': {
+        const supporting = papers.filter((p) => {
+          const sig = p.relevance && p.relevance.signals;
+          return sig && ((sig.relation && sig.relation.kind === 'anchor-cites') || (sig.citation && sig.citation.value > 0) || (sig.dataset && sig.dataset.value > 0));
+        });
+        if (supporting.length) {
+          supporting.forEach((s) => evidence.push(`"${s.title}" (${s.year || 'n.d.'}) provides supporting literature or citations.`));
+          answer = `### Supporting Research\n\n`
+            + supporting.map((s) => `- **"${s.title}" (${s.year || 'n.d.'})**: Referenced foundation or shared empirical dataset.`).join('\n');
+        } else {
+          answer = 'No direct citation or shared-dataset supporting relations were identified in the current set.';
+        }
+        break;
+      }
+
+      case 'generate-reading-list': {
+        const sorted = (papers.length ? papers : [anchor]).filter(Boolean).sort((a, b) => (Number(a.year) || 0) - (Number(b.year) || 0));
+        const lines = ['### Recommended Reading Sequence\n'];
+        sorted.forEach((p, idx) => {
+          const phase = idx === 0 ? 'Foundation' : idx === sorted.length - 1 ? 'Recent Advances' : 'Core Methodology';
+          lines.push(`**${idx + 1}. [${phase}] "${p.title}" (${p.year || 'n.d.'})**`);
+          if (p.authors && p.authors.length) lines.push(`   *Authors:* ${p.authors.slice(0, 3).join(', ')}`);
+          if (p.venue) lines.push(`   *Venue:* ${p.venue}`);
+          lines.push('');
+          evidence.push(`[${idx + 1}] "${p.title}" (${p.year || 'n.d.'}) assigned to ${phase}.`);
+        });
+        answer = lines.join('\n');
+        break;
+      }
+
+      case 'summarize-collection': {
+        const total = citations.length;
+        const years = citations.map((c) => Number(c.year)).filter((y) => Number.isFinite(y));
+        const minYear = years.length ? Math.min(...years) : 'n.d.';
+        const maxYear = years.length ? Math.max(...years) : 'n.d.';
+        evidence.push(`Collection contains ${total} document(s) spanning ${minYear}–${maxYear}.`);
+        answer = `### Collection Summary\n\n`
+          + `**Scope:** ${total} document(s) spanning publication years ${minYear}–${maxYear}.\n\n`
+          + `**Included Works:**\n`
+          + citations.map((c) => `- [${c.index}] "${c.title}" (${c.year})`).join('\n');
+        break;
+      }
+
+      default: {
+        answer = `Action ${actionId} processed against ${citations.length} document(s).`;
+        evidence.push(`Processed ${citations.length} document citation(s).`);
+        break;
+      }
+    }
+
+    const equations = actionId === 'extract-equations' ? extractEquationsFromText(text) : [];
+    return {
+      ok: true,
+      action: actionId,
+      label: actionDef.label,
+      answer,
+      summary: answer,
+      evidence,
+      hypotheses,
+      caveats,
+      citations,
+      equations,
+      provider: 'flipbook-deterministic',
+      model: 'heuristic-metadata-v1'
+    };
+  }
+
+  return { ask, compare, runAction, ACTIONS, extractEquationsFromText, corpusPrompt, parseAnswer, ANALYST_SYSTEM_PROMPT };
 }
 
-module.exports = { createResearchAnalyst, ANALYST_SYSTEM_PROMPT };
+module.exports = {
+  createResearchAnalyst,
+  createAnalyst: createResearchAnalyst,
+  ACTIONS,
+  extractEquationsFromText,
+  ANALYST_SYSTEM_PROMPT
+};

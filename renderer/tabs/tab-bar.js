@@ -60,6 +60,15 @@
         this.closeMenu();
       });
 
+      // Empty space in the strip answers a right-click too, so the two things
+      // that have no tab to live on — new tab and reopen — are always one
+      // gesture away.
+      this.scroller.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('.tab') || e.target.closest('.tabgroup')) return;
+        e.preventDefault();
+        this.openStripMenu(e.clientX, e.clientY);
+      });
+
       document.addEventListener('mousedown', (e) => {
         if (!this.menu) return;
         if (this.menu.contains(e.target)) return;
@@ -157,6 +166,15 @@
         pin.title = 'Pinned';
         if (window.Icons && window.Icons.icon) pin.appendChild(window.Icons.icon('pin', { size: 11 }));
         button.appendChild(pin);
+      }
+
+      // A custom glyph takes the leading slot; a pinned tab has earned the pin
+      // there instead, so the two never fight over the same 11 pixels.
+      if (tab.icon && !tab.pinned && window.Icons && window.Icons.icon) {
+        const glyph = el('span', 'tab__icon');
+        glyph.title = 'Custom icon';
+        glyph.appendChild(window.Icons.icon(tab.icon, { size: 11 }));
+        button.appendChild(glyph);
       }
 
       const label = el('span', 'tab__title', title);
@@ -505,6 +523,24 @@
           menu.appendChild(el('div', 'tabmenu__header', item.label));
           continue;
         }
+        if (item.type === 'glyphs') {
+          const grid = el('div', 'tabmenu__glyphs');
+          for (const icon of Model.ICONS) {
+            const choice = el('button', 'tabmenu__glyph');
+            choice.type = 'button';
+            choice.title = icon;
+            choice.setAttribute('aria-label', icon);
+            if (window.Icons && window.Icons.icon) choice.appendChild(window.Icons.icon(icon, { size: 12 }));
+            else choice.textContent = icon.slice(0, 1).toUpperCase();
+            choice.addEventListener('click', () => {
+              this.closeMenu();
+              item.run(icon);
+            });
+            grid.appendChild(choice);
+          }
+          menu.appendChild(grid);
+          continue;
+        }
         if (item.type === 'swatches') {
           const grid = el('div', 'tabmenu__swatches');
           for (const color of Model.COLORS) {
@@ -639,6 +675,14 @@
             { label: 'Apply to All Selected', disabled: !multi, run: () => this.manager.setColor(ids, tab.color) }
           ]
         },
+        {
+          label: 'Tab Icon',
+          submenu: [
+            { type: 'glyphs', run: (icon) => this.manager.setIcon(ids, icon) },
+            { type: 'separator' },
+            { label: 'No Icon', disabled: !tab.icon, run: () => this.manager.setIcon(ids, null) }
+          ]
+        },
         { type: 'separator' },
         { label: tab.pinned ? 'Unpin Tab' : 'Pin Tab', run: () => this.manager.setPinned(tab.id, !tab.pinned) },
         { label: 'Duplicate Tab', run: () => this.manager.duplicateTab(tab.id) },
@@ -647,9 +691,22 @@
         { type: 'separator' },
         { label: 'Close Tab', hint: '⌘W', run: () => this.manager.closeTab(tab.id) },
         { label: 'Close Other Tabs', disabled: this.ws.tabs.length < 2, run: () => this.manager.closeOtherTabs(tab.id) },
-        { label: 'Close Tabs to the Right', run: () => this.manager.closeTabsToRight(tab.id) }
+        { label: 'Close Tabs to the Right', run: () => this.manager.closeTabsToRight(tab.id) },
+        { type: 'separator' },
+        { label: 'Reopen Closed Tab', hint: '⇧⌘T', run: () => this.manager.reopenClosed() }
       ];
 
+      this.openAt(this.buildMenu(items), x, y);
+    }
+
+    /** Right-click on the empty part of the strip. */
+    openStripMenu(x, y) {
+      const items = [
+        { label: 'New Tab', hint: '⌘T', run: () => this.manager.newTab() },
+        { label: 'Reopen Closed Tab', hint: '⇧⌘T', run: () => this.manager.reopenClosed() },
+        { type: 'separator' },
+        { label: 'Save Workspace', hint: '⌥⌘S', run: () => this.manager.saveWorkspace() }
+      ];
       this.openAt(this.buildMenu(items), x, y);
     }
 

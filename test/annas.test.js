@@ -561,6 +561,121 @@ test('annas client: no key means no request and an auth error, not an anonymous 
   assert.equal(fetchImpl.calls.length, 0, 'nothing was sent');
 });
 
+test('annas client: an unreachable mirror is skipped and the next one answers the search', async () => {
+  // A registered domain can lose its DNS zone while the catalogue is fine. The
+  // reader should get results from a sibling mirror, not a network error.
+  const dead = 'annas-archive.gd';
+  const live = 'annas-archive.gs';
+  const routes = [
+    { match: (url) => url.includes(dead), respond: () => ({ throws: 'getaddrinfo ENOTFOUND annas-archive.gd' }) },
+    {
+      match: (url, init) => url === `https://${live}/account/` && (init.method || 'GET') === 'POST',
+      respond: () => ({ status: 200, headers: { 'set-cookie': 'aa_key=session-value; Path=/; HttpOnly' }, body: '<html>signed in</html>' })
+    },
+    { match: (url) => url.startsWith(`https://${live}/search`), respond: () => ({ status: 200, body: searchHtml() }) }
+  ];
+
+  const messages = [];
+  const fetchImpl = fakeFetch(routes);
+  const client = makeClient(fetchImpl, { log: (message) => messages.push(message) });
+
+  const page = await client.search({ query: 'bruno latour', key: 'secret-key-123', includeDownloads: false, tld: 'gd' });
+  assert.equal(page.results.length, 2, 'the second mirror answered');
+  assert.equal(page.baseUrl, `https://${live}`);
+
+  const deadCalls = fetchImpl.calls.filter((call) => call.url.includes(dead));
+  assert.equal(deadCalls.length, 1, 'a dead host is tried once, not in a loop');
+  assert.ok(messages.some((message) => /failover/.test(message)), 'the failover is reported to the log');
+});
+
+test('annas client: an unreachable mirror is skipped for a record page too', async () => {
+  const dead = 'annas-archive.gd';
+  const live = 'annas-archive.gs';
+  const routes = [
+    { match: (url) => url.includes(dead), respond: () => ({ throws: 'getaddrinfo ENOTFOUND annas-archive.gd' }) },
+    {
+      match: (url, init) => url === `https://${live}/account/` && (init.method || 'GET') === 'POST',
+      respond: () => ({ status: 200, headers: { 'set-cookie': 'aa_key=session-value; Path=/; HttpOnly' }, body: '<html>signed in</html>' })
+    },
+    { match: (url) => url.startsWith(`https://${live}/md5/${HASH_A}`), respond: () => ({ status: 200, body: detailHtml() }) }
+  ];
+
+  const client = makeClient(fakeFetch(routes));
+  const record = await client.detail({ md5: HASH_A, key: 'secret-key-123', tld: 'gd' });
+  assert.equal(record.base, `https://${live}`);
+  assert.equal(record.md5, HASH_A);
+  assert.ok(record.html.includes('md5'), 'the record page came back');
+});
+
+test('annas client: a rate-limited mirror hands over to the next one', async () => {
+  // A 429 is about this connection, not about the request, so a sibling mirror
+  // may well answer — and the reader is told which host was limiting them.
+  const busy = 'annas-archive.gd';
+  const live = 'annas-archive.gs';
+  const routes = [
+    { match: (url) => url.includes(busy), respond: () => ({ status: 429, body: 'slow down' }) },
+    {
+      match: (url, init) => url === `https://${live}/account/` && (init.method || 'GET') === 'POST',
+      respond: () => ({ status: 200, headers: { 'set-cookie': 'aa_key=session-value; Path=/; HttpOnly' }, body: '<html>signed in</html>' })
+    },
+    { match: (url) => url.startsWith(`https://${live}/search`), respond: () => ({ status: 200, body: searchHtml() }) }
+  ];
+
+  const client = makeClient(fakeFetch(routes));
+  const page = await client.search({ query: 'bruno latour', key: 'secret-key-123', includeDownloads: false, tld: 'gd' });
+  assert.equal(page.results.length, 2);
+  assert.equal(page.baseUrl, `https://${live}`);
+});
+
+test('annas client: limited on every mirror is said in one sentence, not as an empty page', async () => {
+  const fetchImpl = fakeFetch([{ match: () => true, respond: () => ({ status: 429, body: 'slow down' }) }]);
+  const client = makeClient(fetchImpl);
+
+  await assert.rejects(
+    () => client.search({ query: 'x', key: 'secret-key-123', tld: 'gd' }),
+    (err) => {
+      assert.equal(err.code, 'rate');
+      assert.match(err.message, /rate limiting this connection/);
+      return true;
+    }
+  );
+});
+
+test('annas client: a rejected key is not retried against the other mirrors', async () => {
+  // An auth rejection, a rate limit or a 5xx is a statement about the request.
+  // Repeating it on three hosts is how a client turns a limit into a ban.
+  const fetchImpl = fakeFetch([
+    { match: (url) => url.includes('annas-archive.gd') && url.includes('/account/'), respond: () => ({ status: 200, body: '<html>sign in</html>' }) }
+  ]);
+  const client = makeClient(fetchImpl);
+
+  await assert.rejects(
+    () => client.search({ query: 'x', key: 'secret-key-123', tld: 'gd' }),
+    (err) => err.code === 'auth'
+  );
+  assert.equal(fetchImpl.calls.length, 1, 'exactly one host was asked');
+});
+
+test('annas client: every mirror down is one honest sentence naming them', async () => {
+  const fetchImpl = fakeFetch([
+    { match: () => true, respond: () => ({ throws: 'getaddrinfo ENOTFOUND' }) }
+  ]);
+  const client = makeClient(fetchImpl);
+
+  await assert.rejects(
+    () => client.search({ query: 'x', key: 'secret-key-123', tld: 'gd' }),
+    (err) => {
+      assert.equal(err.code, 'network');
+      assert.match(err.message, /could not be reached on any mirror/);
+      for (const mirror of MIRRORS) assert.ok(err.message.includes(mirror.host), `${mirror.host} is named`);
+      return true;
+    }
+  );
+  // Each host is asked once, in list order: the configured one first.
+  const hosts = fetchImpl.calls.map((call) => new URL(call.url).hostname);
+  assert.deepEqual(hosts, MIRRORS.map((m) => m.host));
+});
+
 // ------------------------------------------------------------------ service --
 
 /** A service over a real SQLite file, a fake mirror and a memory secret store. */
@@ -611,6 +726,26 @@ test('annas service: search without a key says so instead of trying anonymously'
     return true;
   });
   assert.equal(fetchImpl.calls.length, 0);
+});
+
+test('annas service: the page names the mirror that answered, not the one configured', async () => {
+  const live = 'annas-archive.gs';
+  const routes = [
+    { match: (url) => url.includes('annas-archive.gd'), respond: () => ({ throws: 'getaddrinfo ENOTFOUND annas-archive.gd' }) },
+    {
+      match: (url, init) => url === `https://${live}/account/` && (init.method || 'GET') === 'POST',
+      respond: () => ({ status: 200, headers: { 'set-cookie': 'aa_key=session-value; Path=/; HttpOnly' }, body: '<html>signed in</html>' })
+    },
+    { match: (url) => url.startsWith(`https://${live}/search`), respond: () => ({ status: 200, body: searchHtml() }) },
+    { match: (url) => url.startsWith(`https://${live}/dyn/md5/inline_info/`), respond: () => ({ status: 200, body: '{"downloads_total":"12"}' }) }
+  ];
+  const { service } = makeService({ routes });
+  const result = await service.search({ query: 'bruno latour', page: 1, limit: 20 });
+
+  assert.equal(result.count, 2, 'the sibling mirror served the search');
+  assert.equal(result.mirror, live);
+  assert.equal(result.tld, 'gs');
+  assert.equal(service.status().lastError, null);
 });
 
 test('annas service: search returns sanitised records and records the query', async () => {

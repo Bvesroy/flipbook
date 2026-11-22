@@ -61,7 +61,8 @@
     { id: 'opt-metadata', key: 'includeMetadata', label: 'Document Metadata', desc: 'Authors, publishers, publication dates, and genres' },
     { id: 'opt-covers', key: 'includeCovers', label: 'Thumbnails & Covers', desc: 'Custom rendered first-page covers and artwork' },
     { id: 'opt-notes', key: 'includeNotes', label: 'Notes & Sidecar Data', desc: 'Personal notes and page comments' },
-    { id: 'opt-annotations', key: 'includeAnnotations', label: 'Page Annotations', desc: 'Highlights, drawings, and visual annotations' }
+    { id: 'opt-annotations', key: 'includeAnnotations', label: 'Page Annotations', desc: 'Highlights, drawings, and visual annotations' },
+    { id: 'opt-papers', key: 'includePapers', label: 'Paper Textures', desc: 'Imported and downloaded paper textures, their licences and credit lines' }
   ];
 
   function renderOptionsList() {

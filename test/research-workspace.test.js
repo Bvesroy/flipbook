@@ -247,6 +247,26 @@ test('snapshots save, list and restore a workspace payload', () => {
   assert.equal(workspace.listSnapshots().length, 0);
 });
 
+test('a whole-spaces snapshot counts tabs held under tabState', () => {
+  // This is the shape `TabManager.sessionPayload()` produces, and it differs
+  // from a single-workspace snapshot: the tabs sit one level deeper. Counting
+  // only `w.tabs` reported every saved workspace as empty.
+  const { workspace } = fixture();
+  const payload = {
+    version: 2,
+    activeId: 'w1',
+    workspaces: [
+      { id: 'w1', name: 'Research', tabState: { tabs: [{ id: 'a' }, { id: 'b' }] } },
+      { id: 'w2', name: 'Reading', tabState: { tabs: [{ id: 'c' }] } },
+      { id: 'w3', name: 'Empty', tabState: { tabs: [] } }
+    ]
+  };
+  const saved = workspace.saveSnapshot({ name: 'Whole set', state: payload });
+  assert.equal(saved.tabCount, 3, 'tabs are counted across workspaces');
+  assert.equal(workspace.getSnapshot(saved.id).state.workspaces.length, 3, 'the payload round-trips');
+  workspace.deleteSnapshot(saved.id);
+});
+
 test('index status tells the UI how much of the library is searchable', () => {
   const { workspace } = fixture();
   const status = workspace.indexStatus();

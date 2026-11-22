@@ -84,6 +84,9 @@
   --z-overlay: 40;
   --z-modal: 50;
   --z-toast: 60;
+  /* Transient menus must clear the reader (100) and the editor (110): they are
+     appended to <body>, so they lose to any fixed layer stacked above them. */
+  --z-popup: 200;
 
   /* ---- control sizing (macOS desktop: 28px default, 20px min) ---- */
   --control-sm: 22px;

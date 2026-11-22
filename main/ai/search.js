@@ -20,49 +20,12 @@
    ========================================================================== */
 
 const { LIMITS } = require('./contracts');
-const { STOPWORDS, normalizeSpace } = require('./geometry');
+const { normalizeSpace } = require('./geometry');
+// The reader's find index and the assistant's retriever tokenize identically;
+// the implementation lives in Feature 3's text engine so they cannot drift.
+const { tokenize, stem, fold } = require('../text/search');
 
 const DEFAULT_WEIGHTS = { keyword: 0.55, vector: 0.45 };
-
-function fold(text) {
-  return String(text == null ? '' : text)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
-
-/** A light stemmer: enough to match "networks" to "network", "bases" to "base"
- *  and "learning" to "learn", not enough to be worth a dependency. */
-function stem(term) {
-  let t = term;
-  if (t.length > 4 && t.endsWith('ies')) t = `${t.slice(0, -3)}y`;
-  else if (t.length > 4 && t.endsWith('sses')) t = t.slice(0, -2);
-  else if (t.length > 4 && t.endsWith('ses')) t = t.slice(0, -1);
-  else if (t.length > 3 && t.endsWith('s') && !t.endsWith('ss')) t = t.slice(0, -1);
-  if (t.length > 5 && t.endsWith('ing')) t = t.slice(0, -3);
-  else if (t.length > 4 && t.endsWith('ed')) t = t.slice(0, -2);
-  // Derivational suffixes, so a question worded with one part of speech still
-  // reaches the same passage as the paper's. Without this "approximate" and
-  // "approximately" never match "approximation", and a question about a paper's
-  // approximation retrieves whichever page repeats the adverb instead.
-  if (t.length > 6 && t.endsWith('ation')) t = `${t.slice(0, -5)}ate`; // approximation -> approximate
-  else if (t.length > 6 && t.endsWith('ally')) t = t.slice(0, -2); // dynamically -> dynamical
-  else if (t.length > 5 && t.endsWith('ly')) t = t.slice(0, -2); // approximately -> approximate
-  return t;
-}
-
-function tokenize(text) {
-  const folded = fold(text);
-  const out = [];
-  const parts = folded.split(/[^a-z0-9\u00c0-\u024f]+/);
-  for (const raw of parts) {
-    if (raw.length < 2) continue;
-    if (STOPWORDS.has(raw)) continue;
-    if (/^\d+$/.test(raw) && raw.length < 2) continue;
-    out.push(stem(raw));
-  }
-  return out;
-}
 
 function cosine(a, b) {
   if (!a || !b || a.length !== b.length) return 0;

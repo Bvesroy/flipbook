@@ -130,7 +130,8 @@
       turnId: null,
       excluded: new Set(),
       answer: null,
-      destroySub: null
+      destroySub: null,
+      bookIndex: null
     };
 
     host.textContent = '';
@@ -206,17 +207,23 @@
       const ws = ctx.workspace;
       if (ws) {
         for (const tab of ws.tabs) {
-          if (tab.bookId != null) map.set(Number(tab.bookId), tab.title || `Document ${tab.bookId}`);
+          if (tab.bookId != null && tab.title && tab.title !== 'Untitled') map.set(Number(tab.bookId), tab.title);
         }
       }
-      const missing = ids.filter((id) => !map.get(Number(id)) || /^Document /.test(map.get(Number(id)) || ''));
-      if (missing.length && api().getBook) {
-        for (const id of missing) {
-          try {
-            const book = await api().getBook(id);
+      // A tab is often open before the library row has been read, so the tab's
+      // title can be empty. The library is the authority on a document's name.
+      const missing = ids.filter((id) => !map.has(Number(id)));
+      if (missing.length && api().listBooks) {
+        try {
+          if (!state.bookIndex) {
+            const books = (await api().listBooks({ limit: 2000 })) || [];
+            state.bookIndex = new Map(books.map((b) => [Number(b.id), b]));
+          }
+          for (const id of missing) {
+            const book = state.bookIndex.get(Number(id));
             if (book && book.title) map.set(Number(id), book.title);
-          } catch (_) {}
-        }
+          }
+        } catch (_) {}
       }
       return map;
     }
@@ -485,6 +492,11 @@
     setTimeout(() => input.focus({ preventScroll: true }), 30);
     return panelApi;
   }
+
+  // Exposed so the AI Research panel can embed the assistant in its own tab
+  // without a second copy of the conversation logic. Registration below keeps
+  // the standalone drawer panel working exactly as before.
+  window.AssistantPanel = { mount };
 
   if (window.Spaces) {
     window.Spaces.registerPanel('assistant', {

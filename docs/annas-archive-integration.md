@@ -86,10 +86,24 @@ the same host, and is dropped on a fresh sign-in when the mirror rejects it.
 
 ### 3.2 Network policy
 
-- **Fixed mirror list.** `main/annas/client.js` ships `MIRRORS` (`.gd`, `.gs`,
-  `.se`). An unknown TLD resolves to the default instead of accepting
-  attacker-shaped input. A retired Anna's Archive domain can be re-registered by
-  someone else, which is why the list is closed rather than free-form.
+- **Fixed mirror list, used as a fallback chain.** `main/annas/client.js` ships
+  `MIRRORS` (`.gd`, `.gs`, `.se`). An unknown TLD resolves to the default instead
+  of accepting attacker-shaped input. A retired Anna's Archive domain can be
+  re-registered by someone else, which is why the list is closed rather than
+  free-form.
+- **A dead mirror is skipped, not reported as an empty search.** A registered
+  domain can lose its DNS zone or stop answering for weeks while the catalogue
+  itself is fine, so a search or a record page that fails with `network`,
+  `timeout` or `429` moves on to the next host in the list, once each, and the
+  surface names the host that actually served the page. An auth rejection, a
+  record refusal or a 5xx is **not** retried anywhere: that is a statement about
+  the request, and repeating it across three hosts is how a client turns a rate
+  limit into a ban. When no mirror answers, one sentence lists every host tried
+  and says which way it failed. A 429 on the sign-in POST is a rate limit, never
+  a rejected key.
+- **A failed search is not cached.** The fifteen-minute search cache stores
+  answers, not outages, so a minute of downtime cannot become fifteen minutes of
+  "no results found" served from a cached failure.
 - **Downloads are addressed, not explored.** `assertDownloadUrl` accepts only
   `https:`, refuses userinfo, refuses loopback, RFC1918, link-local and
   unique-local hosts, and only follows a redirect chain inside the same host or a
@@ -267,6 +281,21 @@ library, and that the renderer logs no errors. Screenshots land in
 `search` and `download` are the only paths that touch the real mirror. To exercise
 them, open the app, add your own key in **Archive Settings**, run one search and
 fetch one small file. The unit suite never contacts Anna's Archive.
+
+When a search fails, run the probe before changing any code — it uses the same
+keychain, the same client and the same mirrors, and prints which host answered or
+what each one said:
+
+```bash
+ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron \
+  tools/annas-search-probe.js "the name of the rose"
+```
+
+The two failures worth knowing by sight: `could not be reached on any mirror` is
+DNS or connectivity (check with `dig +short annas-archive.gd`; a silent answer
+with `status: NXDOMAIN` means the domain itself is gone), and
+`rate limiting this connection` means the mirror is refusing this IP for a few
+minutes — no code change helps, wait it out.
 
 ---
 

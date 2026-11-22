@@ -339,7 +339,8 @@
 .tabmenu {
   min-width: 232px;
   padding: 5px;
-  z-index: var(--z-toast);
+  /* Above the reader fixed layer, not merely above the toolbar. */
+  z-index: var(--z-popup);
 }
 
 .tabmenu .menuitem {
@@ -380,6 +381,41 @@
 .tabmenu .menuitem:disabled {
   color: var(--fg-quaternary);
   pointer-events: none;
+}
+
+.tabmenu__glyphs {
+  display: grid;
+  grid-template-columns: repeat(5, 24px);
+  gap: 4px;
+  padding: 7px 9px 9px;
+}
+
+.tabmenu__glyph {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: default;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.tabmenu__glyph:hover {
+  background: var(--fill-quaternary, var(--bg-hover));
+  color: var(--fg-primary);
+}
+
+.tab__icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-right: 1px;
+  color: var(--tab-accent, var(--fg-tertiary));
 }
 
 .tabmenu__swatches {

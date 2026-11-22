@@ -61,6 +61,16 @@
       await renderDetail();
     }
 
+    const PRESET_TOPICS = [
+      'Robotics',
+      'Artificial Intelligence',
+      'Rocket Propulsion',
+      'Aerospace Engineering',
+      'Neural Networks',
+      'Quantum Computing',
+      'Materials Science'
+    ];
+
     function renderRail() {
       rail.textContent = '';
       const head = node('div', 'sp-collections__railHead');
@@ -117,6 +127,30 @@
         item.note ? item.note.slice(0, 60) : ''
       ].filter(Boolean).join(' · ');
       row.append(meta);
+
+      // Move document between collections
+      const moveBtn = node('button', 'btn btn--quiet btn--sm', 'Move');
+      moveBtn.type = 'button';
+      moveBtn.title = 'Move to another collection';
+      moveBtn.addEventListener('click', async () => {
+        const otherCols = state.collections.filter((c) => c.id !== collection.id);
+        if (!otherCols.length) {
+          ctx.toast && ctx.toast('Create another collection first to move documents.');
+          return;
+        }
+        const target = otherCols[0];
+        try {
+          if (api().collections.moveItem) {
+            await api().collections.moveItem(item.id, target.id);
+            await load();
+            ctx.toast && ctx.toast(`Moved to ${target.name}`);
+          }
+        } catch (err) {
+          ctx.toast && ctx.toast(err.message, { kind: 'error' });
+        }
+      });
+      row.append(moveBtn);
+
       const remove = node('button', 'iconbtn iconbtn--sm');
       remove.type = 'button';
       remove.title = 'Remove from this collection (the document stays in the library)';
@@ -168,6 +202,56 @@
       title.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') title.blur();
       });
+      const exportBtn = node('button', 'btn btn--quiet btn--sm', 'Export');
+      exportBtn.type = 'button';
+      exportBtn.title = 'Export collection metadata (JSON, BibTeX, Markdown)';
+      exportBtn.addEventListener('click', async () => {
+        try {
+          if (api().collections.exportMetadata) {
+            const res = await api().collections.exportMetadata(collection.id, 'markdown');
+            if (res && res.content) {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(res.content);
+                ctx.toast && ctx.toast('Exported metadata copied to clipboard (Markdown)');
+              } else {
+                ctx.toast && ctx.toast('Metadata exported');
+              }
+            }
+          }
+        } catch (err) {
+          ctx.toast && ctx.toast(err.message, { kind: 'error' });
+        }
+      });
+
+      const summarizeBtn = node('button', 'btn btn--quiet btn--sm', 'Summarize');
+      summarizeBtn.type = 'button';
+      summarizeBtn.title = 'Summarize this collection using AI research assistant';
+      summarizeBtn.addEventListener('click', async () => {
+        try {
+          if (api().discovery && api().discovery.analyst && api().discovery.analyst.action) {
+            ctx.toast && ctx.toast('Summarizing collection…');
+            const res = await api().discovery.analyst.action('summarize-collection', { collectionId: collection.id });
+            if (res && res.summary) {
+              const summaryModal = node('div', 'sp-collection__summary-banner');
+              summaryModal.style.padding = '12px';
+              summaryModal.style.margin = '8px 0';
+              summaryModal.style.background = 'var(--fb-surface-2, rgba(255,255,255,0.06))';
+              summaryModal.style.borderRadius = '6px';
+              summaryModal.append(node('strong', null, 'Collection Summary: '), node('span', null, res.summary));
+              if (res.citations && res.citations.length) {
+                const citeDiv = node('div', 'sp-muted');
+                citeDiv.style.marginTop = '4px';
+                citeDiv.textContent = `Sources: ${res.citations.map((c) => c.title || c.canonicalKey).join(', ')}`;
+                summaryModal.append(citeDiv);
+              }
+              detail.insertBefore(summaryModal, addBar);
+            }
+          }
+        } catch (err) {
+          ctx.toast && ctx.toast(err.message, { kind: 'error' });
+        }
+      });
+
       const del = node('button', 'btn btn--quiet btn--sm sp-danger', 'Delete');
       del.type = 'button';
       del.addEventListener('click', async () => {
@@ -176,7 +260,7 @@
         state.currentId = null;
         await load();
       });
-      head.append(title, node('span', 'sp-grow'), del);
+      head.append(title, node('span', 'sp-grow'), summarizeBtn, exportBtn, del);
       detail.append(head);
 
       const description = node('textarea', 'sp-textarea sp-textarea--slim');
@@ -190,6 +274,55 @@
         } catch (_) {}
       });
       detail.append(description);
+
+      const metaRow = node('div', 'sp-collections__meta');
+      metaRow.style.display = 'flex';
+      metaRow.style.gap = '12px';
+      metaRow.style.margin = '6px 0 10px 0';
+      metaRow.style.alignItems = 'center';
+
+      const folderLabel = node('label', 'sp-muted sp-text--sm', 'Folder: ');
+      const folderSelect = node('select', 'sp-select sp-select--sm');
+      folderSelect.append(node('option', null, 'None (root)'));
+      if (api().collections && api().collections.folders) {
+        api().collections.folders().then((folders) => {
+          if (Array.isArray(folders)) {
+            for (const f of folders) {
+              const opt = node('option', null, f.name);
+              opt.value = f.id;
+              if (collection.folderId === f.id) opt.selected = true;
+              folderSelect.append(opt);
+            }
+          }
+        }).catch(() => {});
+      }
+      folderSelect.addEventListener('change', async () => {
+        const val = folderSelect.value && folderSelect.value !== 'None (root)' ? Number(folderSelect.value) : null;
+        if (api().collections.setFolder) {
+          await api().collections.setFolder(collection.id, val);
+          collection.folderId = val;
+          ctx.toast && ctx.toast('Folder updated');
+        }
+      });
+      folderLabel.append(folderSelect);
+
+      const coverLabel = node('label', 'sp-muted sp-text--sm', 'Cover: ');
+      const coverInput = node('input', 'sp-input sp-input--sm');
+      coverInput.type = 'text';
+      coverInput.placeholder = 'Cover image path or URL';
+      coverInput.value = collection.coverPath || '';
+      coverInput.style.flex = '1';
+      coverInput.addEventListener('blur', async () => {
+        if (coverInput.value.trim() === (collection.coverPath || '')) return;
+        const nextCover = coverInput.value.trim() || null;
+        await api().collections.update(collection.id, { coverPath: nextCover });
+        collection.coverPath = nextCover;
+        ctx.toast && ctx.toast('Cover updated');
+      });
+      coverLabel.append(coverInput);
+
+      metaRow.append(folderLabel, coverLabel);
+      detail.append(metaRow);
 
       const addBar = node('div', 'sp-collections__add');
       const addCurrent = node('button', 'btn btn--primary btn--sm', 'Add current document');
@@ -215,16 +348,39 @@
           ctx.toast && ctx.toast(err.message, { kind: 'error' });
         }
       });
-      addBar.append(addCurrent);
+
+      // Search within collection input
+      const searchBox = node('input', 'sp-input sp-input--sm');
+      searchBox.type = 'search';
+      searchBox.placeholder = 'Search within collection...';
+      searchBox.value = state.query || '';
+      searchBox.addEventListener('input', () => {
+        state.query = searchBox.value.trim().toLowerCase();
+        renderFilteredList(items, collection);
+      });
+
+      addBar.append(addCurrent, node('span', 'sp-grow'), searchBox);
       detail.append(addBar);
 
-      if (!items.length) {
-        detail.append(node('div', 'sp-empty', 'This collection is empty. Add the document you are reading, or open one and add it from here.'));
-        return;
+      const listContainer = node('div', 'sp-collection__itemsContainer');
+      detail.append(listContainer);
+
+      function renderFilteredList(rawItems, col) {
+        listContainer.textContent = '';
+        const q = state.query || '';
+        const filtered = q
+          ? rawItems.filter((it) => (it.title || '').toLowerCase().includes(q) || (it.note || '').toLowerCase().includes(q))
+          : rawItems;
+        if (!filtered.length) {
+          listContainer.append(node('div', 'sp-empty', q ? 'No matching documents in this collection.' : 'This collection is empty. Add the document you are reading, or open one and add it from here.'));
+          return;
+        }
+        const list = node('div', 'sp-collection__items');
+        for (const item of filtered) list.append(itemRow(item, col));
+        listContainer.append(list);
       }
-      const list = node('div', 'sp-collection__items');
-      for (const item of items) list.append(itemRow(item, collection));
-      detail.append(list);
+
+      renderFilteredList(items, collection);
     }
 
     function currentAnchor() {
@@ -248,6 +404,25 @@
       detail.textContent = '';
       const form = node('div', 'sp-collections__create');
       form.append(node('div', 'sp-sheet__subtitle', 'New collection'));
+
+      // Quick topic templates
+      const presetWrap = node('div', 'sp-collections__presets');
+      presetWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;';
+      const presetLabel = node('div', 'sp-muted sp-muted--sm', 'Quick topics:');
+      presetLabel.style.cssText = 'width:100%;font-size:11px;margin-bottom:4px;';
+      presetWrap.append(presetLabel);
+      for (const topic of PRESET_TOPICS) {
+        const pill = node('button', 'btn btn--quiet btn--sm', topic);
+        pill.type = 'button';
+        pill.style.cssText = 'font-size:11px;padding:3px 8px;border-radius:12px;';
+        pill.addEventListener('click', () => {
+          name.value = topic;
+          description.value = `Research collection on ${topic}.`;
+        });
+        presetWrap.append(pill);
+      }
+      form.append(presetWrap);
+
       const name = node('input', 'sp-input');
       name.type = 'text';
       name.placeholder = 'Name (e.g. Attention mechanisms — lit review)';

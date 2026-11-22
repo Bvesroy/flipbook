@@ -64,6 +64,7 @@ test('normalize survives a corrupt workspace without throwing', () => {
   const orphan = ws.tabs.find((t) => t.bookId === '3');
   assert.equal(orphan.groupId, null, 'a group reference that no longer exists is cleared');
   assert.equal(orphan.color, null, 'an unknown colour is not kept');
+  assert.equal(orphan.icon, null, 'an unknown tab icon is not kept');
   assert.equal(orphan.view.page, 1, 'page numbers are clamped');
   assert.equal(orphan.view.zoom, 200, 'zoom is clamped to the supported range');
   assert.equal(ws.activeTabId, ws.tabs[0].id, 'an invalid active tab falls back to the first');
@@ -330,4 +331,32 @@ test('multi-select colouring applies to every selected tab', () => {
   const { ws, tabs } = workspaceWith(['1', '2', '3']);
   M.setColor(ws, [tabs[0].id, tabs[2].id], 'orange');
   assert.deepEqual(ws.tabs.map((t) => t.color), ['orange', null, 'orange']);
+});
+
+test('a tab can carry one of the known glyphs, and the choice survives a round trip', () => {
+  const ws = M.createWorkspace();
+  const a = M.addTab(ws, { bookId: '1' });
+  const b = M.addTab(ws, { bookId: '2' });
+
+  M.setIcon(ws, [a.id, b.id], 'flask');
+  assert.equal(M.tab(ws, a.id).icon, 'flask');
+  assert.equal(M.tab(ws, b.id).icon, 'flask', 'a multi-selection gets the same glyph');
+
+  const reloaded = M.normalize(JSON.parse(JSON.stringify(M.toStorage(ws))));
+  assert.equal(reloaded.tabs[0].icon, 'flask', 'the icon is persisted with the workspace');
+  assert.notEqual(M.signature(reloaded), null);
+
+  M.setIcon(ws, a.id, 'not-a-glyph');
+  assert.equal(M.tab(ws, a.id).icon, null, 'an unknown glyph clears rather than renders a hole');
+
+  M.setIcon(ws, a.id, 'books');
+  M.setIcon(ws, a.id, null);
+  assert.equal(M.tab(ws, a.id).icon, null, 'the icon can be removed again');
+  M.setIcon(ws, b.id, 'flask');
+  const before = M.signature(ws);
+  M.setIcon(ws, a.id, null);
+  assert.equal(M.signature(ws), before, 'clearing an already empty icon does not dirty the workspace');
+
+  assert.ok(M.ICONS.length >= 6, 'there is a usable palette of glyphs');
+  for (const icon of M.ICONS) assert.equal(M.setIcon(ws, a.id, icon)[0].icon, icon);
 });

@@ -1,0 +1,160 @@
+{
+  "generatedAt": "2026-11-19T01:46:05.710Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpus": 10,
+    "model": "Apple M4",
+    "memoryGB": 16,
+    "electron": "31.7.7",
+    "chrome": "126.0.6478.234"
+  },
+  "steps": {
+    "modules": {
+      "engine": true,
+      "model": true,
+      "layers": true,
+      "navigator": true,
+      "shortcuts": true,
+      "phase3": true
+    },
+    "attachReport": {
+      "pages": 300,
+      "attachMs": 19.7,
+      "alignMs": 2.5,
+      "residentPages": 2,
+      "sizedOverlays": 2,
+      "heapMB": 10
+    },
+    "restoreReport": {
+      "annotations": 5000,
+      "restoreMs": 24.8,
+      "residentPages": 2,
+      "sizedOverlays": 2,
+      "heapMB": 10
+    },
+    "render1000": {
+      "n": 40,
+      "min": 1.3,
+      "p50": 1.6,
+      "p95": 2.1,
+      "max": 3.4,
+      "mean": 1.658
+    },
+    "render5000": {
+      "n": 40,
+      "min": 8,
+      "p50": 8.4,
+      "p95": 82,
+      "max": 83.7,
+      "mean": 20.062
+    },
+    "pickReport": {
+      "objects": 5000,
+      "scan": {
+        "n": 200,
+        "min": 0,
+        "p50": 0,
+        "p95": 0.1,
+        "max": 0.8,
+        "mean": 0.035
+      },
+      "spatial": {
+        "n": 200,
+        "min": 0,
+        "p50": 0,
+        "p95": 0.1,
+        "max": 0.1,
+        "mean": 0.006
+      },
+      "indexBuckets": 476
+    },
+    "noteReport": {
+      "created": 400,
+      "create": {
+        "n": 400,
+        "min": 0.1,
+        "p50": 0.8,
+        "p95": 1.6,
+        "max": 5,
+        "mean": 0.893
+      },
+      "mountedNodes": 400,
+      "mountedPages": 4,
+      "heapMB": 10
+    },
+    "undoReport": {
+      "depth": 80,
+      "undo": {
+        "n": 50,
+        "min": 0.4,
+        "p50": 0.5,
+        "p95": 0.6,
+        "max": 0.7,
+        "mean": 0.534
+      },
+      "redo50Total": 27.2
+    },
+    "serialiseReport": {
+      "annotations": 5000,
+      "jsonBytes": 3809083,
+      "stringifyMs": 11.6,
+      "parseMs": 7.7,
+      "overviewIndexMs": 0.9,
+      "overviewPages": 20
+    },
+    "splitReport": {
+      "paneAnnotations": [
+        2500,
+        2500
+      ],
+      "alignBothMs": 4.6,
+      "resident": [
+        2,
+        2
+      ],
+      "sizedOverlays": [
+        2,
+        2
+      ],
+      "heapMB": 10
+    },
+    "gesture": {
+      "moves": 120,
+      "sampledFrames": 81,
+      "frameMs": {
+        "p50": 16.7,
+        "p95": 17.3,
+        "max": 35.6
+      },
+      "fpsMedian": 59.9,
+      "fpsP95": 57.8,
+      "strokesAfterGesture": 201,
+      "lastStrokePoints": 121
+    },
+    "persistence": {
+      "annotations": 5400,
+      "bytes": 5781328,
+      "saveMs": 36.41,
+      "loadMs": 13.31,
+      "loaded": 5400,
+      "backupKept": false
+    },
+    "largePdf": {
+      "pages": 300,
+      "annotationsAtOpen": 0,
+      "openToAnnotationReadyMs": 552,
+      "pane": {
+        "pages": 300,
+        "resident": 2,
+        "sizedOverlays": 2,
+        "totalAnnotations": 2000,
+        "alignMs": 0.7,
+        "buildMs": 5.1
+      },
+      "fileBytes": 195226
+    }
+  },
+  "errors": [],
+  "rendererErrors": []
+}

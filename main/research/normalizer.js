@@ -201,6 +201,10 @@ function stripMarkup(value) {
  */
 function emptyPaper() {
   return {
+    id: null,
+    internalId: null,
+    sourceId: null,
+    sourceRecordId: null,
     canonicalKey: null,
     doi: null,
     arxivId: null,
@@ -216,22 +220,36 @@ function emptyPaper() {
     abstract: null,
     year: null,
     published: null,
+    publicationDate: null,
     venue: null,
+    journalOrConference: null,
     publisher: null,
     kind: 'paper',
+    documentType: 'paper',
     domains: [],
     keywords: [],
     concepts: [],
+    // Affiliations and datasets are only what a source declared (or, for
+    // datasets, what the ranking engine can read out of the text). They are
+    // carried here so the ranking can use them without re-parsing every record.
+    institutions: [],
+    datasets: [],
     methodology: null,
     problems: [],
     references: [],
     citationCount: null,
     influentialCitationCount: null,
     referenceCount: null,
+    peerReviewed: null,
+    peerReviewStatus: 'unknown',
     isOpenAccess: false,
     oaStatus: null,
+    openAccessStatus: 'unknown',
     pdfUrl: null,
+    fullTextUrl: null,
     landingUrl: null,
+    externalUrl: null,
+    thumbnailUrl: null,
     // A downloadable handle, when the source that found this record can hand
     // over the file itself (Z-Library). It is an addressable pair of opaque
     // identifiers, not a URL: the acquisition service resolves the address and
@@ -244,7 +262,9 @@ function emptyPaper() {
     sources: [],
     fieldSources: {},
     conflicts: [],
-    retrievedAt: null
+    retrievedAt: null,
+    metadataRetrievalTimestamp: null,
+    rawMetadata: null
   };
 }
 
@@ -391,6 +411,7 @@ function normalize(raw = {}, context = {}) {
     raw.hostVenue && raw.hostVenue.display_name,
     raw.containerTitle,
     raw.container_title,
+    raw['container-title'] && (Array.isArray(raw['container-title']) ? raw['container-title'][0] : raw['container-title']),
     raw.primary_location && raw.primary_location.source && raw.primary_location.source.display_name,
     raw.publication && raw.publication.title
   ) || '') || null;
@@ -420,6 +441,33 @@ function normalize(raw = {}, context = {}) {
   paper.concepts = [...new Set(declared)].slice(0, 24);
   paper.methodology = classifyMethodology(corpus);
 
+  // -------------------- affiliations and declared datasets ------------------
+
+  const institutions = [];
+  const pushName = (value) => {
+    const name = typeof value === 'string' ? value : value && (value.display_name || value.displayName || value.name);
+    if (name && oneLine(name)) institutions.push(oneLine(name));
+  };
+  for (const value of [raw.institutions, raw.affiliations]) {
+    for (const entry of Array.isArray(value) ? value : (value ? [value] : [])) pushName(entry);
+  }
+  for (const authorship of Array.isArray(raw.authorships) ? raw.authorships : []) {
+    for (const institution of (authorship && authorship.institutions) || []) pushName(institution);
+  }
+  for (const author of Array.isArray(raw.authors) ? raw.authors : []) {
+    for (const institution of (author && (author.institutions || author.affiliations)) || []) pushName(institution);
+  }
+  paper.institutions = [...new Set(institutions)].slice(0, 12);
+
+  const datasets = [];
+  for (const value of [raw.datasets, raw.dataset]) {
+    for (const entry of Array.isArray(value) ? value : (value ? [value] : [])) {
+      const name = typeof entry === 'string' ? entry : entry && (entry.name || entry.title);
+      if (name && oneLine(name)) datasets.push(oneLine(name));
+    }
+  }
+  paper.datasets = [...new Set(datasets)].slice(0, 12);
+
   // -------------------------------- citation -------------------------------
 
   paper.citationCount = numberOrNull(firstPresent(
@@ -428,6 +476,7 @@ function normalize(raw = {}, context = {}) {
     raw.cited_by_count,
     raw.citedByCount,
     raw['is-referenced-by-count'],
+    raw.is_referenced_by_count,
     raw.times_cited,
     raw.timesCited
   ));
@@ -482,22 +531,80 @@ function normalize(raw = {}, context = {}) {
   const asserted = firstPresent(
     raw.isOpenAccess, raw.is_oa, raw.isOA,
     raw.openAccess && raw.openAccess.is_oa,
+    raw.open_access && raw.open_access.is_oa,
     typeof raw.isOpenAccess === 'boolean' ? raw.isOpenAccess : null,
-    raw.oa_status ? true : null
+    raw.oa_status ? true : (raw.open_access && raw.open_access.oa_status ? true : null)
   );
   const oaEvidence = (asserted === true)
     || raw.oa_status === 'gold' || raw.oa_status === 'green' || raw.oa_status === 'hybrid' || raw.oa_status === 'bronze'
+    || (raw.open_access && ['gold', 'green', 'hybrid', 'bronze'].includes(raw.open_access.oa_status))
     || !!(raw.openAccessPdf && raw.openAccessPdf.url)
     || !!(raw.best_oa_location && raw.best_oa_location.pdf_url)
     || isOpenHost(pdfUrl);
   paper.isOpenAccess = Boolean(oaEvidence);
-  paper.oaStatus = firstPresent(raw.oa_status, raw.oaStatus, raw.openAccess && raw.openAccess.oa_status) || (oaEvidence ? null : null);
+  paper.oaStatus = firstPresent(raw.oa_status, raw.oaStatus, raw.openAccess && raw.openAccess.oa_status, raw.open_access && raw.open_access.oa_status) || (oaEvidence ? 'open' : null);
 
   paper.license = firstPresent(raw.license, raw.licence, raw.best_oa_location && raw.best_oa_location.license) || null;
   paper.version = firstPresent(raw.version, raw.journalVersion, raw.versionType) || null;
 
   paper.sources = [source];
   paper.retrievedAt = new Date(now()).toISOString();
+  paper.metadataRetrievalTimestamp = paper.retrievedAt;
+
+  // Unified Data Model normalization
+  paper.sourceId = source;
+  paper.sourceRecordId = firstPresent(
+    raw.sourceRecordId, raw.id, raw.paperId, raw.pmcid, raw.pmid,
+    raw.doi, raw.arxivId, raw.coreId, raw.key, raw.identifier
+  ) || null;
+  paper.publicationDate = paper.published;
+  paper.journalOrConference = paper.venue;
+  paper.documentType = paper.kind;
+  paper.externalUrl = landingUrl;
+  paper.fullTextUrl = safeUrl(firstPresent(
+    raw.fullTextUrl, raw.full_text_url, raw.sourceUrl,
+    raw.sourceFulltextUrls && raw.sourceFulltextUrls[0],
+    landingUrl
+  ));
+  paper.thumbnailUrl = safeUrl(firstPresent(
+    raw.thumbnailUrl, raw.thumbnail, raw.cover_url, raw.coverUrl
+  ));
+
+  // Verifiable peer-review status
+  if (raw.peerReviewStatus) {
+    paper.peerReviewStatus = raw.peerReviewStatus;
+    paper.peerReviewed = raw.peerReviewed !== undefined ? Boolean(raw.peerReviewed) : (raw.peerReviewStatus === 'peer-reviewed');
+  } else if (source === 'arxiv' || source === 'biorxiv' || source === 'medrxiv' || paper.kind === 'preprint') {
+    paper.peerReviewStatus = 'preprint';
+    paper.peerReviewed = false;
+  } else if (source === 'doaj' || source === 'pmc' || (paper.kind === 'journal-article' && paper.venue)) {
+    paper.peerReviewStatus = 'peer-reviewed';
+    paper.peerReviewed = true;
+  } else {
+    paper.peerReviewStatus = 'unknown';
+    paper.peerReviewed = null;
+  }
+
+  // Open-access status
+  paper.openAccessStatus = firstPresent(
+    raw.openAccessStatus,
+    paper.oaStatus,
+    paper.isOpenAccess ? 'open' : 'closed'
+  );
+
+  // Preserve original source metadata
+  paper.rawMetadata = raw;
+
+  // Unique internal ID
+  const idSeed = `${source}:${paper.doi || paper.arxivId || paper.pmcid || paper.sourceRecordId || paper.titleNorm || Date.now()}`;
+  let hashVal = 0;
+  for (let i = 0; i < idSeed.length; i += 1) {
+    hashVal = ((hashVal << 5) - hashVal + idSeed.charCodeAt(i)) | 0;
+  }
+  const hexHash = Math.abs(hashVal).toString(16).padStart(8, '0');
+  paper.id = `res_${source}_${hexHash}`;
+  paper.internalId = paper.id;
+
   paper.fieldSources = {};
   for (const field of ['doi', 'arxivId', 'title', 'abstract', 'authors', 'year', 'venue', 'citationCount', 'pdfUrl', 'isOpenAccess']) {
     const value = paper[field];
@@ -535,7 +642,7 @@ function merge(base, incoming) {
   if (!base) return incoming;
   if (!incoming) return base;
 
-  const merged = { ...base, authors: [...base.authors], keywords: [...base.keywords], concepts: [...base.concepts], domains: [...base.domains], sources: [...base.sources], fieldSources: { ...base.fieldSources }, conflicts: [...base.conflicts] };
+  const merged = { ...base, authors: [...base.authors], keywords: [...base.keywords], concepts: [...base.concepts], domains: [...base.domains], institutions: [...(base.institutions || [])], datasets: [...(base.datasets || [])], sources: [...base.sources], fieldSources: { ...base.fieldSources }, conflicts: [...base.conflicts] };
   const incomingSource = incoming.sources && incoming.sources[0] ? incoming.sources[0] : 'unknown';
 
   const prefer = (field, better) => {
@@ -561,7 +668,7 @@ function merge(base, incoming) {
 
   // Identifiers: filling a gap is always allowed; a conflicting DOI for two
   // different records is caught by the deduplicator before this ever runs.
-  for (const field of ['doi', 'arxivId', 'pmid', 'pmcid', 'openalexId', 'semanticScholarId', 'coreId', 'isbn', 'venue', 'publisher', 'year', 'published', 'license', 'version', 'landingUrl', 'pdfUrl']) {
+  for (const field of ['doi', 'arxivId', 'pmid', 'pmcid', 'openalexId', 'semanticScholarId', 'coreId', 'isbn', 'venue', 'journalOrConference', 'publisher', 'year', 'published', 'publicationDate', 'license', 'version', 'landingUrl', 'externalUrl', 'fullTextUrl', 'thumbnailUrl', 'pdfUrl', 'documentType', 'peerReviewStatus', 'openAccessStatus']) {
     prefer(field);
   }
   prefer('title');
@@ -605,13 +712,30 @@ function merge(base, incoming) {
     }
     merged[field] = merged[field].slice(0, 24);
   }
+  for (const field of ['institutions', 'datasets']) {
+    const seen = new Set(merged[field].map((value) => String(value).toLowerCase()));
+    for (const value of (incoming[field] || [])) {
+      const key = String(value).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged[field].push(value);
+    }
+    merged[field] = merged[field].slice(0, 12);
+  }
   if (!merged.domains.length && incoming.domains.length) merged.domains = [...incoming.domains];
   if (!merged.methodology && incoming.methodology) merged.methodology = incoming.methodology;
   if (!merged.sources.includes(incomingSource)) merged.sources.push(incomingSource);
   if (incoming.references && incoming.references.length > merged.references.length) merged.references = [...incoming.references];
 
+  if (incoming.peerReviewed !== null && incoming.peerReviewed !== undefined && merged.peerReviewed === null) {
+    merged.peerReviewed = incoming.peerReviewed;
+  }
+  if (!merged.rawMetadata && incoming.rawMetadata) {
+    merged.rawMetadata = incoming.rawMetadata;
+  }
   if (!merged.zlib && incoming.zlib) merged.zlib = incoming.zlib;
   merged.retrievedAt = incoming.retrievedAt || merged.retrievedAt;
+  merged.metadataRetrievalTimestamp = merged.retrievedAt;
   return merged;
 }
 

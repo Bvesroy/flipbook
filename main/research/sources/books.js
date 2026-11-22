@@ -39,35 +39,8 @@ function googleBooksRecord(volume) {
   };
 }
 
-function openLibraryRecord(doc) {
-  return {
-    title: doc.title,
-    authors: (doc.author_name || []).map((name) => ({ name })),
-    year: doc.first_publish_year,
-    venue: doc.publisher && doc.publisher[0],
-    isbn: doc.isbn && doc.isbn[0],
-    isOpenAccess: Boolean(doc.ebook_access === 'printdisabled'),
-    landingUrl: doc.key ? `https://openlibrary.org${doc.key}` : null,
-    pdfUrl: null,
-    keywords: doc.subject || [],
-    kind: 'book'
-  };
-}
-
-function archiveRecord(doc) {
-  return {
-    title: doc.title || doc.identifier,
-    authors: doc.creator ? (Array.isArray(doc.creator) ? doc.creator : [doc.creator]) : [],
-    year: doc.year ? Number(String(doc.year).slice(0, 4)) : null,
-    venue: doc.publisher ? (Array.isArray(doc.publisher) ? doc.publisher[0] : doc.publisher) : null,
-    isOpenAccess: true,
-    oa_status: 'repository',
-    landingUrl: `https://archive.org/details/${doc.identifier}`,
-    pdfUrl: doc.identifier ? `https://archive.org/download/${doc.identifier}/${doc.identifier}.pdf` : null,
-    keywords: doc.subject || [],
-    kind: 'book'
-  };
-}
+const { createOpenLibrarySource, mapDoc: openLibraryRecord } = require('./openlibrary');
+const { createArchiveSource, mapDoc: archiveRecord } = require('./archive');
 
 function gutenbergRecord(book) {
   return {
@@ -102,56 +75,6 @@ function createGoogleBooksSource() {
       const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 20000 });
       if (!res.ok) return failed('googlebooks', res.reason);
       return ok('googlebooks', (res.json.items || []).map(googleBooksRecord).filter((entry) => entry && entry.title));
-    }
-  });
-}
-
-function createOpenLibrarySource() {
-  return makeSource({
-    id: 'openlibrary',
-    label: 'Open Library',
-    tier: 2,
-    needs: [],
-    home: 'https://openlibrary.org',
-    note: 'Open-editable catalogue of books.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: false },
-
-    async search(ctx, params = {}) {
-      const limit = clampLimit(params.limit);
-      const query = queryText(params, 'query');
-      if (!query) return failed('openlibrary', 'invalid', 'no query');
-      const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=${limit}`;
-      const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 20000 });
-      if (!res.ok) return failed('openlibrary', res.reason);
-      return ok('openlibrary', (res.json.docs || []).map(openLibraryRecord).filter((entry) => entry && entry.title));
-    }
-  });
-}
-
-function createArchiveSource() {
-  return makeSource({
-    id: 'archive',
-    label: 'Internet Archive',
-    tier: 2,
-    needs: [],
-    home: 'https://archive.org',
-    note: 'Scanned books, documents and open texts.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: true },
-
-    async search(ctx, params = {}) {
-      const limit = clampLimit(params.limit);
-      const query = queryText(params, 'query');
-      if (!query) return failed('archive', 'invalid', 'no query');
-      // `title:(a OR b)` is the archive's own syntax; a bare title:sentence
-      // matches nothing because the field is tokenised per word.
-      const ors = query.split(/\s+/).filter((word) => word.length > 2).slice(0, 5).join(' OR ');
-      const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`(title:(${ors || query}))`)}`
-        + `&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=publisher&fl[]=subject`
-        + `&rows=${limit}&page=1&output=json`;
-      const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 20000 });
-      if (!res.ok) return failed('archive', res.reason);
-      const docs = (res.json.response && res.json.response.docs) || [];
-      return ok('archive', docs.map(archiveRecord).filter((entry) => entry && entry.title));
     }
   });
 }

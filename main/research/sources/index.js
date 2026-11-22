@@ -32,6 +32,7 @@ const { createOpenAlexSource } = require('./openalex');
 const { createCrossrefSource } = require('./crossref');
 const { createCoreSource } = require('./core');
 const { createEuropePmcSource } = require('./europepmc');
+const { createPmcSource } = require('./pmc');
 const { createDoajSource } = require('./doaj');
 const { createPubmedSource } = require('./pubmed');
 const { createUnpaywallSource } = require('./unpaywall');
@@ -42,10 +43,14 @@ const { createOpenCitationsSource } = require('./opencitations');
 const { createZenodoSource } = require('./zenodo');
 const { createHalSource } = require('./hal');
 const { createOsfSource } = require('./osf');
+const { createBaseSource } = require('./base');
+const { createBiorxivSource } = require('./biorxiv');
+const { createMedrxivSource } = require('./medrxiv');
+const { createOpenreviewSource } = require('./openreview');
+const { createArchiveSource } = require('./archive');
+const { createOpenLibrarySource } = require('./openlibrary');
 const {
   createGoogleBooksSource,
-  createOpenLibrarySource,
-  createArchiveSource,
   createGutenbergSource
 } = require('./books');
 const { createAnnasCatalogSource } = require('./annas');
@@ -77,12 +82,12 @@ const NOT_RESEARCH = new Set(['gutenberg', 'archive', 'openlibrary', 'googlebook
  * marginal extra coverage.
  */
 const EXTRA_PASS = new Set([
-  'arxiv', 'openalex', 'crossref', 'semanticscholar', 'pubmed',
-  'europepmc', 'doaj', 'ieee', 'core', 'nasaads'
+  'arxiv', 'openalex', 'crossref', 'semanticscholar', 'pubmed', 'pmc',
+  'europepmc', 'doaj', 'ieee', 'core', 'nasaads', 'biorxiv', 'medrxiv', 'openreview'
 ]);
 
 /** Sources that can answer `byIdentifier` with a full record, in hydration order. */
-const HYDRATORS = ['crossref', 'unpaywall', 'europepmc', 'pubmed'];
+const HYDRATORS = ['crossref', 'unpaywall', 'europepmc', 'pmc', 'pubmed', 'openalex', 'semanticscholar', 'biorxiv', 'medrxiv'];
 
 /** Run an array of thunks with a bounded number in flight. */
 async function pool(items, limit, worker) {
@@ -114,6 +119,7 @@ function createSourceRegistry(options = {}) {
     createOpenAlexSource(),
     createCrossrefSource(),
     createEuropePmcSource(),
+    createPmcSource(),
     createPubmedSource(),
     createDoajSource(),
     createOpenaireSource(),
@@ -124,16 +130,21 @@ function createSourceRegistry(options = {}) {
     createCoreSource(),
     createZenodoSource(),
     createHalSource(),
+    createBaseSource(),
+    createBiorxivSource(),
+    createMedrxivSource(),
+    createOpenreviewSource(),
     createOsfSource(),
-    createGoogleBooksSource(),
-    createOpenLibrarySource(),
     createArchiveSource(),
+    createOpenLibrarySource(),
+    createGoogleBooksSource(),
     createGutenbergSource(),
     createAnnasCatalogSource({ client: options.annasClient || null }),
     createZlibSource({ client: options.zlibClient || null })
   ];
 
   const byId = new Map(sources.map((source) => [source.id, source]));
+  const lastSuccessMap = new Map();
 
   /** Every source, with what it can do and whether it is currently usable. */
   function list(settings = {}, secrets = {}) {
@@ -146,8 +157,9 @@ function createSourceRegistry(options = {}) {
       needs: source.needs,
       capabilities: { ...source.capabilities },
       ready: source.ready(settings, secrets),
-      configured: source.needs.every((need) => (need === 'key' ? Boolean(secrets && secrets[source.id]) : true)),
-      enabled: isEnabled(source, settings, secrets)
+      configured: source.needs.every((need) => (need === 'key' ? Boolean(secrets && (secrets[source.id] || secrets[`${source.id}ApiKey`])) : true)),
+      enabled: isEnabled(source, settings, secrets),
+      lastSuccess: lastSuccessMap.get(source.id) || null
     }));
   }
 
@@ -170,6 +182,8 @@ function createSourceRegistry(options = {}) {
       if (settings.enableZlib !== true) return false;
       if (!options.zlibClient) return false;
     }
+    const disabled = Array.isArray(settings.disabledSources) ? settings.disabledSources : [];
+    if (disabled.includes(source.id)) return false;
     const whitelist = Array.isArray(settings.enabledSources) ? settings.enabledSources.filter(Boolean) : [];
     if (whitelist.length) return whitelist.includes(source.id);
     return source.ready(settings, secrets);
@@ -218,6 +232,7 @@ function createSourceRegistry(options = {}) {
           return { source: source.id, label: source.label, ok: false, count: 0, ms: Date.now() - started, reason: value.reason || 'network', detail: value.detail || null, records: [] };
         }
         const records = Array.isArray(value.records) ? value.records : [];
+        lastSuccessMap.set(source.id, new Date().toISOString());
         return { source: source.id, label: source.label, ok: true, count: records.length, ms: Date.now() - started, reason: 'ok', records, record: value.record || null };
       } catch (err) {
         return {
@@ -245,6 +260,7 @@ function createSourceRegistry(options = {}) {
 
     return {
       records,
+      requested: chosen.length,
       results: outcomes.filter(Boolean).map((outcome) => ({
         source: outcome.source,
         label: outcome.label,
@@ -332,8 +348,39 @@ function createSourceRegistry(options = {}) {
     return outcomes.filter(Boolean);
   }
 
+  async function testConnection(sourceId, ctx) {
+    const source = byId.get(String(sourceId));
+    if (!source) {
+      return { ok: false, source: sourceId, reason: 'unsupported', detail: 'Unknown connector', latencyMs: 0 };
+    }
+    const started = Date.now();
+    try {
+      const res = await source.testConnection(ctx);
+      if (res && res.ok) {
+        lastSuccessMap.set(source.id, new Date().toISOString());
+      }
+      return res;
+    } catch (err) {
+      return { ok: false, source: sourceId, reason: 'network', detail: err && err.message, latencyMs: Date.now() - started };
+    }
+  }
+
+  function sourcesByCapability(capability) {
+    return sources.filter((s) => Boolean(s.capabilities[capability])).map((s) => s.id);
+  }
+
+  function reset(sourceId) {
+    const source = byId.get(String(sourceId));
+    if (!source) {
+      return { ok: false, source: sourceId, reason: 'unsupported', detail: 'Unknown connector' };
+    }
+    lastSuccessMap.delete(source.id);
+    return { ok: true, source: source.id };
+  }
+
   return {
     list, select, run, get, has, pool, sources, hydrate,
+    testConnection, reset, sourcesByCapability, lastSuccessMap,
     discoveryPool, extraPassPool,
     DEFAULT_CONCURRENCY, NOT_RESEARCH, EXTRA_PASS, HYDRATORS
   };

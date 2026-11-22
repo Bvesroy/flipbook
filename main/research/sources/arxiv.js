@@ -74,7 +74,22 @@ function createArxivSource() {
     needs: [],
     home: 'https://arxiv.org',
     note: 'Preprints in physics, mathematics, computer science and related fields.',
-    capabilities: { search: true, byIdentifier: true, references: false, citations: false, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: false,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      if (record.pdfUrl) return record.pdfUrl;
+      const id = record.arxivId || record.id;
+      return id ? `https://arxiv.org/pdf/${id}.pdf` : null;
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);

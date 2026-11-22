@@ -19,7 +19,7 @@ function mapRecord(record) {
   const files = Array.isArray(record.files) ? record.files : [];
   const firstPdf = files.find((file) => /\.pdf$/i.test(file.key || ''));
   return {
-    doi: metadata.doi || null,
+    doi: record.doi || metadata.doi || null,
     title: metadata.title || '',
     abstract: metadata.description ? String(metadata.description).replace(/<[^>]+>/g, ' ').trim() : null,
     authors: (metadata.creators || []).map((creator) => creator.name || creator.creator_name).filter(Boolean),
@@ -31,6 +31,7 @@ function mapRecord(record) {
     oa_status: metadata.access_right,
     pdfUrl: firstPdf ? firstPdf.links && firstPdf.links.self : null,
     landingUrl: record.links && record.links.self_html || record.links && record.links.self || null,
+    kind: metadata.upload_type || metadata.type || 'publication',
     license: metadata.license && metadata.license.id,
     keywords: metadata.keywords || [],
     version: metadata.version || null
@@ -45,7 +46,15 @@ function createZenodoSource() {
     needs: [],
     home: 'https://zenodo.org',
     note: 'EU open research data and publications.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: false,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);
@@ -55,6 +64,21 @@ function createZenodoSource() {
       const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 12000 });
       if (!res.ok) return failed('zenodo', res.reason);
       return ok('zenodo', (res.json.hits && res.json.hits.hits || []).map(mapRecord).filter(Boolean));
+    },
+
+    async byIdentifier(ctx, ids = {}) {
+      const id = ids.zenodoId || (ids.doi && /zenodo/i.test(ids.doi) ? ids.doi.split('.').pop() : null);
+      if (!id) return null;
+      const url = `${API}/${encodeURIComponent(id)}`;
+      const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 12000 });
+      if (!res.ok) return { error: res.reason, record: null };
+      const record = mapRecord(res.json);
+      return { error: record ? null : 'invalid', record };
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      return record.pdfUrl || null;
     }
   });
 }

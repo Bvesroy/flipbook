@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-19T04:36:03.886Z",
+  "platform": "darwin arm64",
+  "node": "v20.18.0",
+  "electron": "31.7.7",
+  "stages": {
+    "native": {
+      "fixture": "standard",
+      "pageCount": 24,
+      "pages": 12,
+      "chars": 20931,
+      "items": 276,
+      "coldMs": {
+        "n": 12,
+        "p50": 1.42,
+        "p95": 2.37,
+        "p99": 2.37,
+        "min": 0.04,
+        "max": 2.37,
+        "mean": 1.58
+      },
+      "warmMs": {
+        "n": 12,
+        "p50": 0.01,
+        "p95": 0.03,
+        "p99": 0.03,
+        "min": 0,
+        "max": 0.03,
+        "mean": 0.01
+      },
+      "msPerPage": 1.58,
+      "pageBytes": 79110,
+      "ocrPages": 0,
+      "totalMs": 132.68
+    },
+    "nativeLarge": {
+      "fixture": "large",
+      "pageCount": 400,
+      "pages": 12,
+      "chars": 20931,
+      "items": 276,
+      "coldMs": {
+        "n": 12,
+        "p50": 1.23,
+        "p95": 1.73,
+        "p99": 1.73,
+        "min": 0.01,
+        "max": 1.73,
+        "mean": 1.14
+      },
+      "warmMs": {
+        "n": 12,
+        "p50": 0,
+        "p95": 0.01,
+        "p99": 0.01,
+        "min": 0,
+        "max": 0.01,
+        "mean": 0
+      },
+      "msPerPage": 1.14,
+      "pageBytes": 79110,
+      "ocrPages": 0,
+      "totalMs": 35.99
+    },
+    "resume": {
+      "fixture": "standard",
+      "manifestResumed": true,
+      "cachedPages": 1,
+      "firstReadMs": 0.15,
+      "fromCache": true,
+      "totalMs": 5.3
+    },
+    "classify": {
+      "fixture": "standard",
+      "pages": 8,
+      "ms": {
+        "n": 8,
+        "p50": 0.05,
+        "p95": 0.09,
+        "p99": 0.09,
+        "min": 0.05,
+        "max": 0.09,
+        "mean": 0.05
+      },
+      "totalMs": 12.15
+    },
+    "selection": {
+      "word": {
+        "n": 40,
+        "p50": 0,
+        "p95": 0.02,
+        "p99": 0.27,
+        "min": 0,
+        "max": 0.27,
+        "mean": 0.01
+      },
+      "sentence": {
+        "n": 40,
+        "p50": 0.01,
+        "p95": 0.05,
+        "p99": 0.17,
+        "min": 0.01,
+        "max": 0.17,
+        "mean": 0.02
+      },
+      "paragraph": {
+        "n": 40,
+        "p50": 0,
+        "p95": 0.01,
+        "p99": 0.08,
+        "min": 0,
+        "max": 0.08,
+        "mean": 0.01
+      },
+      "quoteMs": 0.23,
+      "words": 266,
+      "totalMs": 5.79
+    },
+    "search": {
+      "fixture": "standard",
+      "query": "tempor",
+      "firstSearchMs": 6.89,
+      "firstPartial": true,
+      "firstHits": 192,
+      "backgroundBuildMs": 26.07,
+      "steadyMs": {
+        "n": 5,
+        "p50": 1.29,
+        "p95": 1.49,
+        "p99": 1.49,
+        "min": 1.19,
+        "max": 1.49,
+        "mean": 1.33
+      },
+      "indexedPages": 24,
+      "totalMs": 56.92
+    },
+    "searchLarge": {
+      "fixture": "large",
+      "query": "tempor",
+      "firstSearchMs": 5.18,
+      "firstPartial": true,
+      "firstHits": 192,
+      "backgroundBuildMs": 375.42,
+      "steadyMs": {
+        "n": 5,
+        "p50": 1.27,
+        "p95": 1.34,
+        "p99": 1.34,
+        "min": 1.02,
+        "max": 1.34,
+        "mean": 1.21
+      },
+      "indexedPages": 400,
+      "totalMs": 423.9
+    },
+    "ocr": {
+      "available": true,
+      "engine": "vision",
+      "probeMs": 1411.42,
+      "probeWarmMs": 0,
+      "renderMs": 100.29,
+      "presets": {
+        "fast": {
+          "n": 3,
+          "p50": 62.84,
+          "p95": 66.67,
+          "p99": 66.67,
+          "min": 57.14,
+          "max": 66.67,
+          "mean": 62.22,
+          "words": 86,
+          "chars": 479,
+          "conf": 0.5
+        },
+        "balanced": {
+          "n": 3,
+          "p50": 184.12,
+          "p95": 194.13,
+          "p99": 194.13,
+          "min": 177.14,
+          "max": 194.13,
+          "mean": 185.13,
+          "words": 86,
+          "chars": 479,
+          "conf": 1
+        },
+        "accurate": {
+          "n": 3,
+          "p50": 180.56,
+          "p95": 196.35,
+          "p99": 196.35,
+          "min": 174.16,
+          "max": 196.35,
+          "mean": 183.69,
+          "words": 86,
+          "chars": 479,
+          "conf": 1
+        }
+      },
+      "firstRunMs": 85.17,
+      "words": 86,
+      "chars": 479,
+      "sample": "Retrieval augmented generation returns passages ",
+      "totalMs": 2891.86
+    }
+  },
+  "skipped": []
+}

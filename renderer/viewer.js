@@ -27,6 +27,10 @@
   let focused = 0;
 
   let currentBookId = null;
+  // Guards the deferred hide of the closing frame: if the reader is reopened
+  // while the shrink animation is still running, the deferred hidden flag must
+  // land on nothing.
+  let closingToken = 0;
   let currentBook = null;
   let saveTimer = null;
   let pendingPage = null;
@@ -34,8 +38,20 @@
   let lastSavedPage = null;
   let pendingOpenBookId = null;
 
+  // The contents/pages/recent sidebar, built on first use. Declared here rather
+  // than beside its helpers because state must exist before any handler can run.
+  let navPanel = null;
+
   let soundOn = localStorage.getItem('flipbook.pageSound') !== 'false';
-  let currentPaper = localStorage.getItem('flipbook.paper') || 'light';
+  // The reader's paper is its own surface, but until the reader chooses one it
+  // follows the system appearance: a dark application that opens a bright white
+  // page has not applied its theme to the one surface the user looks at.
+  const storedPaper = () => localStorage.getItem('flipbook.paper');
+  const themePaper = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const initialStored = storedPaper();
+  let currentPaper = (initialStored && initialStored !== 'light' && initialStored !== 'dark')
+    ? initialStored
+    : themePaper();
   let zoomPct = Number(localStorage.getItem('flipbook.readingZoom') || 100);
   let audioCtx = null;
 
@@ -74,9 +90,32 @@
 
   // ------------------------------- paper ----------------------------------
 
-  function setPaper(paper) {
+  /**
+   * Point the paper skin at the document this reader is showing. The skin holds
+   * the variables; the stylesheet holds the painting; the main process holds the
+   * decision about which paper that is.
+   */
+  function bindPaperFor(record, index) {
+    if (!window.PaperSkin || !record || !record.book) return;
+    window.PaperSkin.attach(reader);
+    const ids = window.PaperSkin.handleOf(record.book);
+    const page = record.pane && record.pane.isOpen ? record.pane.page : null;
+    void window.PaperSkin.open({ ...ids, page: index === 1 ? null : page });
+    syncPaperButton();
+  }
+
+  /** The display popover's paper button says what the page actually wears. */
+  function syncPaperButton() {
+    const btn = $('readerPaperBtn');
+    if (!btn || !window.PaperSkin) return;
+    const appearance = window.PaperSkin.current();
+    const name = appearance && appearance.paper ? appearance.paper.name : 'Paper library';
+    btn.textContent = appearance && appearance.paper ? `Paper: ${name}…` : 'Paper library…';
+  }
+
+  function setPaper(paper, options = {}) {
     currentPaper = paper;
-    localStorage.setItem('flipbook.paper', paper);
+    if (options.remember !== false) localStorage.setItem('flipbook.paper', paper);
     reader.dataset.paper = paper;
     document.querySelectorAll('.papertype').forEach((b) => {
       b.classList.toggle('is-active', b.dataset.paper === paper);
@@ -113,6 +152,7 @@
     const label = $('readerZoomValue');
     if (label) label.textContent = `${zoomPct}%`;
     scheduleRerasterize();
+    if (window.Annotations && window.Annotations.align) window.Annotations.align();
     return zoomPct;
   }
 
@@ -121,20 +161,40 @@
     localStorage.setItem('flipbook.pageSound', String(on));
     const btn = $('readerAudioBtn');
     if (btn) {
-      btn.classList.toggle('is-active', !on);
+      // The speaker loses its waves when the page-turn sound is off, so the
+      // glyph describes what the button will do next rather than the sound it
+      // once made.
+      const name = on ? 'speaker' : 'speaker-off';
+      const slot = btn.querySelector('[data-icon]');
+      if (slot && slot.dataset.icon !== name) {
+        slot.dataset.icon = name;
+        slot.dataset.iconDone = '0';
+        slot.replaceChildren();
+        if (window.Icons && window.Icons.hydrate) window.Icons.hydrate(btn);
+      }
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', String(on));
       btn.title = on ? 'Page Turn Sound On' : 'Page Turn Sound Off';
+      btn.setAttribute('aria-label', btn.title);
     }
   }
 
   // ---------------------------- progress saving ---------------------------
 
+  const isJournalId = (id) => typeof id === 'string' && id.startsWith('journal:');
+  const journalIdOf = (id) => String(id || '').replace(/^journal:/, '');
+
   function queueProgressSave(page) {
     if (currentBookId == null) return;
     pendingPage = page;
     clearTimeout(saveTimer);
+    // A journal's own record keeps the page, and the record is what reopens the
+    // document. Its write is one small file, so it is flushed promptly instead of
+    // waiting out the debounce a PDF's progress row can afford.
+    const delay = isJournalId(currentBookId) ? 120 : 1200;
     saveTimer = setTimeout(() => {
       if (currentBookId != null && pendingPage != null) flushProgressSave();
-    }, 1200);
+    }, delay);
   }
 
   function flushProgressSave() {
@@ -144,7 +204,12 @@
     }
     if (currentBookId != null && pendingPage != null && pendingPage !== lastSavedPage) {
       lastSavedPage = pendingPage;
-      window.flipbook.saveProgress(currentBookId, pendingPage, sessionStartedAt || undefined).catch(() => {});
+      if (isJournalId(currentBookId)) {
+        // A journal has no reading-progress table: its own record keeps the page.
+        window.flipbook.journal.recentPage(journalIdOf(currentBookId), pendingPage).catch(() => {});
+      } else {
+        window.flipbook.saveProgress(currentBookId, pendingPage, sessionStartedAt || undefined).catch(() => {});
+      }
     }
     pendingPage = null;
   }
@@ -174,9 +239,99 @@
     if (scrub) scrub.value = String(page);
     if (currentBookId != null) queueProgressSave(page);
     updateBookmarkUI();
+    if (navPanel) {
+      navPanel.markCurrent(page);
+      if (pane.viewMode === 'scroll') navPanel.refresh();
+    }
     if (window.TabManager && window.TabManager.onPaneState) {
       window.TabManager.onPaneState(focused, { page, zoom: pane.zoomPct });
     }
+  }
+
+  // ---------------------------- reading modes -----------------------------
+
+  function ensureNavPanel() {
+    const root = $('readerNav');
+    if (!root) return null;
+    if (navPanel) return navPanel;
+    const Panel = window.JournalNavPanel && window.JournalNavPanel.JournalNav;
+    if (!Panel) return null;
+    navPanel = new Panel(root, {
+      getPane: () => activePane(),
+      getDocument: () => (activePane() && activePane().journal) || null
+    });
+    return navPanel;
+  }
+
+  function syncViewModeUI(mode) {
+    const pane = activePane();
+    const next = mode || (pane ? pane.viewMode : 'book');
+    for (const btn of document.querySelectorAll('#viewModes .viewmode')) {
+      btn.classList.toggle('is-active', btn.dataset.view === next);
+      btn.setAttribute('aria-pressed', btn.dataset.view === next ? 'true' : 'false');
+    }
+    if (reader) reader.dataset.viewMode = next;
+    const speed = $('readerFlipSpeed');
+    if (speed && pane) speed.value = pane.flipSpeed;
+  }
+
+  async function setViewMode(mode) {
+    const pane = activePane();
+    if (!pane || !pane.isOpen) return null;
+    const next = pane.setViewMode(mode);
+    syncViewModeUI(next);
+    if (window.TabManager && window.TabManager.setViewMode) {
+      const tabId = window.TabManager.activeTabId;
+      if (tabId) window.TabManager.setViewMode(tabId, next);
+    }
+    rememberPresentation({ viewMode: next });
+    syncPageUI();
+    return next;
+  }
+
+  function setFlipSpeed(speed) {
+    const pane = activePane();
+    if (!pane || !pane.isOpen) return null;
+    const next = pane.setFlipSpeed(speed);
+    if (window.TabManager && window.TabManager.setFlipSpeed) {
+      const tabId = window.TabManager.activeTabId;
+      if (tabId) window.TabManager.setFlipSpeed(tabId, next);
+    }
+    rememberPresentation({ flipSpeed: next });
+    return next;
+  }
+
+  /** Presentation is remembered twice, on purpose: on the tab for this session,
+   *  and on a journal document so the next session opens the way this one was
+   *  left. A PDF has no document to write to, and needs none. */
+  function rememberPresentation(patch) {
+    const pane = activePane();
+    if (!pane || pane.docKind !== 'journal' || currentBookId == null) return;
+    if (!window.flipbook || !window.flipbook.journal) return;
+    window.flipbook.journal.update(journalIdOf(currentBookId), patch).catch(() => {});
+  }
+
+  /** Keep the reader's layout in step with the navigation drawer.
+   *
+   *  The drawer takes the right edge of the stage, so the pages are re-measured
+   *  against the space that is left: a page you are navigating is a page you
+   *  should still be able to see. Called on every open and every close,
+   *  including the panel's own close button, so the two cannot disagree. */
+  function syncNavLayout() {
+    const open = Boolean(navPanel && navPanel.open);
+    reader.classList.toggle('is-nav', open);
+    for (const record of panes) {
+      if (record && record.pane.isOpen) record.pane.onResize();
+    }
+    if (open) syncViewModeUI();
+    return open;
+  }
+
+  function toggleNavPanel() {
+    const panel = ensureNavPanel();
+    if (!panel) return false;
+    panel.toggle();
+    return syncNavLayout();
   }
 
   function onPaneFlip(index, page) {
@@ -188,10 +343,12 @@
       playFlipSound();
     }
     if (index === focused) syncPageUI();
+    if (window.Annotations && window.Annotations.align) requestAnimationFrame(() => window.Annotations.align(index));
   }
 
   function onPaneState(index) {
     if (index === focused) syncPageUI();
+    if (window.Annotations && window.Annotations.align) requestAnimationFrame(() => window.Annotations.align(index));
   }
 
   // ------------------------------ pane mounting ---------------------------
@@ -218,6 +375,7 @@
       onState: () => onPaneState(index),
       onPageRendered: (pageNumber) => {
         if (index === focused && window.AIText && window.AIText.pageRendered) window.AIText.pageRendered(pageNumber);
+        if (window.TextLayer && window.TextLayer.pageRendered) window.TextLayer.pageRendered(pageNumber, index);
       }
     });
     pane.el.dataset.pane = String(index);
@@ -235,6 +393,9 @@
     const record = panes[index];
     if (!record) return null;
     const state = record.pane.isOpen ? record.pane.captureState() : null;
+    // Persist and release this pane's annotation engine before its page
+    // elements are destroyed.
+    if (window.Annotations && window.Annotations.closePane) window.Annotations.closePane(index);
     record.pane.close();
     if (record.ownsRef && record.bookId != null) {
       window.DocumentRegistry.release(record.bookId);
@@ -253,16 +414,25 @@
     if (!panes[index] || !panes[index].pane.isOpen) return;
     focused = index;
     reader.dataset.focus = String(index);
+    if (window.TextLayer && window.TextLayer.onFocusChange) window.TextLayer.onFocusChange(index);
     if (window.TabManager && window.TabManager.onPaneFocused) window.TabManager.onPaneFocused(index);
     syncChromeForPane();
+    // The CAP studio follows the focus: the same toolbar and keymap, bound to
+    // the other pane's engine. Nothing is copied between documents.
+    if (window.Annotations && window.Annotations.focusPane) window.Annotations.focusPane(index);
   }
 
   /** Bind the toolbar, page counter and bookmark state to a pane's document. */
   function syncChromeForPane() {
     const record = paneRecord();
     if (!record) return;
+    const previousBookId = currentBookId;
     currentBookId = record.bookId;
     currentBook = record.book;
+    if (previousBookId !== currentBookId) bindPaperFor(record, focused);
+    if (previousBookId !== currentBookId && window.TextSelect && window.TextSelect.onBookChange) {
+      window.TextSelect.onBookChange(currentBookId);
+    }
     const pane = record.pane;
     if (titleEl && window.TabManager) titleEl.textContent = window.TabManager.titleForPane(focused);
     totalEl.textContent = `/ ${pane.total}`;
@@ -271,9 +441,13 @@
     if (zoomSlider) zoomSlider.value = String(zoomPct);
     const label = $('readerZoomValue');
     if (label) label.textContent = `${zoomPct}%`;
+    if (reader) reader.dataset.docKind = pane.docKind || 'pdf';
+    syncViewModeUI(pane.viewMode);
     syncPageUI();
     loadBookmarks(currentBookId).then(() => loadNotes(currentBookId));
-    if (window.Annotations && window.Annotations.open) window.Annotations.open(currentBookId, pane.pageEls);
+    // Re-binding the document is mountTab's job; focusing only re-points the
+    // studio at the pane that already owns its engine.
+    if (window.Annotations && window.Annotations.focusPane) window.Annotations.focusPane(focused);
   }
 
   /**
@@ -294,9 +468,16 @@
     reader.hidden = false;
     hideStart();
 
+    // The book grows out of the cover that was clicked. The capture is
+    // consumed here, so a later tab switch never replays it; with no capture
+    // this is a no-op that only resets the clip and cancels a closing frame.
+    closingToken++;
+    if (window.OpenEffect) void window.OpenEffect.reveal(reader);
+
     // Anything bound to the previous document in this pane must let go first.
     if (record.tabId !== tab.id || String(record.bookId) !== String(tab.bookId)) {
-      if (window.Annotations && window.Annotations.close && index === focused) window.Annotations.close();
+      if (window.Annotations && window.Annotations.closePane) window.Annotations.closePane(index);
+      else if (window.Annotations && window.Annotations.close && index === focused) window.Annotations.close();
       if (window.AIText && window.AIText.reset) window.AIText.reset();
     }
 
@@ -338,20 +519,47 @@
       sessionStartedAt = new Date().toISOString();
       lastSavedPage = null;
 
+      // Where this tab stood last time; failing that, where the document says it
+      // was left — a journal records its own last page, and so does a PDF's
+      // reading progress. A tab opened fresh has no position of its own, which
+      // is why page 1 counts as "no position" rather than as a vote for the top.
+      const viewPage = (tab.view && tab.view.page) || 1;
+      const savedPage = Number(handle.book && handle.book.lastPage) || 0;
       await record.pane.open({
         book: handle.book,
         pdf: handle.pdf,
-        page: tab.view ? tab.view.page : 1,
+        page: viewPage > 1 ? viewPage : savedPage > 0 ? savedPage : 1,
         zoom: (tab.view && tab.view.zoom) || zoomPct,
         scrollTop: tab.view ? tab.view.scrollTop : 0,
         scrollLeft: tab.view ? tab.view.scrollLeft : 0,
-        streamed: handle.via === 'stream'
+        streamed: handle.via === 'stream',
+        journal: handle.journal || null,
+        // Presentation is per tab: the same journal can be open as a book in one
+        // pane and as a continuous column in the other.
+        viewMode: (tab.view && tab.view.viewMode) || 'book',
+        flipSpeed: (tab.view && tab.view.flipSpeed) || 'normal'
       });
+      record.pane.onViewModeChange = (mode) => {
+        if (record.tabId && window.TabManager && window.TabManager.setViewMode) {
+          window.TabManager.setViewMode(record.tabId, mode);
+        }
+        if (index === focused) syncViewModeUI(mode);
+      };
+
+      // Annotations are mounted per pane, not per focus: split view shows two
+      // documents' annotations at once and each keeps its own engine.
+      if (window.Annotations && window.Annotations.openPane) {
+        window.Annotations.openPane(index, record.bookId, record.pane.pageEls);
+      }
 
       if (index === focused) {
         syncChromeForPane();
         if (window.AIAssistant && window.AIAssistant.onDocumentOpen) window.AIAssistant.onDocumentOpen(handle.book);
       }
+      // The paper a document wears is resolved by the main process, once, and
+      // then painted onto this reader. It is bound per document rather than per
+      // pane because one reader element wears one set of paper variables.
+      bindPaperFor(record, index);
       hideLoading();
       pendingOpenBookId = null;
       syncSplitLayout();
@@ -479,13 +687,31 @@
     if (window.AIAssistant && window.AIAssistant.onDocumentClose) window.AIAssistant.onDocumentClose();
     if (window.AIText && window.AIText.reset) window.AIText.reset();
     for (const index of [1, 0]) if (panes[index]) unmountPane(index);
-    reader.hidden = true;
+    // Reverse of the reveal: the frame shrinks back to the cover the book
+    // came from. The reader body is disposed immediately; only the visible
+    // frame is held until the shrink finishes.
+    const closingId = currentBookId;
+    const closing = window.OpenEffect && window.Library
+      ? window.OpenEffect.conceal(reader, window.Library.originFor(closingId))
+      : null;
+    const token = ++closingToken;
+    // Closing a document does not change the paper, it just goes back to the
+    // reader's default, so the next book does not inherit this one's sheet.
+    if (window.PaperSkin) void window.PaperSkin.open({});
+    if (closing) {
+      closing.then(() => {
+        if (token === closingToken) reader.hidden = true;
+      });
+    } else {
+      reader.hidden = true;
+    }
     reader.classList.remove('is-full', 'edge-top', 'edge-bottom', 'annotate');
     readerBody.classList.remove('is-split');
     $('readerPanel').classList.remove('is-open');
     $('readerDisplayPop').hidden = true;
     closePageView();
     $('findBar').hidden = true;
+    if (window.TextSelect && window.TextSelect.close) window.TextSelect.close();
     focused = 0;
     currentBookId = null;
     currentBook = null;
@@ -784,6 +1010,16 @@
       currentBookmarks = [];
       return;
     }
+    if (isJournalId(bookId)) {
+      try {
+        const journal = await window.flipbook.journal.get(journalIdOf(bookId));
+        currentBookmarks = (journal && journal.bookmarks) || [];
+      } catch (_) {
+        currentBookmarks = [];
+      }
+      updateBookmarkUI();
+      return;
+    }
     try {
       currentBookmarks = (await window.flipbook.listBookmarks(bookId)) || [];
       currentBookmarks.sort((a, b) => a.page - b.page);
@@ -798,6 +1034,11 @@
       currentNotes = [];
       return;
     }
+    // A journal's writing *is* its pages; there is no side-note store to read.
+    if (isJournalId(bookId)) {
+      currentNotes = [];
+      return;
+    }
     try {
       currentNotes = (await window.flipbook.listNotes(bookId)) || [];
     } catch (_) {
@@ -809,6 +1050,22 @@
     const pane = activePane();
     if (!currentBookId || !pane) return;
     const page = pane.page;
+    if (isJournalId(currentBookId)) {
+      try {
+        const list = await window.flipbook.journal.bookmark.toggle(journalIdOf(currentBookId), page, `Page ${page}`);
+        currentBookmarks = Array.isArray(list) ? list : [];
+        window.FB.toast(
+          currentBookmarks.some((b) => Number(b.page) === Number(page))
+            ? `Bookmarked page ${page}`
+            : `Removed bookmark for page ${page}`
+        );
+      } catch (err) {
+        window.FB.toast('Could not change that bookmark: ' + err.message, { kind: 'error' });
+      }
+      updateBookmarkUI();
+      if ($('readerPanel').classList.contains('is-open')) refreshPanel();
+      return;
+    }
     const existing = currentBookmarks.find((b) => Number(b.page) === Number(page));
     if (existing) {
       try {
@@ -835,6 +1092,20 @@
 
   async function removeBookmark(id) {
     if (!id) return;
+    if (isJournalId(currentBookId)) {
+      const target = currentBookmarks.find((b) => b.id === id);
+      if (!target) return;
+      try {
+        const list = await window.flipbook.journal.bookmark.remove(journalIdOf(currentBookId), target.page);
+        currentBookmarks = Array.isArray(list) ? list : [];
+        window.FB.toast('Bookmark removed');
+      } catch (err) {
+        window.FB.toast('Could not remove bookmark: ' + err.message, { kind: 'error' });
+      }
+      updateBookmarkUI();
+      if ($('readerPanel').classList.contains('is-open')) refreshPanel();
+      return;
+    }
     try {
       await window.flipbook.removeBookmark(id);
       currentBookmarks = currentBookmarks.filter((b) => b.id !== id);
@@ -850,6 +1121,23 @@
     const pane = activePane();
     if (!currentBookId || !content || !content.trim()) return;
     const page = pane ? pane.page : 1;
+    if (isJournalId(currentBookId)) {
+      // Writing on a journal page is the note. It becomes a body block on that
+      // page, so it turns with the page and lives in the document file.
+      try {
+        const journal = await window.flipbook.journal.get(journalIdOf(currentBookId));
+        if (!journal) throw new Error('journal not found');
+        const source = journal.pages[page - 1] || {};
+        const blocks = Array.isArray(source.text) ? source.text.slice() : [];
+        blocks.push({ style: 'body', text: content.trim() });
+        await window.flipbook.journal.updatePage(journalIdOf(currentBookId), page, { text: blocks });
+        window.FB.toast(`Written onto page ${page}`);
+        if (window.TabManager && window.TabManager.reloadDocument) window.TabManager.reloadDocument(currentBookId);
+      } catch (err) {
+        window.FB.toast('Could not write that page: ' + err.message, { kind: 'error' });
+      }
+      return;
+    }
     try {
       const id = await window.flipbook.addNote(currentBookId, page, content.trim());
       currentNotes.unshift({ id, book_id: currentBookId, page, content: content.trim(), created_at: new Date().toISOString() });
@@ -1086,16 +1374,29 @@
   });
 
   $('readerAnnotateBtn').addEventListener('click', () => {
-    reader.classList.toggle('annotate');
-    const on = reader.classList.contains('annotate');
-    $('anToolbar').hidden = !on;
-    $('readerAnnotateBtn').classList.toggle('is-active', on);
-    if (on && window.Annotations && window.Annotations.setMode) window.Annotations.setMode('highlight');
+    if (window.Annotations && window.Annotations.toggleCap) {
+      window.Annotations.toggleCap();
+    } else {
+      reader.classList.toggle('annotate');
+      const on = reader.classList.contains('annotate');
+      $('anToolbar').hidden = !on;
+      $('readerAnnotateBtn').classList.toggle('is-active', on);
+      if (on && window.Annotations && window.Annotations.setMode) window.Annotations.setMode('highlight');
+    }
   });
+  const capBtn = $('readerCapBtn');
+  if (capBtn) {
+    capBtn.addEventListener('click', () => {
+      if (window.Annotations && window.Annotations.toggleCap) {
+        window.Annotations.toggleCap();
+      }
+    });
+  }
   $('anDone').addEventListener('click', () => {
     reader.classList.remove('annotate');
     $('anToolbar').hidden = true;
     $('readerAnnotateBtn').classList.remove('is-active');
+    if (window.Annotations && window.Annotations.exit) window.Annotations.exit();
   });
 
   $('readerTocBtn').addEventListener('click', () => openPageView());
@@ -1121,7 +1422,7 @@
         if (window.Find && window.Find.next) window.Find.next(e.shiftKey ? -1 : 1);
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        $('findBar').hidden = true;
+        hideFind();
         e.target.blur();
       }
       return;
@@ -1187,6 +1488,14 @@
       return;
     }
 
+    if (!meta && !e.altKey && (e.key === 'c' || e.key === 'C')) {
+      e.preventDefault();
+      if (window.Annotations && window.Annotations.toggleCap) {
+        window.Annotations.toggleCap();
+      }
+      return;
+    }
+
     switch (e.key) {
       case 'ArrowRight':
       case 'ArrowDown':
@@ -1219,70 +1528,131 @@
   document.addEventListener('keydown', onKeyDown);
 
   // ---------------------------- find in document --------------------------
+  //
+  // The bar is the reader's face of Feature 3's text engine. It used to walk
+  // every page through pdf.js and remember page numbers only, which meant a
+  // match could be jumped to but never shown. The index in the main process
+  // answers now, and each hit arrives with its own boxes, so a match is marked
+  // on the page and a scanned page is reported as unsearchable instead of
+  // silently missing.
 
   function openFind() {
     const bar = $('findBar');
+    if (!bar) return;
     bar.hidden = false;
-    const input = $('findInput');
-    input.focus();
-    input.select();
+    if (window.TextSelect && window.TextSelect.open) window.TextSelect.open();
+    else {
+      const input = $('findInput');
+      input.focus();
+      input.select();
+    }
   }
 
-  $('findClose').addEventListener('click', () => {
+  function hideFind() {
     $('findBar').hidden = true;
     $('findCount').textContent = '';
-  });
+    if (window.TextSelect && window.TextSelect.close) window.TextSelect.close();
+  }
+
+  $('findClose').addEventListener('click', hideFind);
   $('findNext').addEventListener('click', () => window.Find && window.Find.next(1));
   $('findPrev').addEventListener('click', () => window.Find && window.Find.next(-1));
 
-  let findMatches = [];
-  let findIndex = -1;
-  let findToken = 0;
+  // A journal is searched by its own text, not by the library's page index:
+  // the journal file is the source of truth and it may never have been indexed.
+  // Capture-phase listeners on the document run before the find bar's own
+  // handlers, so a journal search never also asks the PDF index.
+  const journalFind = { query: '', hits: [], index: -1 };
 
-  async function runFind(query) {
+  function isJournalPane() {
     const pane = activePane();
-    findMatches = [];
-    findIndex = -1;
-    const countEl = $('findCount');
-    const q = query.trim().toLowerCase();
-    if (!q || !pane || !pane.pdf) {
-      countEl.textContent = '';
-      return;
-    }
-    const token = ++findToken;
-    for (let i = 1; i <= pane.total; i++) {
-      if (token !== findToken) return;
-      try {
-        const text = await pane.pageText(i);
-        if (text.toLowerCase().includes(q)) findMatches.push(i);
-      } catch (err) {
-        /* a page that fails to expose text simply cannot match */
-      }
-    }
-    if (findMatches.length) {
-      findIndex = 0;
-      countEl.textContent = `1 of ${findMatches.length}`;
-      goToPageNumber(findMatches[0]);
-    } else {
-      countEl.textContent = 'No matches';
-    }
+    return Boolean(pane && pane.docKind === 'journal');
   }
 
-  let findTimer = null;
-  $('findInput').addEventListener('input', (e) => {
-    clearTimeout(findTimer);
-    const value = e.target.value;
-    findTimer = setTimeout(() => runFind(value), 220);
-  });
+  function renderFindCount() {
+    const count = $('findCount');
+    if (!count) return;
+    if (!journalFind.query) {
+      count.textContent = '';
+      return;
+    }
+    count.textContent = journalFind.hits.length
+      ? `${journalFind.index + 1} / ${journalFind.hits.length}`
+      : 'No matches';
+  }
+
+  async function runJournalFind(query) {
+    const pane = activePane();
+    if (!pane || pane.docKind !== 'journal') return undefined;
+    journalFind.query = String(query || '');
+    journalFind.hits = journalFind.query ? await pane.searchWithin(journalFind.query) : [];
+    journalFind.index = -1;
+    renderFindCount();
+    if (journalFind.hits.length) await stepJournalFind(1);
+    return journalFind.hits.length;
+  }
+
+  async function stepJournalFind(dir) {
+    const pane = activePane();
+    if (!pane || !journalFind.hits.length) return;
+    journalFind.index = (journalFind.index + dir + journalFind.hits.length) % journalFind.hits.length;
+    const hit = journalFind.hits[journalFind.index];
+    await pane.goToPageNumber(hit.page);
+    syncPageUI();
+    renderFindCount();
+  }
+
+  document.addEventListener(
+    'input',
+    (e) => {
+      if (!e.target || e.target.id !== 'findInput' || !isJournalPane()) return;
+      e.stopImmediatePropagation();
+      clearTimeout(journalFind.timer);
+      journalFind.timer = setTimeout(() => void runJournalFind(e.target.value), 180);
+    },
+    true
+  );
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!e.target || e.target.id !== 'findInput' || !isJournalPane()) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.target.value.trim() !== journalFind.query) void runJournalFind(e.target.value);
+        else void stepJournalFind(e.shiftKey ? -1 : 1);
+      }
+    },
+    true
+  );
 
   window.Find = {
+    open: openFind,
+    hide: hideFind,
     next(dir = 1) {
-      if (!findMatches.length) return;
-      findIndex = (findIndex + dir + findMatches.length) % findMatches.length;
-      $('findCount').textContent = `${findIndex + 1} of ${findMatches.length}`;
-      goToPageNumber(findMatches[findIndex]);
+      if (isJournalPane()) return stepJournalFind(dir);
+      return window.TextSelect ? window.TextSelect.step(dir) : undefined;
+    },
+    run(query) {
+      if (isJournalPane()) return runJournalFind(query);
+      return window.TextSelect ? window.TextSelect.find(query) : undefined;
+    },
+    /** Matches on the current page, from the same hit list the marks come from. */
+    get matches() {
+      if (journalFind.hits.length) return journalFind.hits;
+      return window.TextSelect ? window.TextSelect.results : [];
     }
   };
+
+  if (window.TextSelect && window.TextSelect.bindFind) {
+    window.TextSelect.bindFind({
+      input: $('findInput'),
+      count: $('findCount'),
+      prev: $('findPrev'),
+      next: $('findNext')
+    });
+  }
 
   // -------------------------------- wiring --------------------------------
 
@@ -1298,6 +1668,30 @@
   $('readerPrev').addEventListener('click', () => {
     const pane = activePane();
     if (pane) pane.prev();
+  });
+
+  // ---------------------------- reading controls --------------------------
+
+  const navBtn = $('readerNavBtn');
+  if (navBtn) navBtn.addEventListener('click', () => toggleNavPanel());
+
+  for (const btn of document.querySelectorAll('#viewModes .viewmode')) {
+    btn.addEventListener('click', () => void setViewMode(btn.dataset.view));
+  }
+
+  const speedSelect = $('readerFlipSpeed');
+  if (speedSelect) {
+    speedSelect.addEventListener('change', () => setFlipSpeed(speedSelect.value));
+  }
+
+  document.addEventListener('keydown', (e) => {
+    const meta = e.metaKey || e.ctrlKey;
+    if (!meta || !e.shiftKey) return;
+    if (String(e.key || '').toLowerCase() !== 'o') return;
+    const inReader = reader && !reader.hidden;
+    if (!inReader) return;
+    e.preventDefault();
+    toggleNavPanel();
   });
   $('navNext').addEventListener('click', () => {
     const pane = activePane();
@@ -1341,6 +1735,32 @@
     openBook(bookId) {
       if (window.TabManager) return window.TabManager.openBook(bookId);
       return Promise.resolve(false);
+    },
+    /** Open a journal as a tab. Accepts a bare journal id or a `journal:` book
+     *  id, so a caller never has to know which side of the prefix it holds. */
+    openJournal(journalId, options) {
+      if (window.TabManager && window.TabManager.openJournal) {
+        return window.TabManager.openJournal(journalId, options || {});
+      }
+      return Promise.resolve(false);
+    },
+    setViewMode,
+    setFlipSpeed,
+    toggleNavPanel,
+    syncNavLayout,
+    syncViewModeUI,
+    activePaneInfo() {
+      const pane = activePane();
+      if (!pane) return null;
+      return {
+        docKind: pane.docKind,
+        journal: pane.journal,
+        page: pane.page,
+        total: pane.total,
+        viewMode: pane.viewMode,
+        flipSpeed: pane.flipSpeed,
+        toc: pane.tableOfContents()
+      };
     },
     mountTab,
     unmountPane,
@@ -1404,11 +1824,36 @@
     get focusedPane() {
       return focused;
     },
+    /** The live DocumentPane, or null before the first book is opened. */
+    get pane() {
+      return activePane();
+    },
+    /** Highlights of the focused book, as stored records. */
+    highlights() {
+      const pane = activePane();
+      return pane && pane.highlights ? pane.highlights.list() : [];
+    },
+    /** Write a copy of the focused book with its highlights drawn in. */
+    async exportHighlights() {
+      const pane = activePane();
+      return pane && pane.exportHighlightedPdf
+        ? pane.exportHighlightedPdf()
+        : { ok: false, error: 'no document' };
+    },
     isOpen() {
       return !reader.hidden;
     },
     isSplit() {
       return Boolean(panes[1] && !panes[1].stage.hidden && panes[1].tabId);
+    },
+    /** Which pane has focus, for per-pane renderers (text marks, annotations). */
+    focusedPaneIndex() {
+      return focused;
+    },
+    /** The document id a pane is showing, without moving focus. */
+    paneBookId(index) {
+      const record = paneRecord(index);
+      return record ? record.bookId : null;
     },
     /** The rendered page node, or null when that page is a placeholder. */
     pageElement(pageNumber) {
@@ -1430,7 +1875,23 @@
   });
 
   // Restore saved reading preferences on boot.
-  setPaper(currentPaper);
+  setPaper(currentPaper, { remember: false });
+  // Follow the appearance: when system appearance changes, update paper unless a custom skin is chosen
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(() => {
+      const isDark = document.documentElement.dataset.theme === 'dark';
+      const current = storedPaper();
+      if (current === 'sepia' || current === 'charcoal' || current === 'cream' || current === 'blueprint') return;
+      setPaper(isDark ? 'dark' : 'light', { remember: false });
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+  // The paper skin starts on the reader's global default, which is what a book
+  // opened before any journal was decorated should look like.
+  if (window.PaperSkin) {
+    window.PaperSkin.attach(document.getElementById('reader'));
+    window.PaperSkin.subscribe(() => syncPaperButton());
+    void window.PaperSkin.open({});
+  }
   setSound(soundOn);
   zoomSlider.value = String(zoomPct);
   const bootZoomLabel = $('readerZoomValue');

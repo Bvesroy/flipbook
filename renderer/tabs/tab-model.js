@@ -22,6 +22,16 @@
   const MAX_RECENT = 12;
   const MAX_TITLE = 120;
 
+  // A tab may carry one of the app's own glyphs. The vocabulary is closed on
+  // purpose: a free-text icon name would render as a hole in the strip.
+  const ICONS = Object.freeze(['books', 'bookmark', 'heart', 'sparkles', 'tag', 'flask', 'doc', 'folder', 'note', 'clock']);
+
+  function normalizeIcon(icon) {
+    if (icon == null || icon === '') return null;
+    const value = String(icon).toLowerCase();
+    return ICONS.includes(value) ? value : null;
+  }
+
   const COLORS = Object.freeze([
     'red',
     'orange',
@@ -90,11 +100,17 @@
 
   function cleanView(view) {
     const source = view && typeof view === 'object' ? view : {};
+    const modes = ['book', 'single', 'double', 'scroll', 'grid'];
+    const speeds = ['slow', 'normal', 'quick', 'instant'];
     return {
       page: Math.max(1, Math.round(clampNumber(source.page, 1, 100000, 1))),
       zoom: Math.round(clampNumber(source.zoom, MIN_ZOOM, MAX_ZOOM, 100)),
       scrollTop: Math.max(0, clampNumber(source.scrollTop, 0, 100000000, 0)),
-      scrollLeft: Math.max(0, clampNumber(source.scrollLeft, 0, 100000000, 0))
+      scrollLeft: Math.max(0, clampNumber(source.scrollLeft, 0, 100000000, 0)),
+      // Reading presentation belongs to the tab, not the document: two tabs on
+      // one journal can be in single and double mode at once.
+      viewMode: modes.includes(source.viewMode) ? source.viewMode : 'book',
+      flipSpeed: speeds.includes(source.flipSpeed) ? source.flipSpeed : 'normal'
     };
   }
 
@@ -121,6 +137,7 @@
       bookId: patch.bookId == null ? null : String(patch.bookId),
       title: normalizeTitle(patch.title),
       color: normalizeColor(patch.color),
+      icon: normalizeIcon(patch.icon),
       groupId: patch.groupId == null ? null : String(patch.groupId),
       pinned: Boolean(patch.pinned),
       view: cleanView(patch.view),
@@ -360,6 +377,16 @@
     return changed;
   }
 
+  function setIcon(ws, ids, icon) {
+    const list = Array.isArray(ids) ? ids : [ids];
+    const value = normalizeIcon(icon);
+    for (const id of list) {
+      const target = tab(ws, id);
+      if (target) target.icon = value;
+    }
+    return list.map((id) => tab(ws, id)).filter(Boolean);
+  }
+
   function setPinned(ws, id, pinned) {
     const target = tab(ws, id);
     if (!target) return null;
@@ -580,7 +607,7 @@
       v: VERSION,
       active: ws.activeTabId,
       groups: ws.groups.map((g) => [g.id, g.name, g.color, g.collapsed]),
-      tabs: ws.tabs.map((t) => [t.id, t.bookId, t.title, t.color, t.groupId, t.pinned, t.view.page, t.view.zoom, t.view.scrollTop, t.view.scrollLeft]),
+      tabs: ws.tabs.map((t) => [t.id, t.bookId, t.title, t.color, t.icon, t.groupId, t.pinned, t.view.page, t.view.zoom, t.view.scrollTop, t.view.scrollLeft]),
       recent: (ws.recent || []).map((r) => [r.tab.bookId, r.tab.title, r.tab.view.page])
     });
   }
@@ -602,6 +629,7 @@
     COLORS,
     NAMED_COLOR_HEX,
     MAX_RECENT,
+    ICONS,
     createWorkspace,
     createTab,
     createGroup,
@@ -609,6 +637,7 @@
     normalizeColor,
     normalizeTitle,
     colorHex,
+    normalizeIcon,
     displayTitle,
     tab,
     group,
@@ -622,6 +651,7 @@
     setActive,
     rename,
     setColor,
+    setIcon,
     setPinned,
     setView,
     setStatus,

@@ -3,21 +3,49 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb: flipbook-paper:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
 <title>Flipbook</title>
 <link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="settings/settings.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="shelf.css">
+<link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="research.css">
 <link rel="stylesheet" href="discovery.css">
+<link rel="stylesheet" href="discovery-hub.css">
 <link rel="stylesheet" href="finder.css">
 <link rel="stylesheet" href="quelle.css">
 <link rel="stylesheet" href="annas.css">
 <link rel="stylesheet" href="ai.css">
+<link rel="stylesheet" href="librarian.css">
+<link rel="stylesheet" href="text.css">
 <link rel="stylesheet" href="tabs/tabs.css">
 <link rel="stylesheet" href="workspace.css">
 <link rel="stylesheet" href="spaces.css">
+<link rel="stylesheet" href="spaces/research.css">
+<link rel="stylesheet" href="deep-research.css">
+<link rel="stylesheet" href="annotate/layers.css">
+<link rel="stylesheet" href="annotate/notes.css">
+<link rel="stylesheet" href="annotate/handwriting.css">
+<link rel="stylesheet" href="highlight/highlight.css">
+<link rel="stylesheet" href="cloud/cloud.css">
+<link rel="stylesheet" href="journal/journal.css">
+<link rel="stylesheet" href="paper.css">
+<link rel="stylesheet" href="paper-panel.css">
+<link rel="stylesheet" href="explorer.css">
+<link rel="stylesheet" href="graph/graph.css">
+<link rel="stylesheet" href="intelligence.css">
+<!-- reading intelligence -->
+<link rel="stylesheet" href="reading/reading.css">
+<!-- /reading intelligence -->
+<!-- knowledge evolution -->
+<link rel="stylesheet" href="knowledge/knowledge.css">
+<!-- /knowledge evolution -->
 </head>
 <body>
+<!-- Host for the settings window. The shell builds its own markup inside this
+     element, so the document keeps one stable node to show and hide. -->
+<div class="sw-window" id="settingsWindow" hidden></div>
 
 <!-- ============ App shell ============ -->
 <div id="app" class="app">
@@ -25,10 +53,15 @@
   <!-- ---------- Sidebar ---------- -->
   <aside id="sidebar" class="sidebar" aria-label="Library navigation">
     <div class="sidebar__titlebar" data-drag>
-      <div class="sidebar__brand">
-        <img class="sidebar__logo" src="logo.svg" alt="Flipbook" width="18" height="18" draggable="false">
-        <span class="sidebar__wordmark">Flipbook</span>
-      </div>
+      <!-- The brand is the toggle. One control in the top-left corner: it names
+           the app, it carries the app's mark, and it folds the rail away. -->
+      <button class="brandtoggle" id="brandToggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar (⌘⌃S)">
+        <span class="brandtoggle__mark">
+          <img class="brandtoggle__logo" src="logo.svg" alt="" width="18" height="18" draggable="false">
+          <span class="brandtoggle__glyph" data-icon="sidebar" data-icon-size="13" aria-hidden="true"></span>
+        </span>
+        <span class="brandtoggle__label">Flipbook</span>
+      </button>
     </div>
 
     <nav class="sidebar__scroll" id="sidebarNav">
@@ -55,111 +88,84 @@
           <span class="navitem__label">Archives</span>
           <span class="navitem__count" id="countArchives"></span>
         </button>
+        <button class="navitem" data-view="journal" title="Journals: notebooks that turn like books">
+          <span class="navitem__icon" data-icon="note"></span>
+          <span class="navitem__label">Journals</span>
+          <span class="navitem__count" id="countJournals"></span>
+        </button>
+        <button class="navitem" data-view="analytics">
+          <span class="navitem__icon" data-icon="clock"></span>
+          <span class="navitem__label">Analytics</span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="knowledgeGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Knowledge</span>
+        </div>
+        <button class="navitem" data-view="graph">
+          <span class="navitem__icon" data-icon="tree"></span>
+          <span class="navitem__label">Knowledge Graph</span>
+        </button>
+        <button class="navitem" id="knowledgeBtn" type="button" title="Knowledge evolution: map, timeline, clusters, foundations, pathways, profile">
+          <span class="navitem__icon" data-icon="route"></span>
+          <span class="navitem__label">Knowledge Evolution</span>
+        </button>
       </div>
 
       <div class="navgroup" id="discoveryGroup">
         <div class="navgroup__header">
           <span class="navgroup__title">Discovery</span>
         </div>
-        <button class="navitem" data-view="discovery" data-discovery="discover">
-          <span class="navitem__icon" data-icon="compass"></span>
-          <span class="navitem__label">Discover</span>
-        </button>
-        <button class="navitem" data-view="discovery" data-discovery="explore">
+        <button class="navitem" data-view="discovery" data-discovery="search" title="Search arXiv and Anna’s Archive in one list">
           <span class="navitem__icon" data-icon="search"></span>
-          <span class="navitem__label">Explore</span>
+          <span class="navitem__label">Search Everything</span>
         </button>
-        <button class="navitem" data-view="discovery" data-discovery="queue">
-          <span class="navitem__icon" data-icon="bookmark"></span>
-          <span class="navitem__label">Reading Queue</span>
-          <span class="navitem__count" id="countDiscoveryQueue"></span>
+        <button class="navitem" data-view="discovery" data-discovery="browse" title="Browse the open web in a sandboxed window">
+          <span class="navitem__icon" data-icon="compass"></span>
+          <span class="navitem__label">Web Browser</span>
         </button>
-        <button class="navitem" data-view="discovery" data-discovery="topics">
-          <span class="navitem__icon" data-icon="tree"></span>
-          <span class="navitem__label">Research Topics</span>
+        <button class="navitem" data-view="discovery" data-discovery="papers" title="arXiv preprints and open PDFs">
+          <span class="navitem__icon" data-icon="note"></span>
+          <span class="navitem__label">arXiv Papers</span>
         </button>
-        <button class="navitem" data-view="discovery" data-discovery="recent">
+        <button class="navitem" data-view="discovery" data-discovery="books" title="Books, papers and magazines from Anna’s Archive">
+          <span class="navitem__icon" data-icon="book"></span>
+          <span class="navitem__label">Anna’s Archive</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="ai" title="Ask a cloud model about the results on screen">
           <span class="navitem__icon" data-icon="sparkles"></span>
-          <span class="navitem__label">Recent Discoveries</span>
-          <span class="navitem__count" id="countDiscoveryNew"></span>
+          <span class="navitem__label">Assistant</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="downloads" title="The parallel download queue">
+          <span class="navitem__icon" data-icon="download"></span>
+          <span class="navitem__label">Downloads</span>
+          <span class="navitem__count" id="countHubDownloads"></span>
         </button>
       </div>
 
-      <div class="navgroup" id="researchGroup">
+      <div class="navgroup" id="paperGroup">
         <div class="navgroup__header">
-          <span class="navgroup__title">arXiv</span>
+          <span class="navgroup__title">Paper</span>
         </div>
-        <button class="navitem" data-view="research" data-research="search">
-          <span class="navitem__icon" data-icon="search"></span>
-          <span class="navitem__label">Search arXiv</span>
+        <button class="navitem" id="paperLibraryOpen" type="button" title="Paper Textures: browse, tint, grain and edge the sheet your books are printed on">
+          <span class="navitem__icon" data-icon="layers"></span>
+          <span class="navitem__label">Paper Textures</span>
         </button>
-        <button class="navitem" data-view="research" data-research="categories">
-          <span class="navitem__icon" data-icon="tree"></span>
-          <span class="navitem__label">Categories</span>
-        </button>
-        <button class="navitem" data-view="research" data-research="latest">
-          <span class="navitem__icon" data-icon="clock"></span>
-          <span class="navitem__label">Latest</span>
-        </button>
-        <button class="navitem" data-view="research" data-research="popular">
-          <span class="navitem__icon" data-icon="sparkles"></span>
-          <span class="navitem__label">Popular</span>
-        </button>
-        <button class="navitem" data-view="research" data-research="saved">
-          <span class="navitem__icon" data-icon="bookmark"></span>
-          <span class="navitem__label">Saved Papers</span>
-          <span class="navitem__count" id="countResearchSaved"></span>
-        </button>
-        <button class="navitem" data-view="research" data-research="history">
-          <span class="navitem__icon" data-icon="history"></span>
-          <span class="navitem__label">Reading History</span>
-        </button>
-        <button class="navitem" data-view="research" data-research="downloads">
-          <span class="navitem__icon" data-icon="download"></span>
-          <span class="navitem__label">Downloads</span>
-          <span class="navitem__count" id="countResearchDownloads"></span>
-        </button>
-        <button class="navitem" data-view="publication">
+      </div>
+
+      <div class="navgroup" id="librarianGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Librarian</span>
+        </div>
+        <button class="navitem" data-view="publication" title="Look up where a paper was published">
           <span class="navitem__icon" data-icon="book"></span>
           <span class="navitem__label">Publication Lookup</span>
         </button>
-      </div>
-
-      <div class="navgroup" id="annasGroup">
-        <div class="navgroup__header">
-          <span class="navgroup__title">Anna’s Archive</span>
-        </div>
-        <button class="navitem" data-view="research" data-research="annas">
-          <span class="navitem__icon" data-icon="search"></span>
-          <span class="navitem__label">Search Books</span>
-        </button>
-        <button class="navitem" data-view="research" data-research="annas-saved">
-          <span class="navitem__icon" data-icon="bookmark"></span>
-          <span class="navitem__label">Saved Books</span>
-          <span class="navitem__count" id="countAnnasSaved"></span>
-        </button>
-        <button class="navitem" data-view="research" data-research="annas-downloads">
-          <span class="navitem__icon" data-icon="download"></span>
-          <span class="navitem__label">Acquisitions</span>
-          <span class="navitem__count" id="countAnnasDownloads"></span>
-        </button>
-        <button class="navitem" data-view="research" data-research="annas-settings">
-          <span class="navitem__icon" data-icon="gear"></span>
-          <span class="navitem__label">Archive Settings</span>
-        </button>
-      </div>
-
-      <div class="navgroup" id="finderGroup">
-        <div class="navgroup__header">
-          <span class="navgroup__title">PDF Finder</span>
-        </div>
-        <button class="navitem" data-view="finder">
-          <span class="navitem__icon" data-icon="download"></span>
-          <span class="navitem__label">Batch Downloads</span>
-        </button>
-        <button class="navitem" id="finderSettingsBtn">
-          <span class="navitem__icon" data-icon="gear"></span>
-          <span class="navitem__label">Finder Settings</span>
+        <button class="navitem" id="librarianOpen" type="button" title="Research Librarian: review classification, metadata, connections and recommendations">
+          <span class="navitem__icon" data-icon="sparkles"></span>
+          <span class="navitem__label">Research Librarian</span>
+          <span class="navitem__count" id="countLibrarianReview"></span>
         </button>
       </div>
 
@@ -224,8 +230,13 @@
     <!-- Toolbar -->
     <header class="toolbar" data-drag>
       <div class="toolbar__leading">
-        <button class="iconbtn" id="sidebarToggle" title="Toggle Sidebar (⌘⌃S)" aria-label="Toggle sidebar">
-          <span data-icon="sidebar"></span>
+        <!-- The folded rail's way back: the same face, the same control, so
+             there is always one logo toggle at the top-left of the window. -->
+        <button class="brandtoggle brandtoggle--compact" id="sidebarToggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Show sidebar" title="Show sidebar (⌘⌃S)">
+          <span class="brandtoggle__mark">
+            <img class="brandtoggle__logo" src="logo.svg" alt="" width="18" height="18" draggable="false">
+            <span class="brandtoggle__glyph" data-icon="sidebar" data-icon-size="13" aria-hidden="true"></span>
+          </span>
         </button>
         <div class="toolbar__titles">
           <h1 class="toolbar__title" id="viewTitle">Home</h1>
@@ -255,6 +266,9 @@
           </button>
           <button class="segmented__btn" data-layout="detail" title="Detailed List" aria-label="Detailed list">
             <span data-icon="list-detail"></span>
+          </button>
+          <button class="segmented__btn" data-layout="shelf" title="Cover Shelf" aria-label="Cover shelf">
+            <span data-icon="shelf"></span>
           </button>
         </div>
 
@@ -332,10 +346,12 @@
     <div class="reader__title" id="readerTitle"></div>
     <div class="reader__actions">
       <button class="iconbtn" id="readerTocBtn" title="Page Overview" aria-label="Page overview"><span data-icon="grid"></span></button>
+      <button class="iconbtn" id="readerNavBtn" title="Contents, Pages and Recent (⌘⇧O)" aria-label="Navigation panel"><span data-icon="list"></span></button>
       <button class="iconbtn" id="readerMarkBtn" title="Add Bookmark (⌘⇧B)" aria-label="Add bookmark"><span data-icon="bookmark"></span></button>
       <button class="iconbtn" id="readerNotesBtn" title="Notes & Bookmarks" aria-label="Notes and bookmarks"><span data-icon="note"></span></button>
-      <button class="iconbtn" id="readerSplitBtn" title="Split View (⌘⇧\)" aria-label="Open split view"><span class="reader__glyph">▥</span></button>
+      <button class="iconbtn" id="readerSplitBtn" title="Split View (⌘⇧\)" aria-label="Open split view"><span data-icon="split"></span></button>
       <button class="iconbtn" id="readerAnnotateBtn" title="Annotate" aria-label="Annotate"><span data-icon="pen"></span></button>
+      <button class="iconbtn cap-btn" id="readerCapBtn" title="CAP Drawing & Diagram Studio (C)" aria-label="CAP Toolbar"><span class="cap-btn__badge">CAP</span></button>
       <button class="iconbtn" id="readerAiBtn" title="Flipbook AI (⌘⇧A)" aria-label="Flipbook AI"><span data-icon="sparkles"></span></button>
       <button class="iconbtn" id="readerDiscoverBtn" title="Related Research" aria-label="Related research"><span data-icon="compass"></span></button>
       <button class="iconbtn" id="readerAudioBtn" title="Page Turn Sound" aria-label="Page turn sound"><span data-icon="speaker"></span></button>
@@ -367,6 +383,28 @@
         <button class="papertype" data-paper="sepia" title="Sepia">Aa</button>
         <button class="papertype" data-paper="dark" title="Dark">Aa</button>
       </div>
+      <button class="btn btn--ghost btn--sm paper-open-btn" id="readerPaperBtn" type="button">Paper library…</button>
+    </div>
+    <div class="popover__section">
+      <div class="popover__label">View</div>
+      <div class="viewmodes" id="viewModes" role="group" aria-label="Viewing mode">
+        <button class="viewmode is-active" type="button" data-view="book" title="Realistic book"><span data-icon="book"></span>Book</button>
+        <button class="viewmode" type="button" data-view="single" title="Single page"><span data-icon="note"></span>Single</button>
+        <button class="viewmode" type="button" data-view="double" title="Double page"><span data-icon="split"></span>Double</button>
+        <button class="viewmode" type="button" data-view="scroll" title="Continuous scrolling"><span data-icon="list"></span>Scroll</button>
+        <button class="viewmode" type="button" data-view="grid" title="Grid of all pages"><span data-icon="grid"></span>Grid</button>
+      </div>
+    </div>
+    <div class="popover__section">
+      <div class="popover__label">Page turn speed</div>
+      <div class="speedrow">
+        <select id="readerFlipSpeed" aria-label="Page turn speed">
+          <option value="slow">Slow</option>
+          <option value="normal" selected>Normal</option>
+          <option value="quick">Quick</option>
+          <option value="instant">Instant</option>
+        </select>
+      </div>
     </div>
     <div class="popover__section">
       <div class="popover__label popover__label--split">
@@ -387,6 +425,9 @@
     <button class="iconbtn iconbtn--xs" id="findNext" aria-label="Next match"><span data-icon="chevron-down"></span></button>
     <button class="iconbtn iconbtn--xs" id="findClose" aria-label="Close find"><span data-icon="xmark"></span></button>
   </div>
+
+  <!-- Navigation: contents, a page thumbnail strip and recently read pages. -->
+  <aside class="jnav" id="readerNav" aria-label="Document navigation" hidden></aside>
 
   <!-- Bookmarks & notes panel -->
   <aside class="reader__panel" id="readerPanel" aria-label="Bookmarks and notes">
@@ -418,7 +459,7 @@
     <button class="iconbtn an-tool" data-an="highlight" title="Highlight"><span data-icon="highlight"></span></button>
     <button class="iconbtn an-tool" data-an="underline" title="Underline"><span data-icon="underline"></span></button>
     <button class="iconbtn an-tool" data-an="freehand" title="Draw"><span data-icon="pen"></span></button>
-    <button class="iconbtn an-tool" data-an="sticky" title="Sticky note"><span data-icon="pin"></span></button>
+    <button class="iconbtn an-tool" data-an="sticky" title="Sticky note"><span data-icon="sticky"></span></button>
     <label class="an-color" title="Annotation colour">
       <input type="color" id="anColor" value="#ffd60a" aria-label="Annotation colour">
     </label>
@@ -727,17 +768,35 @@
 <script src="vendor/page-flip.browser.js"></script>
 <script src="icons.js"></script>
 <script src="store.js"></script>
+<!-- Settings client: reads the registry and values from the main process and
+     keeps them in step with its broadcast. Loaded before every feature module
+     that consumes a preference. -->
+<script src="settings-core.js"></script>
 <script src="ui.js"></script>
 <script src="tabs/tab-model.js"></script>
 <script src="split-model.js"></script>
 <script src="workspace/space-model.js"></script>
 <script src="tabs/document-registry.js"></script>
 <script src="tabs/document-pane.js"></script>
+<script src="journal/model.js"></script>
+<script src="journal/page-renderer.js"></script>
+<script src="journal/document.js"></script>
+<script src="journal/view-modes.js"></script>
+<script src="journal/nav.js"></script>
+<script src="journal/view.js"></script>
 <script src="tabs/tab-bar.js"></script>
 <script src="virtual-list.js"></script>
 <script src="thumbnails.js"></script>
 <script src="status-indicator.js"></script>
+<script src="graph/model.js"></script>
+<script src="graph/layout.js"></script>
+<script src="graph/canvas.js"></script>
+<script src="graph/view.js"></script>
+<script src="shelves.js"></script>
 <script src="library.js"></script>
+<script src="open-effect.js"></script>
+<script src="shelf.js"></script>
+<script src="archive.js"></script>
 <script src="remove-sheet.js"></script>
 <script src="folder.js"></script>
 <script src="research.js"></script>
@@ -747,8 +806,22 @@
 <script src="inspector.js"></script>
 <script src="finder.js"></script>
 <script src="settings.js"></script>
+<!-- Settings surface: palette, controls, consumers (the bridge from a stored
+     value to real behaviour), panels (profiles, history, backup, diagnostics,
+     About) and the shell that lays them out. `settings/entry.js` republishes
+     window.Settings so every existing caller lands in this window. -->
+<script src="appearance.js"></script>
+<script src="settings/controls.js"></script>
+<script src="settings/consumers.js"></script>
+<script src="settings/panels.js"></script>
+<script src="settings/shell.js"></script>
+<script src="settings/entry.js"></script>
 <script src="compare-core.js"></script>
 <script src="pane.js"></script>
+<script src="text-layer.js"></script>
+<script src="paper/paper-core.js"></script>
+<script src="paper/paper-skin.js"></script>
+<script src="paper/textures.js"></script>
 <script src="viewer.js"></script>
 <script src="tabs/tab-manager.js"></script>
 <script src="workspace.js"></script>
@@ -762,17 +835,70 @@
 <script src="spaces/history.js"></script>
 <script src="spaces/organize.js"></script>
 <script src="spaces/snapshots.js"></script>
+<script src="spaces/research.js"></script>
 <script src="discovery.js"></script>
+<script src="discovery-hub.js"></script>
+<script src="librarian.js"></script>
 <script src="panel.js"></script>
 <script src="editor.js"></script>
+<script src="annotate/handwriting-fonts.js"></script>
+<script src="annotate/model.js"></script>
+<script src="annotate/history.js"></script>
+<script src="annotate/layers.js"></script>
+<script src="annotate/renderer.js"></script>
+<script src="annotate/handwriting-layer.js"></script>
+<script src="annotate/font-picker.js"></script>
+<script src="annotate/engine.js"></script>
+<script src="annotate/notes.js"></script>
+<script src="annotate/shortcuts.js"></script>
+<script src="annotate/navigator.js"></script>
+<script src="annotate/layer-panel.js"></script>
+<script src="annotate/phase3.js"></script>
+<script src="annotate/toolbar.js"></script>
 <script src="annotate.js"></script>
+<script src="highlight/geometry.js"></script>
+<script src="highlight/model.js"></script>
+<script src="highlight/textlayer.js"></script>
+<script src="highlight/layer.js"></script>
+<script src="highlight/index.js"></script>
 <script src="ai-highlight.js"></script>
 <script src="ai-text.js"></script>
 <script src="ai.js"></script>
 <script src="backup-ui.js"></script>
+<script src="paper-library.js"></script>
+<script src="paper-online.js"></script>
+<script src="paper-customize.js"></script>
 <script src="organization.js"></script>
 <script src="ai-organize.js"></script>
 <script src="archives.js"></script>
+<script src="intelligence/charts.js"></script>
+<script src="intelligence/dashboard.js"></script>
+<script src="intelligence/quiz.js"></script>
+<!-- reading intelligence -->
+<script src="reading/tracker.js"></script>
+<script src="reading/dashboard.js"></script>
+<!-- /reading intelligence -->
+<script src="deep-research.js"></script>
+<!-- knowledge evolution -->
+<script src="knowledge/knowledge.js"></script>
+<script src="knowledge/knowledge-graph.js"></script>
+<script src="knowledge/knowledge-timeline.js"></script>
+<script src="knowledge/knowledge-panels.js"></script>
+<!-- /knowledge evolution -->
+<script src="explorer/contracts.js"></script>
+<script src="explorer/state.js"></script>
+<script src="explorer/views/grid.js"></script>
+<script src="explorer/views/list.js"></script>
+<script src="explorer/views/folders.js"></script>
+<script src="explorer/views/categories.js"></script>
+<script src="explorer/views/graph.js"></script>
+<script src="explorer/views/timeline.js"></script>
+<script src="explorer/views/insights.js"></script>
+<script src="explorer/interactions.js"></script>
+<script src="explorer/shell.js"></script>
+<script src="explorer/entry.js"></script>
 <script src="app.js"></script>
+<script src="cloud/cloud-view.js"></script>
+<script src="cloud/all-files.js"></script>
 </body>
 </html>

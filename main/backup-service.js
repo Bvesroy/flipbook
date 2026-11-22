@@ -89,6 +89,8 @@ async function createBackup({
   store,
   booksDir,
   offlineDir,
+  journalsDir = null,
+  paper = null,
   outputPath,
   options = {},
   onProgress = () => {},
@@ -123,6 +125,7 @@ async function createBackup({
     includeMetadata: options.includeMetadata !== false,
     includeNotes: options.includeNotes !== false,
     includeAnnotations: options.includeAnnotations !== false,
+    includePapers: options.includePapers !== false,
     preferences: options.preferences || {}
   };
 
@@ -404,6 +407,64 @@ async function createBackup({
         .filter((h) => h.bookStableId)
     : [];
 
+  // Journals travel as documents, not as rows: each one is a single JSON file
+  // owned by the journal store, so a backup copies the file rather than
+  // re-serialising pages through a second writer that could disagree with it.
+  const journalEntries = [];
+  if (journalsDir) {
+    try {
+      for (const name of fs.readdirSync(journalsDir)) {
+        if (!name.endsWith('.json') || name === 'index.json') continue;
+        const from = path.join(journalsDir, name);
+        const buf = fs.readFileSync(from);
+        const entryName = `journals/${name}`;
+        zip.addFile(entryName, buf);
+        checksums[entryName] = computeBufferSha256(buf);
+        manifestFiles.push(entryName);
+        journalEntries.push({ entry: entryName, name });
+      }
+    } catch (err) {
+      // A missing journals directory means no journals, not a failed backup.
+      if (err.code !== 'ENOENT') warnings.push('Journals could not be packaged: ' + err.message);
+    }
+  }
+
+  // Paper textures. The rows carry the licence and the credit line; the files
+  // are stored beside them, so a restore on a new machine can paint every page
+  // exactly as it was printed. A texture whose file has gone missing is skipped
+  // with a warning rather than failing the whole archive.
+  const paperCounts = { entries: 0, files: 0, bytes: 0 };
+  if (paper && opts.includePapers) {
+    let exported = null;
+    try {
+      exported = paper.exportForBackup();
+    } catch (err) {
+      warnings.push('Paper textures could not be packaged: ' + err.message);
+    }
+    if (exported) {
+      for (const file of exported.files) {
+        if (!file.exists) {
+          warnings.push(`Paper texture ${file.texture.name} is missing its file; it will not be in this backup.`);
+          continue;
+        }
+        try {
+          const buf = fs.readFileSync(file.path);
+          zip.addFile(file.archivePath, buf);
+          checksums[file.archivePath] = computeBufferSha256(buf);
+          manifestFiles.push({ role: file.kind === 'thumb' ? 'paper-thumb' : 'paper-texture', path: file.archivePath, bytes: buf.length });
+          paperCounts.files += 1;
+          paperCounts.bytes += buf.length;
+        } catch (err) {
+          warnings.push(`Paper texture ${file.texture.name} could not be read: ${err.message}`);
+        }
+      }
+      paperCounts.entries = exported.count;
+      const paperBuf = Buffer.from(JSON.stringify(exported.data, null, 2), 'utf8');
+      zip.addFile('data/paper.json', paperBuf);
+      checksums['data/paper.json'] = computeBufferSha256(paperBuf);
+    }
+  }
+
   // Library JSON payload
   const libraryPayload = {
     books: exportedBooks,
@@ -453,9 +514,13 @@ async function createBackup({
       bookmarks: exportedBookmarks.length,
       notes: exportedNotes.length,
       annotations: exportedAnnotations.length,
-      readingHistory: exportedHistory.length
+      readingHistory: exportedHistory.length,
+      papers: paperCounts.entries,
+      paperFiles: paperCounts.files
     },
     files: manifestFiles,
+    journals: journalEntries.length,
+    paperBytes: paperCounts.bytes,
     warnings
   };
 
@@ -498,6 +563,7 @@ async function createBackup({
       bookmarks: manifest.counts.bookmarks,
       tags: manifest.counts.tags,
       history: manifest.counts.readingHistory,
+      papers: manifest.counts.papers,
       warnings
     }
   };
@@ -606,6 +672,8 @@ async function restoreBackup({
   store,
   booksDir,
   offlineDir,
+  journalsDir = null,
+  paper = null,
   archivePath,
   options = {},
   onProgress = () => {},
@@ -670,6 +738,7 @@ async function restoreBackup({
   const conflictStrategy = options.conflictStrategy || 'replace'; // 'replace' | 'merge' | 'skip_duplicates'
   const restorePreferences = options.restorePreferences !== false;
   const restoreOfflineCopies = options.restoreOfflineCopies !== false;
+  const restorePapers = options.restorePapers !== false;
 
   // 4. Safety Backup before destructive 'replace'
   let safetyBackupPath = null;
@@ -700,6 +769,31 @@ async function restoreBackup({
   fs.mkdirSync(offlineDir, { recursive: true });
 
   const warnings = [];
+  // Journals are documents, so they are restored as files. A journal that is
+  // already present is never overwritten silently: the archive's copy is the
+  // older one, and the reader's own edits are the newer truth.
+  let restoredJournals = 0;
+  let skippedJournals = 0;
+  if (journalsDir) {
+    try {
+      fs.mkdirSync(journalsDir, { recursive: true });
+      for (const entry of zip.getEntries()) {
+        if (!entry.entryName.startsWith('journals/') || entry.isDirectory) continue;
+        const name = path.basename(entry.entryName);
+        if (!name.endsWith('.json') || name === 'index.json') continue;
+        const target = path.join(journalsDir, name);
+        if (fs.existsSync(target)) {
+          skippedJournals += 1;
+          continue;
+        }
+        fs.writeFileSync(target, entry.getData());
+        restoredJournals += 1;
+      }
+    } catch (err) {
+      warnings.push('Journals could not be restored: ' + err.message);
+    }
+  }
+
   const restoredCounts = {
     books: 0,
     localFiles: 0,
@@ -711,8 +805,14 @@ async function restoreBackup({
     bookmarks: 0,
     notes: 0,
     annotations: 0,
-    readingHistory: 0
+    readingHistory: 0,
+    papers: 0,
+    paperAppearances: 0
   };
+
+  // The books table assigns new ids, so papers a book wore are remapped from the
+  // id they had in the archive to the id they have here.
+  const originalIdMap = new Map();
 
   try {
     // 5. If replace strategy, clear existing database records
@@ -915,7 +1015,36 @@ async function restoreBackup({
       });
 
       bookIdMap.set(b.stableId, newId);
+      if (b.originalId != null) originalIdMap.set(String(b.originalId), newId);
       restoredCounts.books++;
+    }
+
+    // Paper textures. Rows, licences and credit lines go into the library
+    // database; the bytes go back under their content-addressed names. Book
+    // appearances are remapped to the ids this restore just assigned, and a
+    // journal's paper travels as a string id so it needs no remapping at all.
+    if (paper && restorePapers) {
+      const paperEntry = zip.getEntry('data/paper.json');
+      if (paperEntry) {
+        try {
+          const paperData = JSON.parse(paperEntry.getData().toString('utf8'));
+          const result = await paper.restoreForBackup({
+            data: paperData,
+            readFile: (name) => {
+              const entry = zip.getEntry(name);
+              return entry ? entry.getData() : null;
+            },
+            bookIdMap: originalIdMap
+          });
+          restoredCounts.papers = result.restored || 0;
+          restoredCounts.paperAppearances = result.appearances || 0;
+          if (Array.isArray(result.missing) && result.missing.length) {
+            warnings.push(`${result.missing.length} paper texture(s) were missing from the archive.`);
+          }
+        } catch (err) {
+          warnings.push('Paper textures could not be restored: ' + err.message);
+        }
+      }
     }
 
     onProgress({ phase: 'restoring_db', percent: 85, currentItem: 'Restoring bookmarks, history, and relations…' });
@@ -982,7 +1111,7 @@ async function restoreBackup({
 
     return {
       ok: true,
-      restored: restoredCounts,
+      restored: { ...restoredCounts, journals: restoredJournals, journalsSkipped: skippedJournals },
       preferences: restorePreferences ? preferencesData : null,
       warnings,
       safetyBackupPath

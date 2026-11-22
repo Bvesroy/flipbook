@@ -24,6 +24,18 @@ if (!inElectron) {
   test('tab UI tests require the Electron runtime', { skip: 'run with the Electron binary' }, () => {});
 } else {
   const { app, BrowserWindow } = require('electron');
+
+  /** Poll an expression until it satisfies a predicate, or the deadline wins. */
+  async function waitFor(read, ok, ms = 8000) {
+    const until = Date.now() + ms;
+    let last;
+    while (Date.now() < until) {
+      last = await read();
+      if (ok(last)) return last;
+      await wait(120);
+    }
+    return last;
+  }
   const { PDFDocument } = require('pdf-lib');
 
   app.setName('flipbook');
@@ -249,6 +261,36 @@ if (!inElectron) {
 
     // -------------------------------- groups --------------------------------
 
+    await t.test('a tab can be given one of the app glyphs', async () => {
+      const before = await js(`return document.querySelectorAll('#tabScroller .tab__icon').length;`);
+      await js(`
+        const id = window.TabManager.workspace.activeTabId;
+        window.TabManager.setIcon([id], 'flask');
+        return true;
+      `);
+      await wait(200);
+      const after = await js(`
+        const active = document.querySelector('#tabScroller .tab.is-active');
+        const glyph = active ? active.querySelector('.tab__icon') : null;
+        return { count: document.querySelectorAll('#tabScroller .tab__icon').length, has: !!glyph, path: glyph ? glyph.innerHTML.length : 0 };
+      `);
+      assert.equal(after.count, before + 1, 'the glyph appears in the strip');
+      assert.equal(after.has, true, 'it sits on the active tab');
+      assert.ok(after.path > 0, 'it renders real svg, not an empty span');
+
+      const persisted = await js(`
+        await window.TabManager.flushSave();
+        const res = await window.flipbook.session.load();
+        const tabState = res && res.workspaces ? (res.workspaces.find((w) => w.tabState) || {}).tabState : res;
+        const activeId = window.TabManager.workspace.activeTabId;
+        const found = tabState && tabState.tabs ? tabState.tabs.find((t) => t.id === activeId) : null;
+        return found ? found.icon : 'missing';
+      `);
+      assert.equal(persisted, 'flask', 'the icon is part of the saved workspace');
+      await js(`window.TabManager.setIcon([window.TabManager.workspace.activeTabId], null); return true;`);
+      await wait(120);
+    });
+
     await t.test('a group collects tabs behind one chip and folds', async () => {
       // The grouping command asks for a name with the app's own dialog; the
       // test answers it the way a person would.
@@ -327,6 +369,49 @@ if (!inElectron) {
       assert.equal(labels[0].grouped, false, 'a pinned tab is not also a grouped one');
     });
 
+    await t.test('the menus offer the commands a tab strip needs', async () => {
+      const menu = await js(`
+        const tab = document.querySelector('#tabScroller .tab.is-active');
+        tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 260, clientY: 46 }));
+        await new Promise((r) => setTimeout(r, 60));
+        const panel = document.querySelector('.tabmenu');
+        const labels = panel ? [...panel.querySelectorAll('.menuitem')].map((b) => b.textContent.trim()) : [];
+        const box = panel ? panel.getBoundingClientRect() : null;
+        // A menu can be positioned inside the window and still be painted under
+        // the fixed reader layer, which is invisible to a bounding-box check.
+        // Hit-test its own middle to prove the pixels belong to the menu.
+        const centre = box ? document.elementFromPoint(box.left + box.width / 2, box.top + Math.min(box.height / 2, 40)) : null;
+        return {
+          open: !!panel,
+          labels,
+          onTop: !!(centre && centre.closest('.tabmenu')),
+          insideWindow: box ? box.right <= window.innerWidth && box.bottom <= window.innerHeight : false
+        };
+      `);
+      assert.equal(menu.open, true, 'right-click opens the tab menu');
+      for (const label of ['Rename', 'Change Colour', 'Pin Tab', 'Duplicate Tab', 'Move to Group', 'Split View', 'Close Other Tabs', 'Close Tabs to the Right', 'Reopen Closed Tab']) {
+        assert.ok(
+          menu.labels.some((line) => line.replace(/…|\s+/g, '').toLowerCase().includes(label.replace(/\s+/g, '').toLowerCase())),
+          `menu has "${label}" — got ${JSON.stringify(menu.labels)}`
+        );
+      }
+      assert.equal(menu.insideWindow, true, 'the menu stays inside the window');
+      assert.equal(menu.onTop, true, 'and is painted above the reader, not under it');
+
+      const strip = await js(`
+        document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        const scroller = document.getElementById('tabScroller');
+        scroller.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 900, clientY: 46 }));
+        await new Promise((r) => setTimeout(r, 60));
+        const panel = document.querySelector('.tabmenu');
+        return panel ? [...panel.querySelectorAll('.menuitem')].map((b) => b.textContent.trim()) : [];
+      `);
+      assert.ok(strip.some((l) => /New Tab/.test(l)), 'empty strip space offers a new tab');
+      assert.ok(strip.some((l) => /Reopen/.test(l)), 'and reopens the last closed one');
+      await js(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); return true;`);
+      await wait(120);
+    });
+
     // ------------------------------- split view -----------------------------
 
     await t.test('split view shows two documents and closes again', async () => {
@@ -380,7 +465,15 @@ if (!inElectron) {
       const activeBefore = await js(`return window.TabManager.workspace.activeTabId;`);
 
       win.reload();
-      await wait(3600);
+      // Restore is a session read plus a parse per tab; the documents here are
+      // real PDFs, so wait for the tab set itself rather than for a stopwatch.
+      const restoredCount = await waitFor(
+        () => js(`return window.TabManager.workspace.tabs.length;`),
+        (n) => n === stored.tabs.length,
+        12000
+      );
+      assert.equal(restoredCount, stored.tabs.length, 'the strip filled before the assertions run');
+      await wait(600);
       const restored = await js(`
         return {
           labels: ${tabLabels},

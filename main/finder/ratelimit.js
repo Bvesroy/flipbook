@@ -43,6 +43,9 @@ const HOST_GAPS = [
   { match: ['openlibrary.org'], gapMs: 500 },
   { match: ['archive.org'], gapMs: 800 },
   { match: ['gutendex.com'], gapMs: 600 },
+  { match: ['api.base-search.net', 'base-search.net'], gapMs: 500 },
+  { match: ['api.biorxiv.org', 'biorxiv.org', 'medrxiv.org'], gapMs: 600 },
+  { match: ['api2.openreview.net', 'openreview.net'], gapMs: 400 },
   { match: ['annas-archive.org'], gapMs: 2500, note: 'the archive asks for a wide gap between requests' }
 ];
 

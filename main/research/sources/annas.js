@@ -41,7 +41,61 @@ function createAnnasCatalogSource(options = {}) {
     needs: [],
     home: 'https://annas-archive.org',
     note: 'Bibliographic metadata only. Never downloads. Off unless enabled in Research settings.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: false },
+    capabilities: {
+      search: true,
+      byIdentifier: false,
+      references: false,
+      citations: false,
+      openAccess: false,
+      downloadUrl: false,
+      fullText: false
+    },
+
+    ready(settings = {}, secrets = {}) {
+      if (!settings.enableAnnas || settings.annasMetadataOnly !== true) return false;
+      return Boolean(client);
+    },
+
+    async testConnection(ctx) {
+      const started = Date.now();
+      const settings = ctx.settings || {};
+      if (!settings.enableAnnas || settings.annasMetadataOnly !== true) {
+        return {
+          ok: false,
+          source: 'annas',
+          reason: 'unsupported',
+          detail: 'Anna’s Archive connector is not enabled in settings.',
+          latencyMs: Date.now() - started
+        };
+      }
+      if (!client || typeof client.search !== 'function') {
+        return {
+          ok: false,
+          source: 'annas',
+          reason: 'unsupported',
+          detail: 'Archive integration client is not configured.',
+          latencyMs: Date.now() - started
+        };
+      }
+      try {
+        const page = await client.search({ query: 'science', limit: 1, page: 1, includeDownloads: false });
+        return {
+          ok: Boolean(page && Array.isArray(page.results)),
+          source: 'annas',
+          reason: 'ok',
+          detail: 'Connected to external catalog.',
+          latencyMs: Date.now() - started
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          source: 'annas',
+          reason: err && err.code ? err.code : 'network',
+          detail: err && err.message,
+          latencyMs: Date.now() - started
+        };
+      }
+    },
 
     async search(ctx, params = {}) {
       const settings = ctx.settings || {};
@@ -78,7 +132,7 @@ function createAnnasCatalogSource(options = {}) {
         isOpenAccess: false,
         kind: /journal|article/i.test(String(result.contentType || '')) ? 'article' : 'book',
         // Only the catalogue page, never a file address.
-        landingUrl: result.sourceUrl || null,
+        landingUrl: result.sourceUrl || (result.md5 ? `https://annas-archive.org/md5/${result.md5}` : null),
         pdfUrl: null,
         format: result.format || null,
         catalogMd5: result.md5 || null

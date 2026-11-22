@@ -1,0 +1,332 @@
+/* ============================================================================
+   Paper paint.
+
+   The reader draws a document as a bitmap. Paper is not in that bitmap, so it is
+   painted as two layers over it, built entirely from custom properties that
+   main/paper/style.js computes:
+
+     .page::before   the sheet: wash, fibre, mottle, speck, tooth, vignette,
+                     ruling, margin, holes, and the texture image when the paper
+                     is an imported one.
+     .page::after    the sheet's edges: radius, feather, thickness, shadow, and
+                     the gilt line.
+
+   Both are `pointer-events: none` and sit between the canvas and the reader's
+   own marks, so a highlight or an annotation is never dimmed by paper, and paper
+   never sits in the way of a click.
+
+   Everything is a custom property. A paper is therefore a set of numbers, not a
+   stylesheet: the panel, the preview card and the page all use this file, and
+   nothing about a specific paper is written here.
+   ========================================================================== */
+
+.reader[data-paper-skin='on'] {
+  /* Sensible fallbacks: a paper report that arrives without a field still
+     paints something rather than a transparent hole. */
+  --fb-paper-base: #fbf7ee;
+  --fb-paper-ink: #2a2318;
+  --fb-paper-wash-top: var(--fb-paper-base);
+  --fb-paper-wash-bottom: var(--fb-paper-base);
+  --fb-fiber: 0;
+  --fb-fiber-angle: 0deg;
+  --fb-mottle: 0;
+  --fb-speck: 0;
+  --fb-tooth: 0;
+  --fb-vignette: 0;
+  --fb-weave: 0;
+  --fb-weave-pitch: 6px;
+  --fb-dimple: 0;
+  --fb-dimple-pitch: 9px;
+  --fb-texture-opacity: 1;
+  --fb-lines-color: transparent;
+  --fb-lines-pitch: 28px;
+  --fb-lines-weight: 1px;
+  --fb-grid-color: transparent;
+  --fb-grid-pitch: 24px;
+  --fb-grid-weight: 1px;
+  --fb-grid-major-color: transparent;
+  --fb-grid-major-pitch: 120px;
+  --fb-grid-major-weight: 1px;
+  --fb-dots-color: transparent;
+  --fb-dots-pitch: 24px;
+  --fb-dots-size: 1px;
+  --fb-margin-color: transparent;
+  --fb-margin-width: 0%;
+  --fb-margin-double: 0;
+  --fb-header-color: transparent;
+  --fb-header-weight: 1px;
+  --fb-holes-color: transparent;
+  --fb-holes-count: 0;
+  --fb-edge-radius: 0px;
+  --fb-edge-feather: 0px;
+  --fb-edge-inset: 0px;
+  --fb-thickness: 0px;
+  --fb-shadow: 0.3;
+  --fb-shadow-y: 8px;
+  --fb-shadow-blur: 18px;
+  --fb-shadow-alpha: 0.2;
+  --fb-canvas-brightness: 1;
+  --fb-canvas-contrast: 1;
+}
+
+/* The desk the book sits on follows the sheet a little, so a kraft paper does
+   not float on a studio-white void. */
+.reader[data-paper-skin='on'] {
+  background:
+    radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--fb-paper-base) 22%, transparent) 0%, transparent 60%),
+    var(--paper-bg, var(--paper-light-bg));
+}
+
+:root:not([data-theme='dark']) .reader[data-paper-skin='on']:not([data-paper='dark']):not([data-paper='charcoal']) .page {
+  background: var(--fb-paper-wash-bottom);
+  border-radius: var(--fb-edge-radius);
+}
+
+/* The document bitmap keeps its own contrast; paper brightens or calms it the
+   way a tinted sheet would, rather than washing the whole spread. */
+:root:not([data-theme='dark']) .reader[data-paper-skin='on']:not([data-paper='dark']):not([data-paper='charcoal']) .page canvas:not(.an-overlay) {
+  filter: brightness(var(--fb-canvas-brightness)) contrast(var(--fb-canvas-contrast));
+}
+
+/* Dark mode & Charcoal on pages: ensure canvas inversion and background hold regardless of skin */
+:root[data-theme='dark'] .reader:not([data-paper='sepia']):not([data-paper='cream']):not([data-paper='blueprint']):not([data-paper='charcoal']) .page,
+:root[data-theme='dark'] .page,
+.reader[data-paper='dark'] .page,
+.reader[data-paper-skin='on'][data-paper='dark'] .page {
+  background: #1c1c1e !important;
+}
+
+:root[data-theme='dark'] .reader:not([data-paper='sepia']):not([data-paper='cream']):not([data-paper='blueprint']):not([data-paper='charcoal']) .page canvas:not(.an-overlay),
+:root[data-theme='dark'] .page canvas:not(.an-overlay),
+.reader[data-paper='dark'] .page canvas:not(.an-overlay),
+.reader[data-paper-skin='on'][data-paper='dark'] .page canvas:not(.an-overlay) {
+  filter: invert(1) hue-rotate(180deg) !important;
+}
+
+.reader[data-paper='charcoal'] .page,
+.reader[data-paper-skin='on'][data-paper='charcoal'] .page {
+  background: #2e2e2e !important;
+}
+
+.reader[data-paper='charcoal'] .page canvas:not(.an-overlay),
+.reader[data-paper-skin='on'][data-paper='charcoal'] .page canvas:not(.an-overlay) {
+  filter: url(#charcoal) !important;
+}
+
+:root[data-theme='dark'] .reader:not([data-paper='sepia']):not([data-paper='cream']):not([data-paper='blueprint']):not([data-paper='charcoal']) .page::before,
+:root[data-theme='dark'] .reader:not([data-paper='sepia']):not([data-paper='cream']):not([data-paper='blueprint']):not([data-paper='charcoal']) .page::after,
+:root[data-theme='dark'] .page::before,
+:root[data-theme='dark'] .page::after,
+.reader[data-paper='dark'] .page::before,
+.reader[data-paper='dark'] .page::after,
+.reader[data-paper='charcoal'] .page::before,
+.reader[data-paper='charcoal'] .page::after {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------- the sheet */
+
+.reader[data-paper-skin='on'] .page::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: var(--fb-texture-opacity);
+  mix-blend-mode: multiply;
+  background-color: transparent;
+  background-repeat: repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, repeat, repeat, repeat, no-repeat, no-repeat, repeat;
+  background-image:
+    /* The imported photograph, when the paper is a texture. */
+    var(--fb-texture-image, none),
+    /* Wash: a very slight vertical gradient keeps a flat fill from reading as a CSS box. */
+    linear-gradient(to bottom, rgb(255 255 255 / calc(var(--fb-tooth) * 0.35)), rgb(0 0 0 / calc(var(--fb-tooth) * 0.12))),
+    /* Fibre: two fine combs at right angles, at the recipe's own angle. */
+    repeating-linear-gradient(var(--fb-fiber-angle), rgb(0 0 0 / calc(var(--fb-fiber) * 0.5)) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(calc(var(--fb-fiber-angle) + 90deg), rgb(255 255 255 / calc(var(--fb-fiber) * 0.6)) 0 1px, transparent 1px 4px),
+    /* Mottle: the slow unevenness of a real sheet. */
+    radial-gradient(ellipse 70% 55% at 28% 18%, rgb(120 92 52 / var(--fb-mottle)) 0%, transparent 62%),
+    radial-gradient(ellipse 60% 70% at 76% 82%, rgb(90 70 40 / var(--fb-mottle)) 0%, transparent 66%),
+    /* Speck: the flecks that tell paper from a gradient. */
+    repeating-radial-gradient(circle at 17% 33%, rgb(40 30 18 / calc(var(--fb-speck) * 1.4)) 0 0.8px, transparent 0.8px 7px),
+    repeating-radial-gradient(circle at 71% 63%, rgb(60 45 25 / calc(var(--fb-speck) * 1.1)) 0 0.7px, transparent 0.7px 9px),
+    /* Weave and dimple: cloth and laid paper. */
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(var(--fb-weave) * 0.18)) 0 1px, transparent 1px var(--fb-weave-pitch)),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / calc(var(--fb-weave) * 0.22)) 0 1px, transparent 1px var(--fb-weave-pitch)),
+    repeating-radial-gradient(circle at 50% 50%, rgb(0 0 0 / calc(var(--fb-dimple) * 0.16)) 0 1.5px, transparent 1.5px var(--fb-dimple-pitch)),
+    /* Vignette: the corners of a page catch the light last. */
+    radial-gradient(ellipse 92% 88% at 50% 46%, transparent 52%, rgb(58 40 20 / var(--fb-vignette)) 100%),
+    /* Ruling. Structure, not decoration: it does not fade with intensity. */
+    repeating-linear-gradient(to bottom, var(--fb-lines-color) 0 var(--fb-lines-weight), transparent var(--fb-lines-weight) var(--fb-lines-pitch)),
+    /* Grid process blue, with a heavier major every fifth line. */
+    repeating-linear-gradient(to right, var(--fb-grid-color) 0 var(--fb-grid-weight), transparent var(--fb-grid-weight) var(--fb-grid-pitch)),
+    /* Margin rule. */
+    linear-gradient(to right, transparent calc(var(--fb-margin-width) - 1px), var(--fb-margin-color) calc(var(--fb-margin-width) - 1px), var(--fb-margin-color) var(--fb-margin-width), transparent var(--fb-margin-width)),
+    /* Dots: a bullet-journal ruling is circles, not lines. */
+    radial-gradient(circle, var(--fb-dots-color) var(--fb-dots-size), transparent calc(var(--fb-dots-size) + 0.6px));
+  background-size:
+    cover,
+    100% 100%,
+    auto,
+    auto,
+    cover,
+    cover,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    cover,
+    100% var(--fb-lines-pitch),
+    100% 100%,
+    100% 100%,
+    var(--fb-dots-pitch) var(--fb-dots-pitch);
+}
+
+/* A texture photograph blends harder than a computed wash does, because it is
+   the sheet's own colour rather than a tint on top of it. */
+.reader[data-paper-skin='on'][data-paper-texture='on'] .page::before {
+  mix-blend-mode: var(--fb-texture-blend, multiply);
+}
+
+/* --------------------------------------------------------------- the edges */
+
+.reader[data-paper-skin='on'] .page::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow:
+    /* Gutter: the shadow a bound page throws into the fold, on the inner side. */
+    inset calc(var(--fb-thickness) * -1.6) 0 calc(var(--fb-thickness) * 1.2) rgb(0 0 0 / calc(var(--fb-shadow) * 0.22)),
+    /* Body thickness: a band just inside the trim. */
+    inset 0 0 var(--fb-edge-feather) rgb(90 66 36 / calc(var(--fb-shadow) * 0.18)),
+    /* Trim. */
+    inset 0 0 0 var(--fb-edge-inset) rgb(120 96 60 / calc(var(--fb-shadow) * 0.12));
+}
+
+/* Odd pages sit on the right of a spread: their gutter is on the left. */
+.reader[data-paper-skin='on'] .page:nth-child(even)::after {
+  box-shadow:
+    inset calc(var(--fb-thickness) * 1.6) 0 calc(var(--fb-thickness) * 1.2) rgb(0 0 0 / calc(var(--fb-shadow) * 0.22)),
+    inset 0 0 var(--fb-edge-feather) rgb(90 66 36 / calc(var(--fb-shadow) * 0.18)),
+    inset 0 0 0 var(--fb-edge-inset) rgb(120 96 60 / calc(var(--fb-shadow) * 0.12));
+}
+
+/* Deckle: a ragged outer edge, drawn with a mask rather than a border so the
+   document bitmap is trimmed too. */
+.reader[data-paper-skin='on'][data-paper-edge='deckle'] .page {
+  -webkit-mask-image:
+    repeating-linear-gradient(0deg, #000 0 3px, rgb(0 0 0 / 0.86) 3px 5px, #000 5px 9px),
+    repeating-linear-gradient(90deg, #000 0 4px, rgb(0 0 0 / 0.9) 4px 7px, #000 7px 11px);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.reader[data-paper-skin='on'][data-paper-edge='torn'] .page {
+  -webkit-mask-image: repeating-linear-gradient(105deg, #000 0 6px, rgb(0 0 0 / 0.82) 6px 11px, #000 11px 17px);
+  mask-image: repeating-linear-gradient(105deg, #000 0 6px, rgb(0 0 0 / 0.82) 6px 11px, #000 11px 17px);
+}
+
+/* Gilt: a hairline of metal on the trim. */
+.reader[data-paper-skin='on'][data-paper-edge='gilt'] .page::after {
+  box-shadow:
+    inset calc(var(--fb-thickness) * -1.6) 0 calc(var(--fb-thickness) * 1.2) rgb(0 0 0 / calc(var(--fb-shadow) * 0.2)),
+    inset 0 0 0 1px rgb(196 158 74 / 0.55),
+    inset 0 0 3px 1px rgb(255 226 150 / 0.35);
+}
+
+/* The book itself floats: one shadow for the spread, not one per page, so the
+   gutter does not read as a seam. */
+.reader[data-paper-skin='on'] .reader__book {
+  filter: drop-shadow(0 var(--fb-shadow-y) var(--fb-shadow-blur) rgb(0 0 0 / var(--fb-shadow-alpha)));
+}
+
+/* ------------------------------------------------------------------ panel --
+   Cards in the paper panel use the same custom properties as a page, so a
+   preview is a real painting rather than a screenshot. */
+
+.paper-swatch {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-md, 10px);
+  background: var(--fb-paper-wash-bottom, #f7f3ea);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+
+.paper-swatch[data-paper-skin='on']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: var(--fb-texture-opacity);
+  mix-blend-mode: multiply;
+  background-repeat: repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, repeat;
+  background-image:
+    var(--fb-texture-image, none),
+    linear-gradient(to bottom, rgb(255 255 255 / calc(var(--fb-tooth) * 0.35)), rgb(0 0 0 / calc(var(--fb-tooth) * 0.12))),
+    repeating-linear-gradient(var(--fb-fiber-angle), rgb(0 0 0 / calc(var(--fb-fiber) * 0.5)) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(calc(var(--fb-fiber-angle) + 90deg), rgb(255 255 255 / calc(var(--fb-fiber) * 0.6)) 0 1px, transparent 1px 4px),
+    radial-gradient(ellipse 70% 55% at 28% 18%, rgb(120 92 52 / var(--fb-mottle)) 0%, transparent 62%),
+    radial-gradient(ellipse 60% 70% at 76% 82%, rgb(90 70 40 / var(--fb-mottle)) 0%, transparent 66%),
+    repeating-radial-gradient(circle at 17% 33%, rgb(40 30 18 / calc(var(--fb-speck) * 1.4)) 0 0.8px, transparent 0.8px 7px),
+    repeating-radial-gradient(circle at 71% 63%, rgb(60 45 25 / calc(var(--fb-speck) * 1.1)) 0 0.7px, transparent 0.7px 9px),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(var(--fb-weave) * 0.18)) 0 1px, transparent 1px var(--fb-weave-pitch)),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / calc(var(--fb-weave) * 0.22)) 0 1px, transparent 1px var(--fb-weave-pitch)),
+    repeating-radial-gradient(circle at 50% 50%, rgb(0 0 0 / calc(var(--fb-dimple) * 0.16)) 0 1.5px, transparent 1.5px var(--fb-dimple-pitch)),
+    radial-gradient(ellipse 92% 88% at 50% 46%, transparent 52%, rgb(58 40 20 / var(--fb-vignette)) 100%),
+    repeating-linear-gradient(to bottom, var(--fb-lines-color) 0 var(--fb-lines-weight), transparent var(--fb-lines-weight) var(--fb-lines-pitch)),
+    repeating-linear-gradient(to right, var(--fb-grid-color) 0 var(--fb-grid-weight), transparent var(--fb-grid-weight) var(--fb-grid-pitch)),
+    linear-gradient(to right, transparent calc(var(--fb-margin-width) - 1px), var(--fb-margin-color) calc(var(--fb-margin-width) - 1px), var(--fb-margin-color) var(--fb-margin-width), transparent var(--fb-margin-width)),
+    radial-gradient(circle, var(--fb-dots-color) var(--fb-dots-size), transparent calc(var(--fb-dots-size) + 0.6px));
+  background-size:
+    cover,
+    100% 100%,
+    auto,
+    auto,
+    cover,
+    cover,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    cover,
+    100% var(--fb-lines-pitch),
+    100% 100%,
+    100% 100%,
+    var(--fb-dots-pitch) var(--fb-dots-pitch);
+}
+
+/* A texture card shows the photograph itself, cropped, with the computed wash on
+   top: the same relationship the page has, at card size. */
+.paper-swatch--texture {
+  background-size: cover;
+  background-position: center;
+}
+
+.paper-swatch__ink {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  z-index: 3;
+  color: var(--fb-paper-ink, #2a2318);
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: var(--text-xs, 11px);
+  line-height: 1.3;
+  opacity: 0.82;
+  pointer-events: none;
+}
+
+/* Paper never fights the reduced-motion preference: there is no motion here. */
+@media (prefers-reduced-motion: reduce) {
+  .reader[data-paper-skin='on'] .page canvas {
+    transition: none;
+  }
+}

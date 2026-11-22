@@ -1,351 +1,548 @@
-// renderer/annotate.js — annotation overlays in the reader
-// Tool: highlight / underline / freehand / sticky. Persisted as per-book sidecar JSON
-// via window.flipbook.annotations (IPC -> main/annotations.js). Coords are page-space 0..1.
-// The reader owns entering and leaving annotate mode; this module owns the drawing.
+// renderer/annotate.js — Flipbook CAP Drawing & Diagram Annotation Engine
+//
+// The bridge between the PDF viewer and the annotation core
+// (renderer/annotate/{model,renderer,engine,toolbar}.js).
+//
+// Responsibilities, and nothing else:
+//   * one AnnotationEngine per reader pane, so split view can hold two
+//     documents at once and neither bleeds into the other;
+//   * load/save of the per-book sidecar through window.flipbook.annotations;
+//   * debounced, serialised persistence with a per-book write queue;
+//   * the public window.Annotations surface the reader, the menus and the
+//     keyboard use.
+//
+// Every coordinate the engine stores is normalized page space, so nothing here
+// ever sees a pixel value.
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const TOOL = $('anToolbar');
-  const COLOR = $('anColor');
-  const VW = $('reader');
+  'use strict';
 
-  let bookId = null;
-  let pageEls = [];          // .page divs, index = page-1
-  let overlays = [];         // parallel overlay canvases
-  let stickyEls = [];        // parallel sticky-label holders
-  let annotations = [];      // [{id,page,type,data}]
-  let mode = null;           // highlight|underline|freehand|sticky|null
-  let color = '#ffeb3b';
-  let saveTimer = null;
-  let dirty = false;
+  const SCHEMA_VERSION = 2;
+  const SAVE_DEBOUNCE_MS = 450;
 
-  // ---- in-progress shape state ----
-  let drawing = null;        // {page, x0,y0, x1,y1, points:[], kind}
-  const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  /** paneIndex -> { engine, bookId, pageEls, dirty, saveTimer } */
+  const panes = new Map();
+  /** bookId -> promise chain, so two panes on one book cannot interleave. */
+  const saveQueues = new Map();
 
-  // ---- size a single overlay to its page ----
-  function sizeOverlay(i) {
-    const page = pageEls[i];
-    const cvs = overlays[i];
-    if (!page || !cvs) return;
-    const r = page.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return;
-    cvs.width = Math.round(r.width * DPR);
-    cvs.height = Math.round(r.height * DPR);
+  let focusedPane = 0;
+  let toolbar = null;
+  let toolbarHost = null;
+
+  // ---------------------------------------------------------------------------
+  // Per-pane records
+  // ---------------------------------------------------------------------------
+
+  function createEngine(paneIndex) {
+    const engine = new window.AnnotationEngine.AnnotationEngine({
+      onDirty: () => markDirty(paneIndex),
+      onSelectionChange: () => undefined,
+      onToolChange: (tool) => {
+        if (window.Annotations && typeof window.Annotations.onToolChange === 'function') {
+          window.Annotations.onToolChange(tool);
+        }
+      },
+      onRequestClose: () => {
+        const record = panes.get(focusedPane);
+        if (record && record.engine) record.engine.setTool('select');
+      },
+      onHistoryChange: (state) => {
+        if (window.Annotations && typeof window.Annotations.onHistoryChange === 'function') {
+          window.Annotations.onHistoryChange(state);
+        }
+      }
+    });
+    return engine;
   }
 
-  function alignOverlays() {
-    for (let i = 0; i < pageEls.length; i++) sizeOverlay(i);
-    redrawAll();
+  function recordFor(paneIndex) {
+    let record = panes.get(paneIndex);
+    if (!record) {
+      record = { engine: createEngine(paneIndex), bookId: null, pageEls: [], dirty: false, saveTimer: null, controller: null };
+      panes.set(paneIndex, record);
+      mountLayerStudio(record, paneIndex);
+    }
+    return record;
   }
 
-  // ---- canvas coords ----
-  function toPagePos(e, i) {
-    const page = pageEls[i];
-    const r = page.getBoundingClientRect();
-    if (!r.width || !r.height) return { x: 0, y: 0 };
+  /**
+   * The layer panel and the annotation overview are optional modules. They are
+   * mounted per pane so a split view can manage each document separately, and
+   * they are simply absent when their script was not loaded.
+   */
+  function mountLayerStudio(record, paneIndex) {
+    const studio = window.CAPPhase3;
+    if (!studio || typeof studio.mount !== 'function') return;
+    try {
+      record.controller = studio.mount(record.engine, {
+        paneIndex,
+        host: document.getElementById('reader') || document.body,
+        isActive: () => paneIndex === focusedPane && Boolean(toolbar && toolbar.isOpen),
+        onJump: (page) => {
+          if (!window.Reader) return;
+          if (typeof window.Reader.focusPane === 'function' && window.Reader.focusedPane !== paneIndex) {
+            window.Reader.focusPane(paneIndex);
+          }
+          if (typeof window.Reader.goToPageNumber === 'function') window.Reader.goToPageNumber(page);
+        },
+        anchor: () => ({ page: (record.engine.activePage >= 0 ? record.engine.activePage : 0) + 1, y: 0 }),
+        onLayerChange: () => markDirty(paneIndex)
+      });
+    } catch (err) {
+      console.warn('Layer studio unavailable:', err);
+      record.controller = null;
+    }
+  }
+
+  function unmountLayerStudio(record) {
+    if (!record || !record.controller) return;
+    try {
+      if (typeof record.controller.destroy === 'function') record.controller.destroy();
+    } catch (_) {
+      /* teardown must never take the reader down with it */
+    }
+    record.controller = null;
+  }
+
+  function focusedRecord() {
+    return panes.get(focusedPane) || null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Persistence
+  // ---------------------------------------------------------------------------
+
+  /** Serialises every write to the same book behind the previous one. */
+  function enqueueSave(bookId, payload) {
+    const key = String(bookId);
+    const previous = saveQueues.get(key) || Promise.resolve();
+    const next = previous
+      .catch(() => undefined)
+      .then(async () => {
+        if (!window.flipbook?.annotations?.save) return;
+        await window.flipbook.annotations.save(bookId, payload);
+      });
+    saveQueues.set(key, next);
+    return next;
+  }
+
+  function envelopeFor(record) {
     return {
-      x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))
+      schemaVersion: SCHEMA_VERSION,
+      documentId: record.bookId,
+      annotations: record.engine.annotations,
+      layers: record.engine.layerState
     };
   }
 
-  // ---- drawing one annotation onto an overlay (clearing handled by caller) ----
-  function drawAnnotation(c, a) {
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const W = c.width, H = c.height;
-    const d = a.data || {};
-    const col = d.color || '#ffeb3b';
-    switch (a.type) {
-      case 'highlight': {
-        for (const r of d.rects || []) {
-          ctx.fillStyle = col;
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(r.x * W, r.y * H, r.w * W, r.h * H);
-          ctx.globalAlpha = 1;
-        }
-        break;
-      }
-      case 'underline': {
-        for (const r of d.rects || []) {
-          ctx.strokeStyle = col;
-          ctx.lineWidth = Math.max(2, W * 0.006);
-          ctx.beginPath();
-          const y = (r.y + r.h) * H;
-          ctx.moveTo(r.x * W, y);
-          ctx.lineTo((r.x + r.w) * W, y);
-          ctx.stroke();
-        }
-        break;
-      }
-      case 'freehand': {
-        const pts = d.points || [];
-        if (pts.length < 2) break;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = Math.max(2, W * 0.008);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0] * W, pts[0][1] * H);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * W, pts[i][1] * H);
-        ctx.stroke();
-        break;
-      }
-      case 'sticky': {
-        // drawn as an HTML label (see renderSticky), nothing on canvas
-        break;
-      }
+  function markDirty(paneIndex) {
+    const record = panes.get(paneIndex);
+    if (!record || record.bookId == null) return;
+    record.dirty = true;
+    if (window.TabManager && window.TabManager.markUnsaved) {
+      window.TabManager.markUnsaved(record.bookId, true);
     }
+    clearTimeout(record.saveTimer);
+    record.saveTimer = setTimeout(() => {
+      void flushPane(paneIndex, { announce: true });
+    }, SAVE_DEBOUNCE_MS);
   }
 
-  function redrawPage(i) {
-    const c = overlays[i];
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    const W = c.width, H = c.height;
-    ctx.clearRect(0, 0, W, H);
-    // committed annotations
-    for (const a of annotations) {
-      if (a.page === i + 1 && a.type !== 'sticky') drawAnnotation(c, a);
-    }
-    // in-progress shape (same page)
-    if (drawing && drawing.page === i + 1) {
-      const saved = buildShapeData(drawing);
-      drawShapeData(ctx, W, H, drawing.kind, saved, color);
-    }
-  }
+  async function flushPane(paneIndex, options = {}) {
+    const record = panes.get(paneIndex);
+    if (!record || !record.dirty || record.bookId == null) return true;
+    record.dirty = false;
+    clearTimeout(record.saveTimer);
+    record.saveTimer = null;
 
-  function redrawAll() {
-    for (let i = 0; i < pageEls.length; i++) redrawPage(i);
-    renderStickyAll();
-  }
-
-  // helper: draw transient shape from a data blob (does NOT clear — draws on top)
-  function drawShapeData(ctx, W, H, kind, d, col) {
-    switch (kind) {
-      case 'highlight':
-        for (const r of d.rects || []) { ctx.fillStyle = col; ctx.globalAlpha = 0.35; ctx.fillRect(r.x * W, r.y * H, r.w * W, r.h * H); ctx.globalAlpha = 1; }
-        break;
-      case 'underline':
-        for (const r of d.rects || []) { ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, W * 0.006); ctx.beginPath(); ctx.moveTo(r.x * W, (r.y + r.h) * H); ctx.lineTo((r.x + r.w) * W, (r.y + r.h) * H); ctx.stroke(); }
-        break;
-      case 'freehand': {
-        const pts = d.points || [];
-        if (pts.length < 2) break;
-        ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, W * 0.008); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-        ctx.beginPath(); ctx.moveTo(pts[0][0] * W, pts[0][1] * H);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] * W, pts[i][1] * H);
-        ctx.stroke();
-        break;
-      }
-    }
-  }
-
-  function shapeToData(dd) {
-    const data = { color };
-    if (dd.kind === 'freehand') data.points = dd.points;
-    else {
-      const x = Math.min(dd.x0, dd.x1), y = Math.min(dd.y0, dd.y1);
-      data.rects = [{ x, y, w: Math.abs(dd.x1 - dd.x0), h: Math.abs(dd.y1 - dd.y0) }];
-    }
-    return data;
-  }
-
-  function buildShapeData(dd) {
-    const data = {};
-    if (dd.kind === 'freehand') data.points = dd.points;
-    else {
-      const x = Math.min(dd.x0, dd.x1), y = Math.min(dd.y0, dd.y1);
-      data.rects = [{ x, y, w: Math.abs(dd.x1 - dd.x0), h: Math.abs(dd.y1 - dd.y0) }];
-    }
-    return data;
-  }
-
-  // ---- sticky labels (HTML, so they can show text + be clicked) ----
-  function renderStickyAll() {
-    for (let i = 0; i < pageEls.length; i++) {
-      const holder = stickyEls[i];
-      if (!holder) continue;
-      holder.innerHTML = '';
-      for (const a of annotations) {
-        if (a.type !== 'sticky' || a.page !== i + 1) continue;
-        const rect = (a.data && a.data.rects && a.data.rects[0]) || { x: 0.5, y: 0.5, w: 0.05, h: 0.03 };
-        const pin = document.createElement('button');
-        pin.className = 'an-sticky';
-        pin.style.left = `${rect.x * 100}%`;
-        pin.style.top = `${rect.y * 100}%`;
-        pin.style.background = a.data.color || color;
-        pin.textContent = '📌';
-        pin.title = a.data.text || '';
-        pin.addEventListener('click', (e) => {
-          e.stopPropagation();
-          editSticky(a);
-        });
-        holder.appendChild(pin);
-      }
-    }
-  }
-
-  function editSticky(a) {
-    const val = window.prompt('Sticky note text:', a.data.text || '');
-    if (val == null) return;
-    a.data.text = val;
-    renderStickyAll();
-    markDirty();
-  }
-
-  // ---- persistence ----
-  function markDirty() {
-    dirty = true;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(flush, 500);
-  }
-  async function flush() {
-    if (!dirty || bookId == null) return;
-    dirty = false;
     try {
-      await window.flipbook.annotations.save(bookId, annotations);
-      window.showToast('Annotations saved');
+      await enqueueSave(record.bookId, envelopeFor(record));
+      if (window.TabManager && window.TabManager.markUnsaved) {
+        window.TabManager.markUnsaved(record.bookId, false);
+      }
+      if (options.announce && typeof window.showToast === 'function') {
+        window.showToast('Annotations saved');
+      }
+      return true;
     } catch (err) {
-      window.showToast('Failed to save annotations');
-      console.error(err);
-    }
-  }
-
-  // ---- tool lifecycle ----
-  function setMode(m) {
-    mode = m;
-    VW.classList.toggle('annotate', mode !== null);
-    document.querySelectorAll('.an-tool').forEach((b) =>
-      b.classList.toggle('act', b.dataset.an === mode));
-    if (mode === null) alignOverlays();
-  }
-
-  function openAnnotate() {
-    TOOL.hidden = false;
-    setMode(null);
-  }
-  function closeAnnotate() {
-    TOOL.hidden = true;
-    setMode(null);
-    flush();
-  }
-
-  TOOL.querySelectorAll('.an-tool').forEach((b) => {
-    b.addEventListener('click', () => {
-      const m = b.dataset.an;
-      setMode(m === mode ? null : m);
-      TOOL.querySelectorAll('.an-tool').forEach((x) => x.classList.toggle('is-active', x.dataset.an === mode));
-      if (m === 'sticky' && m === mode) window.showToast('Click a page to place a note');
-    });
-  });
-  COLOR.addEventListener('input', () => { color = COLOR.value; });
-  COLOR.addEventListener('change', () => {
-    // recolor committed annotations that used default? No — only new ones. Keep simple.
-    redrawAll();
-  });
-
-  // ---- overlay + pointer plumbing ----
-  function onPointerDown(e, i) {
-    if (mode === null) return;
-    if (mode === 'sticky') {
-      const p = toPagePos(e, i);
-      const id = 'an' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
-      annotations.push({
-        id,
-        page: i + 1,
-        type: 'sticky',
-        data: { rects: [{ x: p.x, y: p.y, w: 0.05, h: 0.03 }], text: '', color }
-      });
-      renderStickyAll();
-      const a = annotations[annotations.length - 1];
-      setTimeout(() => editSticky(a), 0);
-      markDirty();
-      return;
-    }
-    const p = toPagePos(e, i);
-    drawing = { page: i + 1, kind: mode, x0: p.x, y0: p.y, x1: p.x, y1: p.y, points: [[p.x, p.y]] };
-    e.preventDefault();
-  }
-  function onPointerMove(e, i) {
-    if (!drawing || drawing.page !== i + 1) return;
-    const p = toPagePos(e, i);
-    if (drawing.kind === 'freehand') drawing.points.push([p.x, p.y]);
-    else { drawing.x1 = p.x; drawing.y1 = p.y; }
-    redrawPage(i);
-  }
-  function onPointerUp(e, i) {
-    if (!drawing || drawing.page !== i + 1) return;
-    if (drawing.kind !== 'freehand') {
-      const d = buildShapeData(drawing);
-      if ((d.rects[0].w > 0.005 && d.rects[0].h > 0.003) || drawing.kind === 'sticky') {
-        annotations.push({ id: genId(), page: i + 1, type: drawing.kind, data: shapeToData(drawing) });
+      record.dirty = true;
+      if (window.TabManager && window.TabManager.markUnsaved) {
+        window.TabManager.markUnsaved(record.bookId, true);
       }
-    } else {
-      if (drawing.points.length >= 2) {
-        annotations.push({ id: genId(), page: i + 1, type: 'freehand', data: { points: drawing.points.slice(), color } });
-      }
+      if (typeof window.showToast === 'function') window.showToast('Could not save annotations');
+      console.error('Failed to save annotations:', err);
+      return false;
     }
-    const was = drawing.page;
-    drawing = null;
-    if (was === i + 1) redrawPage(i);
-    markDirty();
-  }
-  function genId() {
-    return 'an' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
   }
 
-  // ---- public API used by viewer.js ----
-  window.Annotations = {
-    open(id, els) {
-      bookId = id;
-      pageEls = els || [];
-      overlays = [];
-      stickyEls = [];
-      annotations = [];
-      pageEls.forEach((page, i) => {
-        const c = document.createElement('canvas');
-        c.className = 'an-overlay';
-        page.appendChild(c);
-        overlays.push(c);
-        const h = document.createElement('div');
-        h.className = 'an-sticky-layer';
-        page.appendChild(h);
-        stickyEls.push(h);
-        c.addEventListener('pointerdown', (e) => onPointerDown(e, i));
-        c.addEventListener('pointermove', (e) => onPointerMove(e, i));
-        c.addEventListener('pointerup', (e) => onPointerUp(e, i));
-        // prevent page-flip from also firing while drawing
-        c.addEventListener('pointerdown', (e) => e.stopPropagation());
-        c.addEventListener('click', (e) => e.stopPropagation());
-      });
-      alignOverlays();
-      // Re-align once the flipbook has settled its first-frame layout.
-      requestAnimationFrame(() => requestAnimationFrame(alignOverlays));
-      window.flipbook.annotations.load(bookId).then((list) => {
-        annotations = Array.isArray(list) ? list : [];
-        redrawAll();
-      }).catch(() => {});
+  async function flushAll() {
+    const results = [];
+    for (const paneIndex of panes.keys()) results.push(await flushPane(paneIndex));
+    return results.every(Boolean);
+  }
+
+  function unwrap(payload) {
+    if (Array.isArray(payload)) return { annotations: payload, layers: null };
+    if (payload && typeof payload === 'object') {
+      return {
+        annotations: Array.isArray(payload.annotations) ? payload.annotations : [],
+        layers: payload.layers && typeof payload.layers === 'object' ? payload.layers : null
+      };
+    }
+    return { annotations: [], layers: null };
+  }
+
+  function applyLayers(engine, layers) {
+    if (!layers) return;
+    for (const [id, state] of Object.entries(layers)) {
+      const target = engine.layerState[id];
+      if (!target || !state || typeof state !== 'object') continue;
+      if ('visible' in state) target.visible = Boolean(state.visible);
+      if ('locked' in state) target.locked = Boolean(state.locked);
+      if ('order' in state) target.order = Number(state.order) || target.order;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toolbar
+  // ---------------------------------------------------------------------------
+
+  function ensureToolbar() {
+    if (!window.CapToolbar) return null;
+    if (!toolbar) {
+      toolbarHost = document.getElementById('reader') || document.body;
+      toolbar = new window.CapToolbar.CapToolbar(focusedEngine(), toolbarHost);
+    }
+    return toolbar;
+  }
+
+  function focusedEngine() {
+    const record = focusedRecord();
+    if (record) return record.engine;
+    // The toolbar must exist before any document is open; give it a detached
+    // engine rather than a null one so its controls are never dead.
+    const scratch = createEngine(-1);
+    panes.set(-1, { engine: scratch, bookId: null, pageEls: [], dirty: false, saveTimer: null });
+    return scratch;
+  }
+
+  /** Points the single toolbar at whichever pane has focus. */
+  function bindToolbarToFocus() {
+    if (!toolbar) return;
+    const record = focusedRecord();
+    if (!record) return;
+    if (toolbar.engine === record.engine) return;
+    toolbar.engine = record.engine;
+    if (typeof toolbar.setEngine === 'function') toolbar.setEngine(record.engine);
+    if (toolbar.isOpen) record.engine.setActive(true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public surface
+  // ---------------------------------------------------------------------------
+
+  const Annotations = {
+    get engine() {
+      // The toolbar can be opened before any document is: fall back to the
+      // detached scratch engine so every caller always gets an engine object.
+      const record = focusedRecord() || panes.get(-1) || null;
+      return record ? record.engine : null;
     },
-    align: alignOverlays,
-    setMode(m) {
-      setMode(m);
-      TOOL.querySelectorAll('.an-tool').forEach((x) => x.classList.toggle('is-active', x.dataset.an === m));
+
+    get toolbar() {
+      return toolbar;
     },
+
+    get focusedPane() {
+      return focusedPane;
+    },
+
+    /** Optional hooks the reader can install to mirror tool/history state. */
+    onToolChange: null,
+    onHistoryChange: null,
+
+    // ---- lifecycle ---------------------------------------------------------
+
+    openPane(paneIndex, bookId, pageEls) {
+      if (bookId == null) return null;
+      const index = Number.isInteger(paneIndex) ? paneIndex : 0;
+      zoomedIndex = index;
+      const record = recordFor(index);
+      const sameDocument = String(record.bookId) === String(bookId);
+      const samePages = record.engine.pageEls === pageEls;
+
+      if (sameDocument && samePages && record.engine.bookId != null) {
+        record.engine.align();
+        return record;
+      }
+
+      void flushPane(index);
+      record.bookId = bookId;
+      record.pageEls = pageEls || [];
+      record.dirty = false;
+
+      const attach = (saved) => {
+        const { annotations, layers } = unwrap(saved);
+        applyLayers(record.engine, layers);
+        record.engine.attach(bookId, record.pageEls, annotations);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => record.engine.align());
+        });
+      };
+
+      if (window.flipbook?.annotations?.load) {
+        window.flipbook.annotations
+          .load(bookId)
+          .then(attach)
+          .catch((err) => {
+            console.warn('Could not load annotations:', err);
+            attach([]);
+          });
+      } else {
+        attach([]);
+      }
+      return record;
+    },
+
+    /** Backwards-compatible single-pane open. */
+    open(bookId, pageEls) {
+      return Annotations.openPane(focusedPane, bookId, pageEls);
+    },
+
+    focusPane(paneIndex) {
+      const index = Number.isInteger(paneIndex) ? paneIndex : focusedPane;
+      if (index === focusedPane) {
+        bindToolbarToFocus();
+        return;
+      }
+      const previous = panes.get(focusedPane);
+      if (previous && previous.engine) previous.engine.setActive(false);
+      focusedPane = index;
+      bindToolbarToFocus();
+      const record = panes.get(index);
+      if (record) record.engine.align();
+    },
+
+    closePane(paneIndex) {
+      const index = Number.isInteger(paneIndex) ? paneIndex : focusedPane;
+      const record = panes.get(index);
+      if (!record) return;
+      void flushPane(index);
+      unmountLayerStudio(record);
+      record.engine.detach();
+      record.bookId = null;
+      record.pageEls = [];
+      record.dirty = false;
+      if (index === focusedPane && toolbar) toolbar.close();
+    },
+
+    closeAll() {
+      for (const index of Array.from(panes.keys())) {
+        if (index === -1) continue;
+        Annotations.closePane(index);
+      }
+      if (toolbar) toolbar.close();
+    },
+
+    align() {
+      for (const record of panes.values()) {
+        if (record.bookId != null) record.engine.align();
+      }
+    },
+
+    // ---- tools -------------------------------------------------------------
+
+    setMode(mode) {
+      const tb = ensureToolbar();
+      if (!mode) {
+        if (tb) tb.close();
+        return;
+      }
+      const toolMap = {
+        highlight: 'highlighter',
+        underline: 'pen',
+        freehand: 'pen',
+        draw: 'pen',
+        sticky: 'sticky',
+        text: 'text',
+        select: 'select'
+      };
+      const engine = focusedEngine();
+      engine.setActive(true);
+      if (tb) {
+        tb.open();
+        tb.setTool(toolMap[mode] || mode);
+      } else {
+        engine.setTool(toolMap[mode] || mode);
+      }
+    },
+
+    toggleCap() {
+      const tb = ensureToolbar();
+      const engine = focusedEngine();
+      if (!tb) {
+        const armed = !engine.active;
+        engine.setActive(armed);
+        engine.setTool(armed ? engine.tool || 'pen' : 'select');
+        return armed;
+      }
+      if (tb.isOpen) {
+        tb.close();
+        engine.setActive(false);
+      } else {
+        engine.setActive(true);
+        tb.open();
+      }
+      return tb.isOpen;
+    },
+
+    setTool(tool) {
+      const tb = ensureToolbar();
+      const engine = focusedEngine();
+      engine.setActive(true);
+      if (tb) {
+        tb.open();
+        tb.setTool(tool);
+      } else {
+        engine.setTool(tool);
+      }
+    },
+
+    // ---- object operations -------------------------------------------------
+
+    undo() {
+      const engine = focusedEngine();
+      return engine.undo();
+    },
+
+    redo() {
+      const engine = focusedEngine();
+      return engine.redo();
+    },
+
+    deleteSelected() {
+      return focusedEngine().deleteSelected();
+    },
+
+    duplicateSelected() {
+      return focusedEngine().duplicateSelected();
+    },
+
+    lockSelected() {
+      return focusedEngine().toggleLockSelected();
+    },
+
+    selectAll() {
+      return focusedEngine().selectAll();
+    },
+
+    // ---- handwriting (Feature 1) -------------------------------------------
+
+    /** Arm the ✍ tool. With a pane focused, this also opens CAP on it. */
+    handwriting() {
+      this.setTool('handwriting');
+      return true;
+    },
+
+    /** Place a handwriting object at a normalized page point (0..1, 0..1). */
+    write(page, x, y, overrides) {
+      const engine = focusedEngine();
+      return engine.createHandwritingAt(page, x, y, overrides || {});
+    },
+
+    fonts() {
+      return window.HandwritingFonts ? window.HandwritingFonts.catalog() : null;
+    },
+
+    fontPicker() {
+      return focusedEngine().openFontPicker();
+    },
+
+    getHandwriting(id) {
+      return focusedEngine().getHandwriting(id);
+    },
+
+    /**
+     * Flatten the focused book's annotations into a copy of its PDF. The main
+     * process owns the save dialog and the pdf-lib work; this side only has to
+     * hand over the envelope and report what came back.
+     */
+    async exportPdf() {
+      const record = focusedRecord();
+      if (!record || record.bookId == null) return { ok: false, error: 'Open a document first.' };
+      if (!window.flipbook || !window.flipbook.annotations || !window.flipbook.annotations.exportPdf) {
+        return { ok: false, error: 'Export is not available in this build.' };
+      }
+      const list = focusedEngine().annotations.map((a) => JSON.parse(JSON.stringify(a)));
+      try {
+        return await window.flipbook.annotations.exportPdf(record.bookId, list);
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    },
+
+    updateHandwriting(id, patch, options) {
+      return focusedEngine().updateHandwriting(id, patch, options);
+    },
+
+    // ---- reading-mode entry points ----------------------------------------
+
     exit() {
-      closeAnnotate();
+      if (toolbar) toolbar.close();
+      const engine = focusedEngine();
+      engine.setActive(false);
+      engine.setTool('select');
+      void flushAll();
     },
+
     close() {
-      flush();
-      bookId = null;
-      annotations = [];
-      drawing = null;
-      closeAnnotate();
-      for (let i = 0; i < overlays.length; i++) {
-        if (overlays[i] && overlays[i].parentNode) overlays[i].parentNode.removeChild(overlays[i]);
-        if (stickyEls[i] && stickyEls[i].parentNode) stickyEls[i].parentNode.removeChild(stickyEls[i]);
+      void flushAll();
+      if (toolbar) toolbar.close();
+      const record = focusedRecord();
+      if (record) record.engine.detach();
+      if (record) {
+        record.bookId = null;
+        record.pageEls = [];
+        record.dirty = false;
       }
-      overlays = []; stickyEls = []; pageEls = [];
+    },
+
+    // ---- persistence -------------------------------------------------------
+
+    flush: flushAll,
+
+    isDirty() {
+      for (const record of panes.values()) if (record.dirty) return true;
+      return false;
+    },
+
+    serialize() {
+      const record = focusedRecord();
+      return record ? envelopeFor(record) : { schemaVersion: SCHEMA_VERSION, annotations: [] };
     }
   };
+
+  // The focused pane is also the one the reader zooms, so track it once here.
+  let zoomedIndex = 0;
+
+  // A page hide cannot await an async IPC round-trip, but firing it still beats
+  // losing a stroke that was made inside the debounce window.
+  const flushNow = () => {
+    for (const record of panes.values()) {
+      if (!record.dirty || record.bookId == null) continue;
+      clearTimeout(record.saveTimer);
+      record.saveTimer = null;
+      try {
+        if (window.flipbook?.annotations?.save) {
+          window.flipbook.annotations.save(record.bookId, envelopeFor(record));
+          record.dirty = false;
+        }
+      } catch (_) {
+        /* nothing further can be done during teardown */
+      }
+    }
+  };
+  window.addEventListener('pagehide', flushNow);
+  window.addEventListener('beforeunload', flushNow);
+
+  window.Annotations = Annotations;
 })();

@@ -30,7 +30,17 @@ const CHANNELS = {
   settingsUpdate: 'discovery:settings:update',
   sources: 'discovery:sources',
   sourceKey: 'discovery:sources:set-key',
+  sourcesTestConnection: 'discovery:sources:test-connection',
+  sourcesReset: 'discovery:sources:reset',
+  sourcesSetEnabled: 'discovery:sources:set-enabled',
+  sourcesRateLimits: 'discovery:sources:rate-limits',
   discover: 'discovery:discover',
+  panel: 'discovery:panel',
+  panelRun: 'discovery:panel:run',
+  panelCancel: 'discovery:panel:cancel',
+  profile: 'discovery:profile',
+  insights: 'discovery:insights',
+  importPaper: 'discovery:import',
   related: 'discovery:related',
   documentOpen: 'discovery:on-open',
   search: 'discovery:search',
@@ -53,6 +63,10 @@ const CHANNELS = {
   notificationsClear: 'discovery:notifications:clear',
   analystAsk: 'discovery:analyst:ask',
   analystCompare: 'discovery:analyst:compare',
+  analystAction: 'discovery:analyst:action',
+  activityClear: 'discovery:activity:clear',
+  activityList: 'discovery:activity:list',
+  activityDelete: 'discovery:activity:delete',
   paperGet: 'discovery:paper:get',
   paperSources: 'discovery:paper:sources',
   dismiss: 'discovery:dismiss',
@@ -132,10 +146,35 @@ function registerResearchIpc(options = {}) {
     if (!sourceId) return { ok: false, error: 'Which source?', code: 'invalid' };
     return service.sources.setKey(sourceId, key);
   });
+  handle(CHANNELS.sourcesTestConnection, async (payload) => {
+    const { sourceId } = payload || {};
+    if (!sourceId) return { ok: false, error: 'Which source?', code: 'invalid' };
+    return service.sources.testConnection(sourceId);
+  });
+  handle(CHANNELS.sourcesReset, async (payload) => {
+    const { sourceId } = payload || {};
+    if (!sourceId) return { ok: false, error: 'Which source?', code: 'invalid' };
+    return service.sources.reset(sourceId);
+  });
+  handle(CHANNELS.sourcesSetEnabled, async (payload) => {
+    const { sourceId, enabled } = payload || {};
+    if (!sourceId) return { ok: false, error: 'Which source?', code: 'invalid' };
+    return service.sources.setEnabled(sourceId, Boolean(enabled));
+  });
+  handle(CHANNELS.sourcesRateLimits, () => service.sources.rateLimits());
 
   // ---------------------------------------------------------- discovery ----
 
   handle(CHANNELS.discover, (params) => service.discover(params || {}));
+  handle(CHANNELS.panel, (params) => service.panel(params || {}));
+  handle(CHANNELS.panelRun, (params) => service.runPanel(params || {}));
+  handle(CHANNELS.panelCancel, (params) => service.cancel(params || {}));
+  handle(CHANNELS.profile, (params) => {
+    const payload = params || {};
+    return service.profile.forBook(payload.bookId, { force: Boolean(payload.force) });
+  });
+  handle(CHANNELS.insights, (params) => service.insights(params || {}));
+  handle(CHANNELS.importPaper, (params) => service.importPaper(params || {}));
   handle(CHANNELS.related, (params) => service.related(params || {}));
   handle(CHANNELS.documentOpen, (params) => service.onDocumentOpen(params || {}));
   handle(CHANNELS.search, (params) => service.search(params || {}));
@@ -207,6 +246,13 @@ function registerResearchIpc(options = {}) {
 
   handle(CHANNELS.analystAsk, (params) => service.analyst.ask(params || {}));
   handle(CHANNELS.analystCompare, (params) => service.analyst.compare(params || {}));
+  handle(CHANNELS.analystAction, (params) => service.analyst.action(params || {}));
+
+  // ----------------------------------------------------------- activity ----
+
+  handle(CHANNELS.activityClear, () => service.activity.clear());
+  handle(CHANNELS.activityList, (params) => ({ ok: true, items: service.activity.list(params && params.limit) }));
+  handle(CHANNELS.activityDelete, (params) => service.activity.delete(params && params.id));
 
   // -------------------------------------------------------------- paper ----
 

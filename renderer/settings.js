@@ -1598,35 +1598,169 @@
     return row(label, help, select);
   }
 
-  function discoverySourceLine(source) {
+  function discoveryText(label, help, value, patchFor, placeholder) {
+    const input = document.createElement('input');
+    input.className = 'sheet__input';
+    input.type = 'text';
+    input.placeholder = placeholder || '';
+    input.value = Array.isArray(value) ? value.join(', ') : (value || '');
+    input.addEventListener('change', async () => {
+      const items = input.value.split(',').map((s) => s.trim()).filter(Boolean);
+      const result = await discoveryPatch(patchFor(items));
+      if (result) renderDiscovery();
+    });
+    return row(label, help, input);
+  }
+
+  function discoverySourceLine(source, rateLimits = {}) {
     const line = document.createElement('div');
     line.className = 'finder-settings__src';
     line.style.cursor = 'default';
-    // A key field plus a Save button do not fit beside a long status line at the
-    // sheet's width, so the row may wrap rather than squeeze the text.
-    line.style.flexWrap = 'wrap';
-    line.style.rowGap = 'var(--space-2)';
+    line.style.flexDirection = 'column';
+    line.style.alignItems = 'stretch';
+    line.style.gap = 'var(--space-2)';
+    line.style.padding = 'var(--space-3) 0';
+    line.style.borderBottom = '1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08))';
 
-    const text = document.createElement('div');
-    text.style.flex = '1';
-    text.style.minWidth = '0';
+    // Top row: Title + switch toggle
+    const topRow = document.createElement('div');
+    topRow.style.display = 'flex';
+    topRow.style.alignItems = 'center';
+    topRow.style.justifyContent = 'space-between';
+    topRow.style.gap = 'var(--space-2)';
 
-    const title = document.createElement('div');
+    const titleWrap = document.createElement('div');
+    titleWrap.style.display = 'flex';
+    titleWrap.style.alignItems = 'center';
+    titleWrap.style.gap = 'var(--space-2)';
+
+    const title = document.createElement('span');
     title.style.fontWeight = 'var(--weight-medium)';
     title.textContent = source.label;
-    text.appendChild(title);
+    titleWrap.appendChild(title);
 
-    const state = document.createElement('div');
-    state.className = 'setrow__help';
-    const bits = [];
-    if (!source.enabled) bits.push(source.needs.includes('key') && !source.configured ? 'needs a free API key' : 'switched off');
-    else bits.push('in use');
-    if (source.note) bits.push(source.note);
-    state.textContent = bits.join(' · ');
-    text.appendChild(state);
-    line.appendChild(text);
+    if (source.tier) {
+      const tierBadge = document.createElement('span');
+      tierBadge.style.fontSize = '11px';
+      tierBadge.style.padding = '2px 6px';
+      tierBadge.style.borderRadius = '4px';
+      tierBadge.style.background = 'var(--color-surface-hover, rgba(255, 255, 255, 0.08))';
+      tierBadge.style.color = 'var(--color-text-muted, #888)';
+      tierBadge.textContent = source.tier;
+      titleWrap.appendChild(tierBadge);
+    }
+    topRow.appendChild(titleWrap);
 
-    if (source.needs.includes('key')) {
+    // Switch toggle for enable / disable
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'switch' + (source.enabled ? ' is-on' : '');
+    toggleBtn.setAttribute('role', 'switch');
+    toggleBtn.setAttribute('aria-checked', String(Boolean(source.enabled)));
+    toggleBtn.title = source.enabled ? 'Click to disable source' : 'Click to enable source';
+    toggleBtn.addEventListener('click', async () => {
+      const targetState = !source.enabled;
+      const res = await window.flipbook.discovery.setSourceEnabled(source.id, targetState);
+      if (res && res.ok !== false) {
+        toast(`${source.label} ${targetState ? 'enabled' : 'disabled'}`);
+        discoveryState = null;
+        renderDiscovery();
+      } else {
+        toast((res && res.error) || 'Could not update source state', { kind: 'error' });
+      }
+    });
+    topRow.appendChild(toggleBtn);
+    line.appendChild(topRow);
+
+    // Capabilities row
+    const caps = source.capabilities || {};
+    const capLabels = [];
+    if (caps.search) capLabels.push('Search');
+    if (caps.byIdentifier) capLabels.push('Lookup');
+    if (caps.citations) capLabels.push('Citations');
+    if (caps.references) capLabels.push('References');
+    if (caps.openAccess) capLabels.push('Open Access');
+    if (caps.downloadUrl) capLabels.push('PDF');
+    if (caps.fullText) capLabels.push('Full Text');
+
+    if (capLabels.length > 0) {
+      const capsRow = document.createElement('div');
+      capsRow.style.display = 'flex';
+      capsRow.style.flexWrap = 'wrap';
+      capsRow.style.gap = '4px';
+      for (const cap of capLabels) {
+        const badge = document.createElement('span');
+        badge.style.fontSize = '10px';
+        badge.style.padding = '1px 5px';
+        badge.style.borderRadius = '3px';
+        badge.style.border = '1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.1))';
+        badge.style.color = 'var(--color-text-dim, #999)';
+        badge.textContent = cap;
+        capsRow.appendChild(badge);
+      }
+      line.appendChild(capsRow);
+    }
+
+    // Status & Last Sync info
+    const statusLine = document.createElement('div');
+    statusLine.className = 'setrow__help';
+    statusLine.style.fontSize = '12px';
+    const statusBits = [];
+    if (!source.enabled) {
+      statusBits.push(source.needs && source.needs.includes('key') && !source.configured ? 'needs a free API key' : 'switched off');
+    } else {
+      statusBits.push('in use');
+    }
+    if (source.lastSuccess) {
+      try {
+        const d = new Date(source.lastSuccess);
+        statusBits.push(`last sync ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+      } catch (_) {}
+    }
+    // Rate limit info
+    const domainMap = {
+      arxiv: 'export.arxiv.org',
+      semanticscholar: 'api.semanticscholar.org',
+      openalex: 'api.openalex.org',
+      crossref: 'api.crossref.org',
+      core: 'api.core.ac.uk',
+      zenodo: 'api.zenodo.org',
+      pmc: 'eutils.ncbi.nlm.nih.gov',
+      biorxiv: 'api.biorxiv.org',
+      medrxiv: 'api.biorxiv.org',
+      openreview: 'api2.openreview.net',
+      base: 'api.base-search.net',
+      archive: 'archive.org',
+      openlibrary: 'openlibrary.org'
+    };
+    const domain = domainMap[source.id];
+    if (domain && rateLimits[domain]) {
+      const snap = rateLimits[domain];
+      if (snap.isBackedOff) {
+        statusBits.push('rate-limited (backing off)');
+      } else if (snap.queued > 0) {
+        statusBits.push(`rate limit: ${snap.queued} queued`);
+      }
+    }
+    if (source.note) statusBits.push(source.note);
+    statusLine.textContent = statusBits.join(' · ');
+    line.appendChild(statusLine);
+
+    // Live test result line
+    const testFeedback = document.createElement('div');
+    testFeedback.style.fontSize = '12px';
+    testFeedback.style.display = 'none';
+    line.appendChild(testFeedback);
+
+    // Actions row: API key field, Test Connection, Reset
+    const actionsRow = document.createElement('div');
+    actionsRow.style.display = 'flex';
+    actionsRow.style.alignItems = 'center';
+    actionsRow.style.flexWrap = 'wrap';
+    actionsRow.style.gap = 'var(--space-2)';
+    actionsRow.style.marginTop = 'var(--space-1)';
+
+    if (source.needs && source.needs.includes('key')) {
       const input = document.createElement('input');
       input.className = 'input';
       input.type = 'password';
@@ -1651,9 +1785,59 @@
           toast((res && res.error) || 'The key could not be saved', { kind: 'error' });
         }
       });
-      line.appendChild(input);
-      line.appendChild(save);
+      actionsRow.appendChild(input);
+      actionsRow.appendChild(save);
     }
+
+    // Test Connection button
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'btn btn--sm';
+    testBtn.textContent = 'Test connection';
+    testBtn.addEventListener('click', async () => {
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing…';
+      testFeedback.style.display = 'block';
+      testFeedback.style.color = 'var(--color-text-dim, #888)';
+      testFeedback.textContent = 'Contacting source…';
+      try {
+        const res = await window.flipbook.discovery.testSourceConnection(source.id);
+        if (res && res.ok) {
+          testFeedback.style.color = 'var(--color-success, #34c759)';
+          testFeedback.textContent = `✓ Connected (${res.latencyMs || 0}ms)`;
+        } else {
+          testFeedback.style.color = 'var(--color-error, #ff3b30)';
+          testFeedback.textContent = `✗ Failed: ${(res && res.error) || 'Connection failed'}`;
+        }
+      } catch (err) {
+        testFeedback.style.color = 'var(--color-error, #ff3b30)';
+        testFeedback.textContent = `✗ Error: ${err.message}`;
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = 'Test connection';
+      }
+    });
+    actionsRow.appendChild(testBtn);
+
+    // Reset button
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn btn--sm btn--quiet';
+    resetBtn.textContent = 'Reset';
+    resetBtn.title = 'Reset this source configuration to default';
+    resetBtn.addEventListener('click', async () => {
+      const res = await window.flipbook.discovery.resetSource(source.id);
+      if (res && res.ok) {
+        toast(`${source.label} reset to default`);
+        discoveryState = null;
+        renderDiscovery();
+      } else {
+        toast((res && res.error) || 'Reset failed', { kind: 'error' });
+      }
+    });
+    actionsRow.appendChild(resetBtn);
+
+    line.appendChild(actionsRow);
     return line;
   }
 
@@ -1668,9 +1852,10 @@
     if (!discoveryState) {
       body.replaceChildren(row('Loading…', null, null));
       try {
-        const [status, sources] = await Promise.all([
+        const [status, sources, rateLimits] = await Promise.all([
           window.flipbook.discovery.status(),
-          window.flipbook.discovery.sources()
+          window.flipbook.discovery.sources(),
+          window.flipbook.discovery.sourceRateLimits ? window.flipbook.discovery.sourceRateLimits().catch(() => ({})) : Promise.resolve({})
         ]);
         if (!status || status.ok === false) throw new Error((status && status.error) || 'unavailable');
         // `sources()` answers with a bare array of capability records; `status()`
@@ -1678,7 +1863,11 @@
         const list = Array.isArray(sources)
           ? sources
           : (sources && sources.ok !== false ? (sources.sources || sources.items || []) : []);
-        discoveryState = { settings: status.settings, sources: list.length ? list : (status.sources || []) };
+        discoveryState = {
+          settings: status.settings,
+          sources: list.length ? list : (status.sources || []),
+          rateLimits: rateLimits || {}
+        };
       } catch (err) {
         body.replaceChildren(row('The discovery settings could not be read', err && err.message, null));
         return;
@@ -1716,10 +1905,30 @@
       'How long a finished set of results is reused before it is refreshed in the background.',
       settings.cacheExpiryHours, 1, 720, 1, (value) => ({ cacheExpiryHours: value }), 'hours'
     ));
+    behaviour.appendChild(discoverySwitch(
+      'Personalized recommendations',
+      'Tune recommendations using your reading history and saved documents. When switched off, recommendations are computed only from topic and citation relationships.',
+      () => settings.personalized !== false,
+      (on) => ({ personalized: on })
+    ));
     frag.appendChild(behaviour);
 
     // ---- filters ----
     const filters = group('What counts as relevant');
+    filters.appendChild(discoveryText(
+      'Preferred research topics',
+      'Topics given priority in candidate retrieval and ranking. Separate multiple with commas.',
+      settings.preferredTopics || [],
+      (topics) => ({ preferredTopics: topics }),
+      'Robotics, AI, Rocket Propulsion...'
+    ));
+    filters.appendChild(discoveryText(
+      'Excluded topics',
+      'Topics to down-rank or omit from discovery results. Separate multiple with commas.',
+      settings.excludedTopics || [],
+      (topics) => ({ excludedTopics: topics }),
+      'Crypto, Web3...'
+    ));
     filters.appendChild(discoveryNumber('From year', 'Inclusive. Empty means no lower bound.', settings.yearFrom, 1800, 2200, 1, (value) => ({ yearFrom: value })));
     filters.appendChild(discoveryNumber('To year', 'Inclusive. Empty means no upper bound.', settings.yearTo, 1800, 2200, 1, (value) => ({ yearTo: value })));
     filters.appendChild(discoveryChoice(
@@ -1793,7 +2002,7 @@
     ));
     const listWrap = document.createElement('div');
     for (const source of discoveryState.sources) {
-      listWrap.appendChild(discoverySourceLine(source));
+      listWrap.appendChild(discoverySourceLine(source, discoveryState.rateLimits));
     }
     if (!discoveryState.sources.length) {
       listWrap.appendChild(row('No sources reported', 'The registry did not report any sources.', null));
@@ -1830,6 +2039,15 @@
       if (window.Discovery && window.Discovery.syncBadges) void window.Discovery.syncBadges();
     }, { kind: 'btn--quiet' });
     maintenance.appendChild(row('In-app notifications', 'Removes every announcement from Recent Discoveries.', clearNotes));
+
+    const clearActivity = aiButton('Clear research activity', async () => {
+      if (window.flipbook && window.flipbook.discovery && window.flipbook.discovery.activity && window.flipbook.discovery.activity.clear) {
+        const res = await window.flipbook.discovery.activity.clear();
+        if (res && res.ok !== false) toast('Research activity cleared');
+        else toast((res && res.error) || 'Could not clear activity', { kind: 'error' });
+      }
+    }, { kind: 'btn--quiet' });
+    maintenance.appendChild(row('Research activity', 'Clears logged reading events and queries recorded for recommendations.', clearActivity));
     frag.appendChild(maintenance);
 
     body.replaceChildren(frag);
@@ -1879,5 +2097,24 @@
     }
   });
 
-  window.Settings = { open, close, PREF_KEYS, pref };
+  // The Discovery and Z-Library panels are the only places the source switches,
+  // mirrors and keys are implemented. Rather than reimplement them, the new
+  // settings window borrows the live panel: `attach` moves this sheet's body into
+  // another host and renders the requested tab there, and the returned function
+  // puts it back. One instance of the controls, two places to reach them.
+  const bodyHome = { parent: body.parentElement, next: body.nextSibling };
+
+  function detachBody() {
+    if (body.parentElement !== bodyHome.parent) bodyHome.parent.insertBefore(body, bodyHome.next);
+  }
+
+  function attach(tab, host) {
+    if (!host) return () => {};
+    detachBody();
+    host.replaceChildren(body);
+    setTab(tab);
+    return detachBody;
+  }
+
+  window.Settings = { open, close, PREF_KEYS, pref, attach, detach: detachBody };
 })();

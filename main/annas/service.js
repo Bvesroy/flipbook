@@ -185,6 +185,26 @@ function createAnnasService({
     };
   }
 
+  /**
+   * Which mirror a response came from. The client may have moved on to another
+   * host when the configured one was unreachable, so a base URL is the only
+   * honest answer to "where did this page come from" — and an unknown host is
+   * simply not reported rather than guessed at.
+   */
+  function mirrorHostOf(baseUrl) {
+    try {
+      const host = new URL(String(baseUrl || '')).hostname;
+      return (MIRRORS.find((m) => m.host === host) || {}).host || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function mirrorTldOf(baseUrl) {
+    const host = mirrorHostOf(baseUrl);
+    return host ? (MIRRORS.find((m) => m.host === host) || {}).tld || null : null;
+  }
+
   function updateSettings(patch = {}) {
     const current = settings();
     const next = { ...current };
@@ -456,8 +476,11 @@ function createAnnasService({
         limit: wantedLimit,
         total: raw.total,
         hasMore: !!raw.hasMore,
-        mirror: conf.mirrorHost,
-        tld: conf.tld,
+        // The mirror that actually answered. When the configured host is
+        // unreachable the client moves to the next one, and the surface should
+        // name the host that served the page, not the one that was asked for.
+        mirror: mirrorHostOf(raw.baseUrl) || conf.mirrorHost,
+        tld: mirrorTldOf(raw.baseUrl) || conf.tld,
         results: raw.results || [],
         fetchedAt: new Date().toISOString()
       };

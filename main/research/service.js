@@ -28,7 +28,7 @@ const path = require('path');
 const { createHttpClient } = require('../finder/http');
 const { createDomainLimiter } = require('../finder/ratelimit');
 
-const { SETTINGS_KEY, LAST_RUN_KEY, KEYCHAIN_SERVICE, DEFAULTS, CATEGORIES } = require('./constants');
+const { SETTINGS_KEY, LAST_RUN_KEY, KEYCHAIN_SERVICE, DEFAULTS, CATEGORIES, DEPTHS, DEPTH_IDS } = require('./constants');
 const { createSourceRegistry } = require('./sources');
 const { createCache } = require('./cache');
 const { createEmbedder } = require('./embed');
@@ -43,6 +43,7 @@ const { createGapAnalyzer } = require('./gaps');
 const { createNotificationManager } = require('./notifications');
 const { createResearchAnalyst } = require('./analyst');
 const { normalize, merge: mergePapers } = require('./normalizer');
+const { buildProfile, profileInsights } = require('./paper-profile');
 const {
   classifyDomains, classifyMethodology, keywords: extractKeywords, keyphrases: extractKeyphrases, limitationPassages
 } = require('./text');
@@ -116,10 +117,13 @@ function createResearchService(options = {}) {
       analyst: { ...current.analyst, ...(changes.analyst || {}) },
       sources: { ...current.sources, ...(changes.sources || {}) }
     };
-    for (const key of ['minRelevance', 'resultLimit', 'cacheExpiryHours', 'yearFrom', 'yearTo', 'openAccessPreference', 'discoveryFrequency']) {
+    for (const key of ['minRelevance', 'resultLimit', 'cacheExpiryHours', 'yearFrom', 'yearTo', 'openAccessPreference', 'discoveryFrequency', 'personalized', 'preferredTopics', 'excludedTopics']) {
       if (!Object.prototype.hasOwnProperty.call(changes, key)) continue;
       if (changes[key] === null || changes[key] === undefined || changes[key] === '') next[key] = DEFAULTS[key];
     }
+    if (Array.isArray(changes.preferredTopics)) next.preferredTopics = changes.preferredTopics;
+    if (Array.isArray(changes.excludedTopics)) next.excludedTopics = changes.excludedTopics;
+    if (changes.personalized !== undefined) next.personalized = Boolean(changes.personalized);
     // Values that would break a run are clamped rather than rejected, because a
     // settings dialog that refuses to save is worse than one that saves sanely.
     next.minRelevance = clamp(Number(next.minRelevance), 0, 1, DEFAULTS.minRelevance);
@@ -201,7 +205,7 @@ function createResearchService(options = {}) {
    * keyless ones carry the run; that degradation is silent by design and is
    * reported in `sources.list()` through `enabled`.
    */
-  const KEYED_SOURCES = ['openalex', 'semanticscholar', 'core', 'nasaads', 'ieee', 'openaire'];
+  const KEYED_SOURCES = ['openalex', 'semanticscholar', 'core', 'nasaads', 'ieee', 'openaire', 'base', 'annas'];
   const secretStores = new Map();
   let secretsCache = null;
   let secretsPending = null;
@@ -266,6 +270,60 @@ function createResearchService(options = {}) {
     await store_.set(String(value));
     refreshSecrets();
     return { ok: true };
+  }
+
+  /** Enable or disable a specific source. */
+  function setSourceEnabled(sourceId, enabled) {
+    const settings = getSettings();
+    const disabled = new Set(Array.isArray(settings.disabledSources) ? settings.disabledSources : []);
+    const enabledList = new Set(Array.isArray(settings.enabledSources) ? settings.enabledSources : []);
+    if (enabled) {
+      disabled.delete(sourceId);
+      enabledList.add(sourceId);
+    } else {
+      disabled.add(sourceId);
+      enabledList.delete(sourceId);
+    }
+    const updated = updateSettings({
+      disabledSources: Array.from(disabled),
+      enabledSources: enabledList.size ? Array.from(enabledList) : null
+    });
+    return { ok: true, sourceId, enabled: Boolean(enabled), settings: updated };
+  }
+
+  /** Test connection for an individual source. */
+  async function testSourceConnection(sourceId) {
+    const ctx = await context();
+    const res = await registry.testConnection(sourceId, ctx);
+    return res;
+  }
+
+  /** Reset a source's configuration and rate limits to defaults. */
+  async function resetSource(sourceId) {
+    if (KEYED_SOURCES.includes(sourceId)) {
+      const store_ = storeFor(sourceId);
+      if (store_) await store_.clear();
+      refreshSecrets();
+    }
+    const settings = getSettings();
+    const disabled = (settings.disabledSources || []).filter((id) => id !== sourceId);
+    const enabled = (settings.enabledSources || []).filter((id) => id !== sourceId);
+    updateSettings({
+      disabledSources: disabled,
+      enabledSources: enabled.length ? enabled : null
+    });
+    if (limiter && typeof limiter.reset === 'function') {
+      limiter.reset();
+    }
+    return { ok: true, sourceId, reset: true };
+  }
+
+  /** Live rate-limit status for sources. */
+  function rateLimits() {
+    return {
+      ok: true,
+      hosts: limiter && typeof limiter.snapshot === 'function' ? limiter.snapshot() : {}
+    };
   }
 
   // ----------------------------------------------------------------- anchors --
@@ -374,8 +432,17 @@ function createResearchService(options = {}) {
 
   /** Runs in flight, so two panels asking at once share one run. */
   const inFlight = new Map();
+  /** Abort controllers for runs a panel can cancel. */
+  const runControllers = new Map();
   /** Last run time per anchor, for the reopen debounce. */
   const lastRun = new Map();
+  /** Built profiles, keyed by book id. Invalidated on an explicit rebuild. */
+  const profileCache = new Map();
+  const PROFILE_TTL_MS = 10 * 60 * 1000;
+  // Profiles hold references and passages; a whole library's worth would be a
+  // leak. Keep the recently used ones and let the rest fall back to the stored
+  // session or a re-read.
+  const PROFILE_CACHE_LIMIT = 32;
 
   /**
    * Discover related research for a book.
@@ -386,6 +453,7 @@ function createResearchService(options = {}) {
    * @param {boolean} [params.background] - do not broadcast progress
    * @param {string} [params.sortId]
    * @param {number} [params.limit]
+   * @param {string} [params.depth]       - 'quick' | 'standard' | 'deep'
    * @returns {Promise<object>}
    */
   async function discover(params = {}) {
@@ -402,6 +470,7 @@ function createResearchService(options = {}) {
     store_anchor(anchor);
     const anchorKey = anchor.canonicalKey;
     const settings = getSettings();
+    const depth = DEPTHS.find((entry) => entry.id === params.depth) || null;
 
     if (!params.force) {
       const previous = lastRun.get(anchorKey);
@@ -412,11 +481,21 @@ function createResearchService(options = {}) {
     }
 
     if (inFlight.has(anchorKey)) return inFlight.get(anchorKey);
+    if (params.signal && params.signal.aborted) {
+      return { ok: false, reason: 'cancelled', message: 'Discovery was cancelled.', categories: [], items: [] };
+    }
+
+    // A panel run supplies its own controller so Cancel can stop work that has
+    // not reached the network yet, including profile extraction. Other callers
+    // get a controller owned by this function.
+    const controller = params.signal ? null : new AbortController();
+    const signal = params.signal || controller.signal;
+    if (controller) runControllers.set(anchorKey, controller);
 
     const run = (async () => {
       const started = Date.now();
-      if (!params.background) broadcast('research:discovery-start', { bookId: params.bookId, anchorKey });
-      const ctx = await context();
+      if (!params.background) broadcast('research:discovery-start', { bookId: params.bookId, anchorKey, depth: depth ? depth.id : null });
+      const ctx = await context(signal);
 
       let payload;
       try {
@@ -424,13 +503,19 @@ function createResearchService(options = {}) {
           recommendations.discover(ctx, anchor, {
             force: Boolean(params.force),
             sortId: params.sortId || settings.sort,
-            limit: params.limit || settings.resultLimit,
-            minRelevance: params.minRelevance !== undefined ? params.minRelevance : settings.minRelevance,
+            limit: params.limit || (depth && depth.limit) || settings.resultLimit,
+            perSourceLimit: params.perSourceLimit || (depth && depth.perSourceLimit),
+            extraPass: params.extraPass !== undefined ? params.extraPass : (depth ? depth.extraPass : true),
+            minRelevance: params.minRelevance !== undefined
+              ? params.minRelevance
+              : (depth ? depth.minRelevance : settings.minRelevance),
             openAccessOnly: settings.openAccessPreference === 'only',
             yearFrom: settings.yearFrom,
             yearTo: settings.yearTo,
             dismissedKeys: dismissedKeys(),
-            includeCitations: settings.includeCitations !== false
+            includeCitations: params.includeCitations !== undefined
+              ? params.includeCitations !== false
+              : (depth ? depth.includeCitations : settings.includeCitations !== false)
           }),
           deadline(RUN_DEADLINE_MS)
         ]);
@@ -439,20 +524,30 @@ function createResearchService(options = {}) {
         payload = { ok: false, reason: err && err.code === 'DEADLINE' ? 'timeout' : 'error', message: err && err.message, categories: [], items: [] };
       }
 
+      if (signal.aborted) {
+        payload = { ok: false, reason: 'cancelled', message: 'Discovery was cancelled.', categories: [], items: [], stats: { sources: 0, requested: 0, candidates: 0, ms: Date.now() - started } };
+      }
+
       if (payload && payload.ok) {
         persistRun(anchor, payload, params.bookId);
         payload.bookId = params.bookId;
       }
 
-      payload = { ...payload, elapsedMs: Date.now() - started, anchorKey };
-      lastRun.set(anchorKey, { at: Date.now(), payload });
+      payload = { ...payload, elapsedMs: Date.now() - started, anchorKey, depth: depth ? depth.id : null };
+      // Only a completed run is eligible for the reopen debounce. Remembering a
+      // cancelled or failed payload would make the next open replay the failure
+      // instead of retrying.
+      if (payload && payload.ok) lastRun.set(anchorKey, { at: Date.now(), payload });
       try {
         store.setState(LAST_RUN_KEY, JSON.stringify({ anchorKey, at: new Date().toISOString(), bookId: params.bookId || null }));
       } catch (err) { /* a missing audit row is not a failure */ }
 
-      if (!params.background) broadcast('research:discovery-done', { bookId: params.bookId, anchorKey, stats: payload.stats, ok: Boolean(payload.ok) });
+      if (!params.background) broadcast('research:discovery-done', { bookId: params.bookId, anchorKey, depth: depth ? depth.id : null, stats: payload.stats, ok: Boolean(payload.ok), reason: payload.reason || null });
       return payload;
-    })().finally(() => inFlight.delete(anchorKey));
+    })().finally(() => {
+      inFlight.delete(anchorKey);
+      if (controller && runControllers.get(anchorKey) === controller) runControllers.delete(anchorKey);
+    });
 
     inFlight.set(anchorKey, run);
     return run;
@@ -536,7 +631,8 @@ function createResearchService(options = {}) {
     for (const category of payload.categories || []) {
       if (category.id !== 'similar') continue;
       for (const paper of (category.items || []).slice(0, 6)) {
-        const strength = paper.relevance ? paper.relevance.signals.semantic.value : null;
+        const signals = (paper.relevance && paper.relevance.signals) || {};
+        const strength = signals.semantic ? signals.semantic.value : null;
         if (graph.linkSemantic(anchor, paper, Number(strength))) edges += 1;
       }
     }
@@ -600,6 +696,445 @@ function createResearchService(options = {}) {
       stale: full.stale,
       disclosure: 'Flipbook\'s estimated relevance scores, not scientific measurements.'
     };
+  }
+
+  // ------------------------------------------------------------- profile --
+
+  /** A compact anchor for the panel; the full normalised paper stays internal. */
+  function anchorSummary(anchor) {
+    if (!anchor) return null;
+    return {
+      canonicalKey: anchor.canonicalKey,
+      bookId: anchor.bookId || null,
+      title: anchor.title,
+      authors: anchor.authors || [],
+      year: anchor.year || null,
+      doi: anchor.doi || null,
+      arxivId: anchor.arxivId || null,
+      venue: anchor.venue || null,
+      domains: anchor.domains || [],
+      methodology: anchor.methodology || null,
+      keywords: (anchor.keywords || []).slice(0, 12),
+      datasets: anchor.datasets || [],
+      institutions: anchor.institutions || []
+    };
+  }
+
+  /**
+   * Page text for the profile.
+   *
+   * The library's own index is preferred because it is already extracted and
+   * free. A document that has never been indexed is read directly from disk —
+   * the first pages for the abstract and method, the last pages for conclusions
+   * and references — and a remote-only document is reported as unavailable
+   * rather than fetched: opening a PDF must not trigger a download.
+   */
+  async function pagesForProfile(book) {
+    if (!book) return { pages: [], source: 'unavailable' };
+    const indexed = typeof store.getBookPageTexts === 'function'
+      ? store.getBookPageTexts(book.id, { limit: 600 })
+      : [];
+    if (indexed && indexed.length) return { pages: indexed, source: 'index' };
+    const file = book.offline_copy_path
+      || (/^https?:/i.test(String(book.path || '')) ? null : book.path);
+    if (!file) return { pages: [], source: 'unavailable' };
+    try {
+      const { extractTextPdf } = require('../editor');
+      const total = Number(book.page_count) || 0;
+      let pages;
+      if (total > 90) {
+        const head = await extractTextPdf(file, 60, 1);
+        const tail = await extractTextPdf(file, 14, Math.max(1, total - 13));
+        pages = [...head, ...tail];
+      } else {
+        pages = await extractTextPdf(file, 90, 1);
+      }
+      return { pages, source: 'pdf' };
+    } catch (err) {
+      log(`profile text extraction failed: ${err && err.message}`);
+      return { pages: [], source: 'error', error: err && err.message ? err.message : 'extraction failed' };
+    }
+  }
+
+  /** Put what the profile learned onto the anchor so the ranker can use it. */
+  function applyProfileToAnchor(profile, anchor) {
+    if (!profile || !anchor) return anchor;
+    anchor.datasets = (profile.datasets || []).map((entry) => entry.name);
+    anchor.institutions = (profile.institutions || []).map((entry) => entry.name);
+    if (!anchor.abstract && profile.abstract) anchor.abstract = profile.abstract;
+    if (!anchor.year && profile.year) anchor.year = profile.year;
+    if (!anchor.doi && profile.doi) anchor.doi = profile.doi;
+    return anchor;
+  }
+
+  /**
+   * Build (or reuse) the structured research profile for a book.
+   *
+   * @param {number} bookId
+   * @param {{ force?: boolean, anchor?: object }} [options]
+   * @returns {Promise<object|null>}
+   */
+  async function profileFor(bookId, options = {}) {
+    const id = Number(bookId);
+    const anchor = options.anchor || anchorFor(id);
+    if (!anchor) return null;
+    const cached = profileCache.get(id);
+    if (cached && !options.force && (Date.now() - cached.at) < PROFILE_TTL_MS) {
+      profileCache.delete(id);
+      profileCache.set(id, { at: cached.at, profile: cached.profile });
+      applyProfileToAnchor(cached.profile, anchor);
+      return cached.profile;
+    }
+    const book = store.getBook(id);
+    const extracted = await pagesForProfile(book);
+    const profile = buildProfile({ anchor, pages: extracted.pages, book });
+    profile.bookId = id;
+    profile.anchorKey = anchor.canonicalKey;
+    profile.textSource = extracted.source;
+    profile.textError = extracted.error || null;
+    applyProfileToAnchor(profile, anchor);
+    profileCache.delete(id);
+    profileCache.set(id, { at: Date.now(), profile });
+    while (profileCache.size > PROFILE_CACHE_LIMIT) {
+      const oldest = profileCache.keys().next().value;
+      if (oldest === undefined) break;
+      profileCache.delete(oldest);
+    }
+    return profile;
+  }
+
+  // ------------------------------------------------------------ sessions --
+
+  function sessionSummary(session) {
+    if (!session) return null;
+    const payload = session.payload || {};
+    return {
+      id: session.id,
+      bookId: session.bookId,
+      anchorKey: session.anchorKey,
+      depth: session.depth,
+      status: session.status,
+      papersCount: session.papersCount,
+      sourcesCount: session.sourcesCount,
+      error: session.error || null,
+      startedAt: session.startedAt || null,
+      completedAt: session.completedAt || null,
+      hasResults: Array.isArray(payload.categories) && payload.categories.length > 0,
+      cached: Boolean(payload && payload.cached),
+      generatedAt: payload && payload.generatedAt ? payload.generatedAt : null
+    };
+  }
+
+  /** Deduplicate cards across category buckets, preserving the first appearance. */
+  function dedupeCategories(categories, seenBefore) {
+    const seen = new Set();
+    const before = new Set(seenBefore || []);
+    const out = [];
+    for (const category of categories || []) {
+      const items = [];
+      for (const item of category.items || []) {
+        const key = item && item.canonicalKey;
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        items.push({ ...item, seenBefore: before.has(key) });
+      }
+      if (!items.length) continue;
+      // Keep the group's found-count; `items` is the drawn slice. The panel
+      // reports "N of M" when the cap hid some of M.
+      out.push({ ...category, items, count: Math.max(Number(category.count) || 0, items.length), shown: items.length });
+    }
+    return { categories: out, keys: [...seen] };
+  }
+
+  /** The payload the panel renders, from a completed session. */
+  function panelPayload({ bookId, anchor, profile, session, payload, depth }) {
+    const disclosure = "Flipbook's estimated relevance scores, not scientific measurements.";
+    const stats = (payload && payload.stats) || null;
+    return {
+      ok: true,
+      bookId,
+      anchor: anchorSummary(anchor),
+      profile,
+      session,
+      depth: depth || (session && session.depth) || 'standard',
+      depths: DEPTHS,
+      // `count` is how many unique papers the group found; `items` is what is
+      // drawn. The UI labels the difference ("20 of 38") rather than pretending
+      // the cap is the whole group.
+      categories: (payload && payload.categories) || [],
+      items: (payload && payload.items) || [],
+      stats,
+      citationGraph: (payload && payload.citationGraph) || null,
+      generatedAt: session && session.generatedAt ? session.generatedAt : (payload && payload.generatedAt) || null,
+      cached: Boolean(session && session.status === 'done' && !payload),
+      counts: {
+        papers: (payload && payload.items ? payload.items.length : 0),
+        sourcesSearched: stats ? (stats.requested || stats.sources || 0) : 0,
+        sourcesAnswered: stats ? (stats.answered || 0) : 0
+      },
+      queue: queue.stats(),
+      disclosure
+    };
+  }
+
+  /**
+   * Everything the panel needs on mount, without touching the network beyond the
+   * profile's own text extraction. A previous session is restored as-is.
+   */
+  async function panelState(params = {}) {
+    const bookId = Number(params.bookId);
+    const anchor = anchorFor(bookId);
+    if (!anchor) {
+      return {
+        ok: false,
+        reason: 'no-metadata',
+        message: 'This document has no title or identifier yet, so there is nothing to search with.',
+        depths: DEPTHS,
+        disclosure: "Flipbook's estimated relevance scores, not scientific measurements."
+      };
+    }
+    const latest = store.latestResearchSession({ bookId });
+    // A stored session already carries the profile it searched with. Reuse it
+    // after a restart instead of re-extracting a long PDF just to paint the
+    // panel; a forced refresh still re-reads the document.
+    const stored = latest && latest.profile && latest.profile.ok && latest.profile.textSource !== 'error' ? latest.profile : null;
+    let profile;
+    if (stored && !params.profileForce) {
+      applyProfileToAnchor(stored, anchor);
+      profile = stored;
+    } else {
+      profile = await profileFor(bookId, { anchor, force: Boolean(params.profileForce) });
+    }
+    const completed = latest && latest.status === 'done' ? latest : null;
+    const payload = completed ? completed.payload : null;
+    return panelPayload({
+      bookId,
+      anchor,
+      profile,
+      session: sessionSummary(latest),
+      payload,
+      depth: completed ? completed.depth : (params.depth || 'standard')
+    });
+  }
+
+  /**
+   * Run a discovery session for the Discover panel.
+   *
+   * The session is written before the network is touched, so a cancelled or
+   * failed run is visible as a row instead of disappearing. Results are deduped
+   * across category buckets and against the previous session's keys, which is
+   * what stops the same paper being read twice in one panel.
+   */
+  async function runPanel(params = {}) {
+    const bookId = Number(params.bookId);
+    const anchor = anchorFor(bookId);
+    if (!anchor) {
+      return { ok: false, reason: 'no-metadata', message: 'This document has no title or identifier yet, so there is nothing to search with.' };
+    }
+    const depth = DEPTH_IDS.includes(params.depth) ? params.depth : 'standard';
+    // Register the controller before the profile is read: a reader who cancels
+    // while a long PDF is being scanned should not wait for the network pass to
+    // discover that the run was abandoned.
+    const controller = new AbortController();
+    runControllers.set(anchor.canonicalKey, controller);
+    try {
+    const profile = await profileFor(bookId, { anchor, force: Boolean(params.profileForce) });
+    if (controller.signal.aborted) {
+      return { ok: false, reason: 'cancelled', message: 'Discovery was cancelled.', categories: [], items: [], profile };
+    }
+    const previous = store.latestResearchSession({ bookId, completedOnly: true });
+    const seenBefore = params.force ? [] : ((previous && previous.dedupeKeys) || []);
+    const sessionId = store.createResearchSession({
+      bookId,
+      anchorKey: anchor.canonicalKey,
+      depth,
+      status: 'running',
+      profile
+    });
+    broadcast('research:panel-start', {
+      bookId,
+      sessionId,
+      depth,
+      title: anchor.title,
+      profileReady: Boolean(profile && profile.ok)
+    });
+
+    let payload;
+    try {
+      payload = await discover({ bookId, anchor, depth, force: Boolean(params.force), background: true, signal: controller.signal });
+    } catch (err) {
+      payload = { ok: false, reason: 'error', message: err && err.message ? err.message : 'Discovery failed.', categories: [], items: [] };
+    }
+
+    if (!payload || !payload.ok) {
+      const cancelled = payload && payload.reason === 'cancelled';
+      store.updateResearchSession(sessionId, {
+        status: cancelled ? 'cancelled' : 'error',
+        error: (payload && payload.message) || 'Discovery failed.',
+        payload: payload || {},
+        completedAt: new Date().toISOString()
+      });
+      const session = sessionSummary(store.getResearchSession(sessionId));
+      broadcast('research:panel-done', { bookId, sessionId, ok: false, reason: payload && payload.reason, cancelled });
+      return {
+        ...panelPayload({ bookId, anchor, profile, session, payload: null, depth }),
+        ok: false,
+        reason: (payload && payload.reason) || 'error',
+        message: (payload && payload.message) || 'Discovery failed.',
+        session
+      };
+    }
+
+    const deduped = dedupeCategories(payload.categories, seenBefore);
+    const items = [];
+    for (const category of deduped.categories) for (const item of category.items) items.push({ ...item, category: category.id });
+    const counts = payload.stats || {};
+    const finalPayload = {
+      ...payload,
+      categories: deduped.categories,
+      items,
+      dedupeKeys: deduped.keys,
+      seenBeforeCount: items.filter((item) => item.seenBefore).length
+    };
+    store.updateResearchSession(sessionId, {
+      status: 'done',
+      payload: finalPayload,
+      dedupeKeys: deduped.keys,
+      papersCount: items.length,
+      sourcesCount: counts.requested || counts.sources || 0,
+      completedAt: new Date().toISOString()
+    });
+    const session = sessionSummary(store.getResearchSession(sessionId));
+    broadcast('research:panel-done', {
+      bookId,
+      sessionId,
+      ok: true,
+      papers: items.length,
+      sources: session.sourcesCount,
+      depth
+    });
+    return panelPayload({ bookId, anchor, profile, session, payload: finalPayload, depth });
+    } finally {
+      if (runControllers.get(anchor.canonicalKey) === controller) runControllers.delete(anchor.canonicalKey);
+    }
+  }
+
+  /** Abort the run in flight for a book, and mark its session cancelled. */
+  function cancelRun(params = {}) {
+    const bookId = Number(params.bookId);
+    const anchor = anchorFor(bookId);
+    const anchorKey = params.anchorKey || (anchor && anchor.canonicalKey);
+    if (!anchorKey) return { ok: false, reason: 'no-metadata' };
+    const controller = runControllers.get(anchorKey);
+    if (controller) controller.abort();
+    const running = store.latestResearchSession({ bookId });
+    if (running && running.status === 'running') {
+      store.updateResearchSession(running.id, {
+        status: 'cancelled',
+        error: 'Cancelled',
+        completedAt: new Date().toISOString()
+      });
+    }
+    broadcast('research:panel-cancelled', { bookId, anchorKey });
+    return { ok: true, cancelled: Boolean(controller), anchorKey };
+  }
+
+  // ------------------------------------------------------------- insights --
+
+  /**
+   * Deterministic insight cards for the open paper, plus corpus evidence from the
+   * latest discovery session when one exists. Every card is a quote, a count or
+   * an explicit gap; no model is asked to have an opinion here.
+   */
+  async function insightsFor(params = {}) {
+    const bookId = Number(params.bookId);
+    const anchor = anchorFor(bookId);
+    if (!anchor) return { ok: false, reason: 'no-metadata', message: 'This document has not been identified yet.' };
+    const profile = await profileFor(bookId, { anchor, force: Boolean(params.force) });
+    const insights = profileInsights(profile);
+    const session = store.latestResearchSession({ bookId, completedOnly: true });
+    const payload = session ? session.payload : null;
+    const counts = [];
+    if (payload && Array.isArray(payload.categories)) {
+      for (const category of payload.categories) {
+        if (!category.items || !category.items.length) continue;
+        counts.push({ id: category.id, label: category.label, count: category.items.length });
+      }
+      if (counts.length) {
+        insights.push({
+          id: 'corpus',
+          kind: 'fact',
+          title: 'What the discovery corpus contains',
+          body: null,
+          items: counts.map((entry) => `${entry.count} in ${entry.label}`),
+          cues: [`${payload.items ? payload.items.length : 0} unique papers kept`]
+        });
+      }
+    }
+    let gaps = null;
+    if (payload && Array.isArray(payload.categories) && payload.items && payload.items.length) {
+      try {
+        gaps = gapsAnalyzerFor(payload, anchor, profile);
+      } catch (err) {
+        log(`gap analysis failed: ${err && err.message}`);
+      }
+    }
+    return {
+      ok: true,
+      bookId,
+      anchor: anchorSummary(anchor),
+      profile,
+      insights,
+      gaps,
+      corpus: counts,
+      disclosure: "Flipbook's estimated relevance scores, not scientific measurements."
+    };
+  }
+
+  /** Build a gap report from the session's own corpus, with a scoped label. */
+  function gapsAnalyzerFor(payload, anchor, profile) {
+    const papers = [];
+    const seen = new Set();
+    for (const category of payload.categories || []) {
+      for (const item of category.items || []) {
+        if (!item || !item.canonicalKey || seen.has(item.canonicalKey)) continue;
+        seen.add(item.canonicalKey);
+        papers.push(item);
+      }
+    }
+    const label = `papers discovered around “${(profile && profile.title) || anchor.title}”`;
+    return gaps.analyze({ anchor, papers, label });
+  }
+
+  // --------------------------------------------------------------- import --
+
+  /**
+   * Import a discovered paper through the finder's real download path.
+   *
+   * The renderer supplies only a canonical key; the record is re-resolved here,
+   * so a payload the panel invented cannot become a library row.
+   */
+  async function importPaper(params = {}) {
+    if (!options.library || typeof options.library.importDiscovered !== 'function') {
+      return { ok: false, reason: 'unavailable', message: 'Library import is not available in this session.' };
+    }
+    const paper = params.canonicalKey ? store.getResearchPaper(params.canonicalKey) : null;
+    if (!paper) {
+      return { ok: false, reason: 'unknown-paper', message: 'That paper is not in the discovery catalogue yet.' };
+    }
+    const result = await options.library.importDiscovered(paper, { folderId: params.folderId });
+    if (result && result.ok && result.book) {
+      try {
+        store.researchLogEvent('import', { canonicalKey: paper.canonicalKey, payload: { bookId: result.book.id } });
+      } catch (_) { /* the audit row is best-effort */ }
+      broadcast('research:imported', {
+        canonicalKey: paper.canonicalKey,
+        bookId: result.book.id,
+        title: result.book.title,
+        alreadyInLibrary: Boolean(result.alreadyInLibrary)
+      });
+    }
+    return result;
   }
 
   // --------------------------------------------------------------- searching --
@@ -747,6 +1282,54 @@ function createResearchService(options = {}) {
     return analyst.compare(papers);
   }
 
+  async function runAnalystAction(params = {}) {
+    const actionId = params.action || 'explain-paper';
+    const bookId = params.bookId;
+    let anchor = params.anchor || null;
+    if (!anchor && bookId != null) {
+      anchor = anchorFor(bookId);
+    }
+    let papers = params.papers || [];
+    if (!papers.length && bookId != null) {
+      const full = await discover({ bookId, limit: 30 });
+      const seen = new Set();
+      for (const category of (full && full.categories) || []) {
+        for (const item of category.items || []) {
+          if (seen.has(item.canonicalKey)) continue;
+          seen.add(item.canonicalKey);
+          papers.push(item);
+        }
+      }
+    }
+    return analyst.runAction(actionId, {
+      ...params,
+      anchor,
+      papers
+    });
+  }
+
+  function clearActivity() {
+    let count = 0;
+    if (typeof store.clearResearchEvents === 'function') {
+      count = store.clearResearchEvents();
+    }
+    return { ok: true, cleared: true, count };
+  }
+
+  function listActivity(limit = 100) {
+    if (typeof store.researchEvents === 'function') {
+      return store.researchEvents(null, limit);
+    }
+    return [];
+  }
+
+  function deleteActivity(id) {
+    if (typeof store.deleteResearchEvent === 'function') {
+      return { ok: store.deleteResearchEvent(id) };
+    }
+    return { ok: false };
+  }
+
   // -------------------------------------------------------------- lifecycle --
 
   /**
@@ -788,21 +1371,32 @@ function createResearchService(options = {}) {
 
   return {
     settings: { get: getSettings, update: updateSettings },
+    getSettings,
+    updateSettings,
     sources: {
       list: async () => registry.list(getSettings(), await loadSecrets()),
       refreshSecrets,
       setKey: setSourceKey,
+      setEnabled: setSourceEnabled,
+      testConnection: testSourceConnection,
+      reset: resetSource,
+      rateLimits,
       keyed: () => KEYED_SOURCES.slice(),
       // Declared capability report, so the UI can show what each source can do
       // rather than implying every source answers every question.
       capabilities: async () => registry.list(getSettings(), await loadSecrets()).map((source) => ({
         id: source.id, label: source.label, tier: source.tier, capabilities: source.capabilities,
         ready: source.ready, configured: source.configured, enabled: source.enabled, note: source.note,
+        lastSuccess: source.lastSuccess || null,
         // `needs` travels with the capability report so the settings pane can
         // offer a key field exactly where a key is what is missing.
         needs: source.needs || []
       }))
     },
+    testSourceConnection,
+    resetSource,
+    setSourceEnabled,
+    sourceRateLimits: rateLimits,
     discover,
     related,
     onDocumentOpen,
@@ -830,8 +1424,18 @@ function createResearchService(options = {}) {
       recompute: () => profile.recompute(),
       interests: () => profile.interests(),
       suggestion: () => profile.suggestion(),
-      prime: (domain, weight) => profile.prime(domain, weight)
+      prime: (domain, weight) => profile.prime(domain, weight),
+      // The panel's paper profile, distinct from the reader's standing interests.
+      forBook: (bookId, opts) => profileFor(bookId, opts || {})
     },
+    // AI Research Discovery panel: state, a run, cancellation, insights and the
+    // import path. `related` above remains the reader's compact list.
+    panel: panelState,
+    runPanel,
+    cancel: cancelRun,
+    insights: insightsFor,
+    importPaper,
+    depths: () => DEPTHS.slice(),
     notifications: {
       list: (status, limit) => notifications.list(status, limit),
       badge: () => notifications.badge(),
@@ -839,7 +1443,11 @@ function createResearchService(options = {}) {
       markAll: (status) => notifications.markAll(status),
       clear: () => notifications.clear()
     },
-    analyst: { ask: askAnalyst, compare },
+    analyst: { ask: askAnalyst, compare, action: runAnalystAction, ACTIONS: analyst.ACTIONS },
+    activity: { clear: clearActivity, list: listActivity, delete: deleteActivity },
+    listActivity,
+    deleteActivity,
+    clearActivity,
     paper: {
       get: (key) => store.getResearchPaper(key),
       sources: (key) => store.researchPaperSources(key),

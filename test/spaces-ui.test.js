@@ -22,7 +22,9 @@ if (!inElectron) {
   const { app, BrowserWindow } = require('electron');
 
   app.setName('flipbook');
-  app.setPath('userData', path.join(app.getPath('appData'), 'flipbook'));
+  // Never run these against the operator's own session: the tests open
+  // documents, add workspaces and write notes.
+  require(path.join(__dirname, 'helpers', 'sandbox.js')).useSandboxUserData(app);
 
   let win;
   let run;
@@ -76,7 +78,10 @@ if (!inElectron) {
       `);
       assert.equal(state.model, true, 'SpaceModel loaded');
       assert.equal(state.host, true, 'Spaces host loaded');
-      assert.deepEqual(state.panels.sort(), ['assistant', 'notes', 'related'], 'three research panels registered');
+      for (const name of ['assistant', 'notes', 'related', 'research']) {
+        assert.ok(state.panels.includes(name), `${name} panel registered`);
+      }
+      assert.ok(state.panels.length >= 4, 'at least the four research panels are registered');
       assert.deepEqual(state.overlays.sort(), ['collections', 'history', 'organize', 'overview', 'search', 'snapshots'], 'six overlays registered');
       assert.equal(state.spacesApi, true, 'TabManager exposes the spaces API');
     });
@@ -137,7 +142,7 @@ if (!inElectron) {
       assert.equal(state.visible, true, 'drawer is visible');
       assert.equal(state.readerPadded, true, 'the reader reserves room for the drawer');
       assert.equal(state.panel, 'notes', 'the notes panel mounted');
-      assert.equal(state.tabs, 3, 'AI, notes and related tabs are present');
+      assert.ok(state.tabs >= 4, 'AI research, assistant, notes and related tabs are present');
       assert.ok(state.width && state.width !== '0px', 'a width is published for the stage padding');
       assert.equal(await run(`return window.Spaces.activePanel;`), 'notes');
       await run(`window.Spaces.close(); return true;`);
@@ -183,6 +188,23 @@ if (!inElectron) {
       await press('Escape');
       await wait(300);
       assert.equal(await run(`return window.Spaces.activePanel;`), null, 'Escape closes the drawer');
+
+      await press('o', { shiftKey: true, altKey: true });
+      await wait(400);
+      assert.equal(await run(`return !document.getElementById('spaceOverlay').hidden;`), true, '⌘⌥⇧O opens the overview');
+      await press('Escape');
+      await wait(200);
+
+      // ⌘⌥1 switches to the first workspace without touching the tab strip.
+      const switched = await run(`
+        const spaces = window.TabManager.spaces();
+        const second = spaces[1] || window.TabManager.createSpace({ name: 'Second' });
+        await new Promise((r) => setTimeout(r, 300));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true, altKey: true, bubbles: true }));
+        await new Promise((r) => setTimeout(r, 400));
+        return { active: (window.TabManager.spaces().find((s) => s.active) || {}).name, wanted: spaces[0].name };
+      `);
+      assert.equal(switched.active, switched.wanted, '⌘⌥1 activates the first workspace');
     });
 
     await t.test('no renderer errors were logged while driving the surfaces', async () => {

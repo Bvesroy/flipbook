@@ -84,15 +84,45 @@
         renderSidebar();
         return;
       }
+      if (s.view === 'graph') {
+        // The knowledge graph reads its own snapshot through the graph IPC
+        // namespace and keeps its own camera, filters and selection. Loading a
+        // book list here would fetch data the surface never displays.
+        renderSidebar();
+        return;
+      }
+      if (s.view === 'journal') {
+        // Journals fetch their own shelf and keep their own selection. There is
+        // no library slice to load: a journal is a document, not a book row.
+        if (window.JournalView) await window.JournalView.load();
+        renderSidebar();
+        return;
+      }
       if (s.view === 'archives') {
         // Archives renders the folders AI runs created, not a book list.
         await window.ArchivesView.load();
+        return;
+      }
+      if (s.view === 'analytics') {
+        // The dashboard fetches its own aggregate from the intelligence IPC and
+        // keeps its state across navigation, so there is no library slice to
+        // load here.
+        if (window.Intelligence) window.Intelligence.activate();
+        renderSidebar();
         return;
       }
       if (s.view === 'finder') {
         // The finder loads the library itself: it needs every book, not the
         // current view's slice, and it keeps its own selection.
         await window.FinderView.load();
+        return;
+      }
+      if (s.view === 'explorer') {
+        // The Explorer owns its data, its chrome and its only scrolling region.
+        // There is no book list for this function to load: the shell asks the
+        // main process for exactly what the current section and view need.
+        if (window.ExplorerShell) window.ExplorerShell.paint(content);
+        renderSidebar();
         return;
       }
       const hasSearchFilters = s.searchFilters && Object.keys(s.searchFilters).length > 0;
@@ -153,6 +183,7 @@
       return [...seen.values()];
     }
     if (s.view === 'archives' || s.view === 'finder') return window.FinderView && window.FinderView.state ? window.FinderView.state.books : [];
+    if (s.view === 'analytics' || s.view === 'explorer') return [];
     return s.books || [];
   }
 
@@ -197,7 +228,7 @@
       }
       // Discovery is likewise one section with five surfaces.
       if (view === 'discovery') {
-        el.classList.toggle('is-active', s.view === 'discovery' && (el.dataset.discovery || 'discover') === (s.discoveryView || 'discover'));
+        el.classList.toggle('is-active', s.view === 'discovery' && (el.dataset.discovery || 'search') === (s.discoveryView || 'search'));
         return;
       }
       el.classList.toggle('is-active', s.view === view);
@@ -239,8 +270,9 @@
     }
 
     // Counts
-    if (s.home) {
-      $('countAll').textContent = s.home.totals.books ? String(s.home.totals.books) : '';
+    if (s.home && s.home.totals) {
+      const countAll = $('countAll');
+      if (countAll) countAll.textContent = s.home.totals.books ? String(s.home.totals.books) : '';
     }
     // Research counts are refreshed by the section itself, because they describe
     // papers rather than the whole library.
@@ -704,10 +736,14 @@
         return;
       }
       if (el.dataset.view === 'discovery') {
-        const surface = el.dataset.discovery || 'discover';
+        const surface = el.dataset.discovery || 'search';
         Store.openDiscovery(surface);
         refresh().then(() => {
-          if (window.Discovery) window.Discovery.activate(surface);
+          // The hub replaced the old five read-only discovery surfaces; the
+          // legacy module is still loaded for the reader's Related panel, but
+          // navigation belongs to the hub.
+          if (window.DiscoveryHub) window.DiscoveryHub.activate(surface);
+          else if (window.Discovery) window.Discovery.activate(surface);
         });
         return;
       }
@@ -808,8 +844,37 @@
     });
   }
 
-  // Sidebar toggle
-  $('sidebarToggle').addEventListener('click', () => Store.toggleSidebar());
+  // Sidebar toggle. Two faces of one command: the brand button in the
+  // titlebar and the compact one that appears once the rail is folded. Both
+  // read their pressed state and their label from the store, never from the
+  // click that caused the change.
+  const brandToggle = $('brandToggle');
+  const sidebarToggle = $('sidebarToggle');
+
+  function syncSidebarToggle(visible) {
+    for (const btn of [brandToggle, sidebarToggle]) {
+      if (!btn) continue;
+      btn.setAttribute('aria-expanded', String(visible));
+      btn.title = `${visible ? 'Hide' : 'Show'} sidebar (⌘⌃S)`;
+      btn.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} sidebar`);
+    }
+    // The clipped button is unreachable by pointer and by Tab; the reserved
+    // toolbar slot is only live while the rail is folded. Neither hidden face
+    // is announced: there is exactly one sidebar toggle at any moment.
+    if (brandToggle) {
+      brandToggle.tabIndex = visible ? 0 : -1;
+      brandToggle.setAttribute('aria-hidden', String(!visible));
+    }
+    if (sidebarToggle) {
+      sidebarToggle.tabIndex = visible ? -1 : 0;
+      sidebarToggle.setAttribute('aria-hidden', String(visible));
+    }
+  }
+
+  for (const btn of [brandToggle, sidebarToggle]) {
+    if (btn) btn.addEventListener('click', () => Store.toggleSidebar());
+  }
+  syncSidebarToggle(Store.state.sidebarVisible);
 
   // Layout switch
   document.querySelectorAll('[data-layout]').forEach((btn) => {
@@ -1174,6 +1239,7 @@
     renderSidebar();
     app.classList.toggle('inspector-open', s.inspectorOpen);
     app.classList.toggle('sidebar-hidden', !s.sidebarVisible);
+    syncSidebarToggle(s.sidebarVisible);
     $('inspector').setAttribute('aria-hidden', String(!s.inspectorOpen));
     window.Library.syncSelection();
     if (s.inspectorOpen) window.Inspector.render(Store.selectedBook());
@@ -1316,6 +1382,14 @@
       case 'newCollection':
         newCollection();
         break;
+      case 'newJournal':
+        // Creating a journal is a document action, so it lands in the section
+        // that owns documents and opens the same sheet the section's button does.
+        Store.navigate('journal');
+        refresh().then(() => {
+          if (window.JournalView) window.JournalView.sheet();
+        });
+        break;
       case 'view':
         Store.navigate(payload);
         refresh();
@@ -1379,6 +1453,13 @@
       case 'exportBackup':
         if (window.BackupUI) window.BackupUI.openExport();
         break;
+      case 'exportAnnotatedPdf':
+        if (window.Annotations && window.Annotations.exportPdf) {
+          void window.Annotations.exportPdf().then((res) => {
+            if (res && res.ok) window.Toast?.show?.(`Annotated copy saved to ${res.path || res.destPath}`);
+          });
+        }
+        break;
       case 'importRestore':
         if (window.BackupUI) window.BackupUI.openRestore();
         break;
@@ -1426,6 +1507,9 @@
   // discarded, a delete finishing, a file disappearing. Re-read rather than
   // assume the renderer's snapshot is still true.
   window.flipbook.onLibraryChanged(() => {
+    // The dashboard's aggregate is cached for a few seconds. A library change
+    // makes it stale immediately, so drop the cache before re-reading.
+    if (window.Intelligence && window.Intelligence.invalidate) window.Intelligence.invalidate();
     refresh();
   });
 

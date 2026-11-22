@@ -90,10 +90,29 @@ function isInsideBooksDir(filePath, booksDir) {
  * @returns {{origin:string, availability:string, hasOfflineCopy:boolean,
  *            offlineState:string, readable:boolean, reason:string|null, path:string|null}}
  */
+/**
+ * A journal is a document the app owns rather than a file it can point at.
+ * Everything downstream (open, read, badges, backup) asks storage about it, so
+ * the answer lives here instead of in five special cases.
+ */
+function isVirtual(row) {
+  return !!row && row.format === 'journal';
+}
+
 function describeStorage(row) {
   const origin = originOf(row);
   const offlineState = offlineStateOf(row);
   const copyPath = row && row.offline_copy_path ? row.offline_copy_path : null;
+
+  // A journal has no file to stat. Probing an empty path would report every
+  // journal as missing, which is exactly the kind of lie this module exists to
+  // prevent: the pages are in SQLite, so the document is always readable.
+  if (isVirtual(row)) {
+    const virtual = result(origin, 'offline', false, offlineState, true, null, null);
+    virtual.virtual = true;
+    virtual.readVia = 'journal';
+    return virtual;
+  }
 
   if (origin === 'remote') {
     if (offlineState === 'downloading') {
@@ -134,6 +153,7 @@ function result(origin, availability, hasOfflineCopy, offlineState, readable, re
 function resolveReadPath(row, description) {
   const desc = description || describeStorage(row);
   if (!desc.readable) return null;
+  if (desc.virtual || desc.readVia === 'journal') return { path: null, via: 'journal' };
   if (desc.origin === 'remote') {
     if (desc.availability === 'offline' && desc.path) return { path: desc.path, via: 'offline-copy' };
     return { path: desc.path, via: 'stream' };
@@ -217,6 +237,7 @@ module.exports = {
   bookKey,
   originOf,
   offlineStateOf,
+  isVirtual,
   managedPath,
   isInsideBooksDir,
   describeStorage,

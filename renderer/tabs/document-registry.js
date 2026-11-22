@@ -15,6 +15,10 @@
    parse six documents in the same tick on a machine that has other work to do.
    ========================================================================== */
 (() => {
+  if (typeof pdfjsLib !== 'undefined' && pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+  }
+
   const MAX_PARALLEL = 3;
 
   /** bookId -> entry */
@@ -87,6 +91,24 @@
     entries.set(key, entry);
 
     entry.promise = enqueue(async () => {
+      // A journal is a document type with its own source. Asking the journal
+      // service for it returns the same { book, pdf } pair a PDF produces, so
+      // every consumer downstream — tabs, split view, highlighting, search —
+      // treats the two identically.
+      if (String(key).startsWith('journal:')) {
+        const payload = await window.flipbook.journal.open(key);
+        if (!payload || !payload.journal) throw new Error('That journal no longer exists');
+        if (typeof window.JournalDocument !== 'object' || typeof window.JournalDocument.create !== 'function') {
+          throw new Error('The journal renderer is not loaded');
+        }
+        entry.book = payload.book;
+        entry.journal = payload.journal;
+        emitProgress({ bookId: key, phase: 'parsing' });
+        const pdf = window.JournalDocument.create(payload.journal);
+        entry.sourcePromise = Promise.resolve(pdf);
+        return { book: payload.book, pdf, numPages: pdf.numPages, via: 'journal', journal: payload.journal };
+      }
+
       const book = entry.book || (await window.flipbook.openBook(key));
       if (!book) throw new Error('Book not found');
       entry.book = book;

@@ -45,6 +45,8 @@ A public Google Drive *folder* link can be added as a whole: every PDF and subfo
 
 **Research Discovery.** Open a PDF and Flipbook looks for the literature around it: work that resembles it, the papers it came from, the papers that cite it, and anything published since. It asks 21 open sources — arXiv, Crossref, OpenCitations, Europe PMC, PubMed, DOAJ, Unpaywall, Zenodo, HAL, OSF, OpenAIRE, OpenAlex, Semantic Scholar, CORE, NASA ADS, IEEE and the book archives — and sorts what comes back into similar, newer, foundational, citing, alternative, emerging and interdisciplinary work. Every card prints the reasons it was chosen. Citations come from OpenCitations and Crossref and are called citations; similarity is Flipbook's own inference from shared text and is called similarity. The percentage on a card is labelled *Flipbook's estimated relevance scores, not scientific measurements*, because that is what it is. Five sidebar surfaces (**Discover**, **Explore**, **Reading Queue**, **Research Topics**, **Recent Discoveries**) plus a compact **Related** tab in the reader. Nothing runs in the foreground while you read, and notifications are in-app only and off until you turn them on. Details in [`docs/research-discovery.md`](docs/research-discovery.md).
 
+**Deep Research.** *Start Deep Research* on the open paper launches a team of ten agents — paper analysis, semantic discovery, citation network, arXiv, academic databases, archive catalogues, web pages, technical deep-dive, research gaps and verification — and they run at the same time under a scheduler with a real concurrency ceiling, per-host pacing, timeouts and cancellation. Agents submit into one shared, append-only workspace, so the first value wins and a conflicting one is recorded with the agent that proposed it instead of overwriting it. When a subtopic, a named technique or a stated gap has no searched direction, the orchestrator spawns another agent for it. Research continues while a round still adds verified papers and stops on diminishing returns, a round ceiling, a paper ceiling or the time budget — and says which. A paper enters the collection only when an identifier resolves at the source that issues it, or two independent sources agree on it; everything else is listed under *Not included* with the reason. The right-drawer dashboard shows every agent's live task and findings, the counters behind them, and the collection with confidence bands, provenance and the reasons that carried the most weight. Sessions survive closing the panel, navigating away and quitting the app. Details in [`docs/deep-research.md`](docs/deep-research.md).
+
 **PDF Finder.** Select the papers you are missing and let the finder look for open-access copies: it reads each book's DOI, arXiv id, PMID/PMCID, ISBN and title, asks Unpaywall, Semantic Scholar, OpenAlex, Europe PMC, CORE, arXiv, open repositories and the publisher's own landing page in priority order, proves the answer is really a PDF, and adds the file to the book it belongs to — same row, same bookmarks, same reading position. Batch Downloads runs the whole selection with bounded concurrency, per-domain pacing and a per-item failure reason (`No open PDF found`, `Authentication required`, `Rate limited`, …) that survives a restart. It never solves a CAPTCHA, signs in for you or evades a paywall. Details in [`docs/pdf-finder.md`](docs/pdf-finder.md); the discovery architecture is adapted from [ZotFetch](https://github.com/fdossi/zotfetch) (MIT), attributed in [`NOTICE`](NOTICE).
 
 **Folder Links & Live Directory Browsing.** Point Flipbook at any local directory on this Mac (`⌘⇧D`). Flipbook tracks the folder in place using macOS security-scoped bookmarks, resolves real filesystem contents dynamically on demand, and supports unlimited recursive subfolder nesting with responsive breadcrumb navigation and Finder integration.
@@ -119,15 +121,24 @@ One command closes that gap:
 npm run install:app            # pack, ad-hoc sign, smoke test, replace /Applications/FlipBook.app
 npm run install:app -- --dry   # pack and verify only, /Applications untouched
 npm run install:app -- --fast  # reuse an already packed dist/mac-arm64/FlipBook.app
+npm run install:app -- --ensure # build only when the installed app is stale, then open it
+
+npm run install:launcher       # once: a Dock icon that always opens the current build
 ```
 
+`install:launcher` writes a small wrapper app (`/Applications/FlipBook Launcher.app`)
+and adds it to the Dock as **FlipBook**. Every click asks `tools/app-current.js`
+whether the installed bundle still matches the checkout; it opens the app
+unchanged when it does, and runs the pack/verify/install above only when it does
+not. An edit made by any agent therefore reaches the app on the next launch
+instead of waiting for someone to remember `install:app`.
+
 It refuses to install a bundle that does not match the tree: every packed file
-under `main/`, `renderer/` and `preload.js` is compared byte for byte, then the
-bundle is launched against a throwaway profile and must expose a rendered
-Flipbook page before it replaces anything. Signing discovery is off
-(`CSC_IDENTITY_AUTO_DISCOVERY=false`) because the only identity on this machine
-is invalid for the codesigning policy; the bundle is ad-hoc signed instead,
-which is fine locally and not shippable.
+is compared byte for byte, then the bundle is launched against a throwaway
+profile and must expose a rendered Flipbook page before it replaces anything.
+Signing discovery is off (`CSC_IDENTITY_AUTO_DISCOVERY=false`) because the only
+identity on this machine is invalid for the codesigning policy; the bundle is
+ad-hoc signed instead, which is fine locally and not shippable.
 
 **`npm test` will fail on a recent Node.js** with `NODE_MODULE_VERSION` mismatch: `better-sqlite3` is compiled against Electron's ABI, not your system Node's. That is expected, and it's why the real test command is:
 

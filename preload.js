@@ -15,6 +15,59 @@ contextBridge.exposeInMainWorld('flipbook', {
   ping: () => ipcRenderer.invoke('ping'),
   getAppPath: () => ipcRenderer.invoke('getAppPath'),
 
+  // Settings. One namespace, one envelope ({ ok, ...payload }), so the renderer
+  // has a single error shape and never sees a raw rejection from a validation
+  // failure. `onChanged` subscribes to the main process's broadcast: a setting
+  // changed from a menu command must reach every open window, not just the one
+  // that asked.
+  settings: {
+    ready: () => ipcRenderer.invoke('settings:ready'),
+    registry: () => ipcRenderer.invoke('settings:registry'),
+    get: (id) => ipcRenderer.invoke('settings:get', id),
+    getMany: (ids) => ipcRenderer.invoke('settings:getMany', ids),
+    getAll: (filter) => ipcRenderer.invoke('settings:getAll', filter || {}),
+    set: (id, value) => ipcRenderer.invoke('settings:set', id, value),
+    setMany: (patch, options) => ipcRenderer.invoke('settings:setMany', patch, options || {}),
+    reset: (id) => ipcRenderer.invoke('settings:reset', id),
+    resetCategory: (category) => ipcRenderer.invoke('settings:resetCategory', category),
+    resetAll: (options) => ipcRenderer.invoke('settings:resetAll', options || {}),
+    search: (query, options) => ipcRenderer.invoke('settings:search', query, options || {}),
+    profiles: () => ipcRenderer.invoke('settings:profiles'),
+    profile: (id) => ipcRenderer.invoke('settings:profile', id),
+    activateProfile: (id) => ipcRenderer.invoke('settings:activateProfile', id),
+    createProfile: (input) => ipcRenderer.invoke('settings:createProfile', input),
+    duplicateProfile: (id, name) => ipcRenderer.invoke('settings:duplicateProfile', id, name),
+    updateProfile: (id, patch) => ipcRenderer.invoke('settings:updateProfile', id, patch),
+    removeProfile: (id) => ipcRenderer.invoke('settings:removeProfile', id),
+    exportProfile: (id) => ipcRenderer.invoke('settings:exportProfile', id),
+    importProfile: (document) => ipcRenderer.invoke('settings:importProfile', document),
+    history: (options) => ipcRenderer.invoke('settings:history', options || {}),
+    undo: (count) => ipcRenderer.invoke('settings:undo', count),
+    undoBatch: (batchId) => ipcRenderer.invoke('settings:undoBatch', batchId),
+    customisation: () => ipcRenderer.invoke('settings:customisation'),
+    patchCustomisation: (patch) => ipcRenderer.invoke('settings:patchCustomisation', patch),
+    visited: (id) => ipcRenderer.invoke('settings:visited', id),
+    export: () => ipcRenderer.invoke('settings:export'),
+    import: (document, options) => ipcRenderer.invoke('settings:import', document, options || {}),
+    migrateLegacy: (legacy) => ipcRenderer.invoke('settings:migrateLegacy', legacy),
+    onChanged: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('settings:changed', listener);
+      return () => ipcRenderer.removeListener('settings:changed', listener);
+    }
+  },
+
+  // About: the running version and the changelog on disk.
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  changelog: () => ipcRenderer.invoke('app:changelog'),
+
+  // Diagnostics: measured on demand, never polled from here. The panel asks for
+  // one sample while it is visible and stops asking when it closes.
+  diagnostics: {
+    sample: (options) => ipcRenderer.invoke('diagnostics:sample', options || {}),
+    export: (payload) => ipcRenderer.invoke('diagnostics:export', payload || {})
+  },
+
   // library
   listBooks: (opts) => ipcRenderer.invoke('books:list', opts || {}),
   importBooks: () => ipcRenderer.invoke('books:import'),
@@ -47,14 +100,59 @@ contextBridge.exposeInMainWorld('flipbook', {
   lastTrashed: () => ipcRenderer.invoke('library:lastTrashed'),
   revealInFinder: (id) => ipcRenderer.invoke('library:revealInFinder', id),
   downloadOffline: (id) => ipcRenderer.invoke('library:downloadOffline', id),
-  removeOffline: (id) => ipcRenderer.invoke('library:removeOffline', id),
+  // The handler is registered as 'offline:remove' (main/ipc.js); the channel
+  // named here previously was 'library:removeOffline', which nothing answers.
+  removeOffline: (id) => ipcRenderer.invoke('offline:remove', id),
   onLibraryChanged: (handler) => {
     ipcRenderer.on('library:changed', () => handler());
   },
   recentBooks: () => ipcRenderer.invoke('books:recent'),
+
+  // Library Explorer. Every call goes to main/explorer/, which owns the
+  // indexing service, the query surface and the organize service. The renderer
+  // never composes SQL and never touches a file.
+  explorer: {
+    status: () => ipcRenderer.invoke('explorer:status'),
+    index: (opts) => ipcRenderer.invoke('explorer:index:run', opts || {}),
+    cancelIndex: () => ipcRenderer.invoke('explorer:index:cancel'),
+    snapshot: (params) => ipcRenderer.invoke('explorer:snapshot', params || {}),
+    facets: (params) => ipcRenderer.invoke('explorer:facets', params || {}),
+    timeline: (params) => ipcRenderer.invoke('explorer:timeline', params || {}),
+    stats: (params) => ipcRenderer.invoke('explorer:stats', params || {}),
+    folders: (params) => ipcRenderer.invoke('explorer:folders', params || {}),
+    categories: (params) => ipcRenderer.invoke('explorer:categories', params || {}),
+    graph: (params) => ipcRenderer.invoke('explorer:graph', params || {}),
+    duplicates: (params) => ipcRenderer.invoke('explorer:duplicates', params || {}),
+    move: (params) => ipcRenderer.invoke('explorer:organize:move', params || {}),
+    moveToDirectory: (params) => ipcRenderer.invoke('explorer:organize:moveToDirectory', params || {}),
+    rename: (params) => ipcRenderer.invoke('explorer:organize:rename', params || {}),
+    renameFile: (params) => ipcRenderer.invoke('explorer:organize:renameFile', params || {}),
+    batch: (params) => ipcRenderer.invoke('explorer:organize:batch', params || {}),
+    trash: (params) => ipcRenderer.invoke('explorer:organize:trash', params || {}),
+    restore: (params) => ipcRenderer.invoke('explorer:organize:restore', params || {}),
+    trashList: () => ipcRenderer.invoke('explorer:trash:list'),
+    collections: {
+      list: () => ipcRenderer.invoke('explorer:collections:list'),
+      create: (params) => ipcRenderer.invoke('explorer:collections:create', params || {}),
+      update: (id, patch) => ipcRenderer.invoke('explorer:collections:update', id, patch || {}),
+      remove: (id) => ipcRenderer.invoke('explorer:collections:delete', id),
+      resolve: (id) => ipcRenderer.invoke('explorer:collections:resolve', id)
+    },
+    open: (id) => ipcRenderer.invoke('explorer:open', id),
+    reveal: (id) => ipcRenderer.invoke('explorer:reveal', id),
+    // main -> renderer: a scan reports its progress between files rather than
+    // after a tree, so a large library shows movement instead of a frozen bar.
+    onIndexProgress: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('explorer:index:progress', listener);
+      return () => ipcRenderer.removeListener('explorer:index:progress', listener);
+    }
+  },
   listFolders: () => ipcRenderer.invoke('folders:list'),
   updateBook: (id, patch) => ipcRenderer.invoke('books:update', id, patch),
   toggleFavorite: (id) => ipcRenderer.invoke('books:toggleFavorite', id),
+  setBookShelf: (id, shelf) => ipcRenderer.invoke('books:shelf', { id, shelf: shelf == null ? null : shelf }),
+  libraryShelf: (shelf, opts) => ipcRenderer.invoke('library:shelf', shelf, opts || {}),
   createFolder: (name) => ipcRenderer.invoke('folders:create', name),
   renameFolder: (id, name) => ipcRenderer.invoke('folders:rename', id, name),
   deleteFolder: (id) => ipcRenderer.invoke('folders:delete', id),
@@ -139,11 +237,26 @@ contextBridge.exposeInMainWorld('flipbook', {
     },
     sources: () => ipcRenderer.invoke('discovery:sources'),
     setSourceKey: (sourceId, key) => ipcRenderer.invoke('discovery:sources:set-key', { sourceId, key }),
+    testSourceConnection: (sourceId) => ipcRenderer.invoke('discovery:sources:test-connection', { sourceId }),
+    resetSource: (sourceId) => ipcRenderer.invoke('discovery:sources:reset', { sourceId }),
+    setSourceEnabled: (sourceId, enabled) => ipcRenderer.invoke('discovery:sources:set-enabled', { sourceId, enabled }),
+    sourceRateLimits: () => ipcRenderer.invoke('discovery:sources:rate-limits'),
 
     // The reader panel: returns a cached payload immediately, refreshes behind.
     onDocumentOpen: (params) => ipcRenderer.invoke('discovery:on-open', params || {}),
     related: (params) => ipcRenderer.invoke('discovery:related', params || {}),
     run: (params) => ipcRenderer.invoke('discovery:discover', params || {}),
+
+    // AI Research Discovery panel. `panel` restores the profile and the last
+    // session without a network call; `runPanel` performs a real run and writes a
+    // session row; `cancelPanel` aborts the run in flight.
+    panel: (params) => ipcRenderer.invoke('discovery:panel', params || {}),
+    runPanel: (params) => ipcRenderer.invoke('discovery:panel:run', params || {}),
+    cancelPanel: (params) => ipcRenderer.invoke('discovery:panel:cancel', params || {}),
+    profileFor: (params) => ipcRenderer.invoke('discovery:profile', params || {}),
+    insights: (params) => ipcRenderer.invoke('discovery:insights', params || {}),
+    importPaper: (params) => ipcRenderer.invoke('discovery:import', params || {}),
+
     search: (params) => ipcRenderer.invoke('discovery:search', params || {}),
     recent: (params) => ipcRenderer.invoke('discovery:recent', params || {}),
     gaps: (params) => ipcRenderer.invoke('discovery:gaps', params || {}),
@@ -178,7 +291,14 @@ contextBridge.exposeInMainWorld('flipbook', {
 
     analyst: {
       ask: (params) => ipcRenderer.invoke('discovery:analyst:ask', params || {}),
-      compare: (params) => ipcRenderer.invoke('discovery:analyst:compare', params || {})
+      compare: (params) => ipcRenderer.invoke('discovery:analyst:compare', params || {}),
+      action: (params) => ipcRenderer.invoke('discovery:analyst:action', params || {})
+    },
+
+    activity: {
+      clear: () => ipcRenderer.invoke('discovery:activity:clear'),
+      list: (params) => ipcRenderer.invoke('discovery:activity:list', params || {}),
+      delete: (params) => ipcRenderer.invoke('discovery:activity:delete', params || {})
     },
 
     paper: (canonicalKey) => ipcRenderer.invoke('discovery:paper:get', { canonicalKey }),
@@ -195,6 +315,26 @@ contextBridge.exposeInMainWorld('flipbook', {
       ipcRenderer.on('research:discovery-done', listener);
       return () => ipcRenderer.removeListener('research:discovery-done', listener);
     },
+    onPanelStart: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('research:panel-start', listener);
+      return () => ipcRenderer.removeListener('research:panel-start', listener);
+    },
+    onPanelDone: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('research:panel-done', listener);
+      return () => ipcRenderer.removeListener('research:panel-done', listener);
+    },
+    onPanelCancelled: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('research:panel-cancelled', listener);
+      return () => ipcRenderer.removeListener('research:panel-cancelled', listener);
+    },
+    onImported: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('research:imported', listener);
+      return () => ipcRenderer.removeListener('research:imported', listener);
+    },
     onNotification: (handler) => {
       const listener = (_e, payload) => handler(payload);
       ipcRenderer.on('research:notification', listener);
@@ -204,6 +344,68 @@ contextBridge.exposeInMainWorld('flipbook', {
       const listener = (_e, payload) => handler(payload);
       ipcRenderer.on('research:settings', listener);
       return () => ipcRenderer.removeListener('research:settings', listener);
+    }
+  },
+
+  // Knowledge Evolution. Reads one graph built from the library and the
+  // catalogue, plus its history, clusters, gap analysis, pathways and profile.
+  // Every call is resolved in the main process from its own data: the renderer
+  // sends identifiers, never a graph or a stored claim.
+  knowledge: {
+    status: () => ipcRenderer.invoke('knowledge:status'),
+    map: (params) => ipcRenderer.invoke('knowledge:map', params || {}),
+    node: (id) => ipcRenderer.invoke('knowledge:node', { id }),
+    search: (query, limit) => ipcRenderer.invoke('knowledge:search', { query, limit }),
+    refresh: (params) => ipcRenderer.invoke('knowledge:refresh', params || {}),
+
+    timeline: (params) => ipcRenderer.invoke('knowledge:timeline', params || {}),
+    timelinePoint: (params) => ipcRenderer.invoke('knowledge:timeline:point', params || {}),
+    timelineDelta: (params) => ipcRenderer.invoke('knowledge:timeline:delta', params || {}),
+    snapshots: (params) => ipcRenderer.invoke('knowledge:snapshots', params || {}),
+
+    clusters: (params) => ipcRenderer.invoke('knowledge:clusters', params || {}),
+    clusterInspect: (params) => ipcRenderer.invoke('knowledge:cluster:inspect', params || {}),
+    clusterEdit: (params) => ipcRenderer.invoke('knowledge:cluster:edit', params || {}),
+
+    gaps: (params) => ipcRenderer.invoke('knowledge:gaps', params || {}),
+
+    pathway: (params) => ipcRenderer.invoke('knowledge:pathway', params || {}),
+    pathwayList: (params) => ipcRenderer.invoke('knowledge:pathway:list', params || {}),
+    pathwayGet: (params) => ipcRenderer.invoke('knowledge:pathway:get', params || {}),
+    pathwayRemove: (params) => ipcRenderer.invoke('knowledge:pathway:remove', params || {}),
+
+    identity: () => ipcRenderer.invoke('knowledge:identity'),
+    identityEdit: (params) => ipcRenderer.invoke('knowledge:identity:edit', params || {}),
+    identityClear: (params) => ipcRenderer.invoke('knowledge:identity:clear', params || {}),
+    identityReset: () => ipcRenderer.invoke('knowledge:identity:reset'),
+
+    discover: (params) => ipcRenderer.invoke('knowledge:discover', params || {}),
+    evolution: (params) => ipcRenderer.invoke('knowledge:evolution', params || {}),
+    openExternal: (url) => ipcRenderer.invoke('knowledge:open-external', url)
+  },
+
+  // Autonomous deep research agents.
+  //
+  // A session is started by document id and controlled by session id. The
+  // renderer never sends a paper back to be stored, and it never sees a
+  // provider, a key or a source client — only agent state, counters and the
+  // verified collection.
+  agents: {
+    status: () => ipcRenderer.invoke('agents:status'),
+    start: (params) => ipcRenderer.invoke('agents:start', params || {}),
+    session: (sessionId) => ipcRenderer.invoke('agents:session', sessionId),
+    sessions: (params) => ipcRenderer.invoke('agents:sessions', params || {}),
+    inspect: (params) => ipcRenderer.invoke('agents:inspect', params || {}),
+    pause: (sessionId) => ipcRenderer.invoke('agents:pause', sessionId),
+    resume: (sessionId) => ipcRenderer.invoke('agents:resume', sessionId),
+    cancel: (sessionId) => ipcRenderer.invoke('agents:cancel', sessionId),
+    cancelAgent: (sessionId, agentId) => ipcRenderer.invoke('agents:cancel-agent', { sessionId, agentId }),
+    retryAgent: (sessionId, agentId) => ipcRenderer.invoke('agents:retry-agent', { sessionId, agentId }),
+    remove: (sessionId) => ipcRenderer.invoke('agents:remove', sessionId),
+    onEvent: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('agents:event', listener);
+      return () => ipcRenderer.removeListener('agents:event', listener);
     }
   },
 
@@ -397,6 +599,39 @@ contextBridge.exposeInMainWorld('flipbook', {
     books: (tagIdOrName, opts) => ipcRenderer.invoke('tags:books', tagIdOrName, opts || {})
   },
 
+  // Feature 3: text detection, selection, geometry and search.
+  //
+  // Every call answers with the same envelope the assistant uses, so the reader
+  // can tell "this page is a scan and OCR is unavailable" apart from "the engine
+  // failed". Progress (indexing, OCR) arrives on 'text:progress'.
+  text: {
+    open: (bookId) => ipcRenderer.invoke('text:open', bookId),
+    close: (bookId) => ipcRenderer.invoke('text:close', bookId),
+    page: (bookId, n, opts) => ipcRenderer.invoke('text:page', bookId, n, opts || {}),
+    prefetch: (bookId, pages, opts) => ipcRenderer.invoke('text:prefetch', bookId, pages, opts || {}),
+    analyze: (bookId, opts) => ipcRenderer.invoke('text:analyze', bookId, opts || {}),
+    summary: (bookId) => ipcRenderer.invoke('text:summary', bookId),
+    select: (bookId, payload) => ipcRenderer.invoke('text:select', bookId, payload || {}),
+    selectAt: (bookId, payload) => ipcRenderer.invoke('text:selectAt', bookId, payload || {}),
+    selectUnit: (bookId, payload) => ipcRenderer.invoke('text:selectUnit', bookId, payload || {}),
+    quote: (bookId, payload) => ipcRenderer.invoke('text:quote', bookId, payload || {}),
+    context: (bookId, payload) => ipcRenderer.invoke('text:context', bookId, payload || {}),
+    search: (bookId, query, opts) => ipcRenderer.invoke('text:search', bookId, query, opts || {}),
+    indexPages: (bookId, pages, opts) => ipcRenderer.invoke('text:indexPages', bookId, pages, opts || {}),
+    buildIndex: (bookId) => ipcRenderer.invoke('text:buildIndex', bookId),
+    indexState: (bookId) => ipcRenderer.invoke('text:indexState', bookId),
+    ocrStatus: () => ipcRenderer.invoke('text:ocrStatus'),
+    cancel: (bookId) => ipcRenderer.invoke('text:cancel', bookId),
+    setQuality: (name) => ipcRenderer.invoke('text:setQuality', name),
+    stats: () => ipcRenderer.invoke('text:stats'),
+    clearCache: (bookId) => ipcRenderer.invoke('text:clearCache', bookId),
+    onProgress: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('text:progress', listener);
+      return () => ipcRenderer.removeListener('text:progress', listener);
+    }
+  },
+
   // ai agent organization workflow
   ai: {
     detectAgents: () => ipcRenderer.invoke('ai:detectAgents'),
@@ -563,7 +798,149 @@ contextBridge.exposeInMainWorld('flipbook', {
     getForPage: (bookId, page) => ipcRenderer.invoke('bookmarks:getForPage', bookId, page)
   },
   listNotes: (bookId) => ipcRenderer.invoke('notes:list', bookId),
+
+  // Journals. A journal is a document type: `open` returns the same
+  // { book, journal } handle shape books:open returns, so a journal tab rides
+  // the existing document registry, pane and page-turn engine.
+  journal: {
+    list: (options) => ipcRenderer.invoke('journal:list', options || {}),
+    stats: () => ipcRenderer.invoke('journal:stats'),
+    get: (id) => ipcRenderer.invoke('journal:get', id),
+    open: (id) => ipcRenderer.invoke('journal:open', id),
+    create: (patch) => ipcRenderer.invoke('journal:create', patch || {}),
+    welcome: () => ipcRenderer.invoke('journal:welcome'),
+    update: (id, patch) => ipcRenderer.invoke('journal:update', id, patch || {}),
+    updatePage: (id, page, patch) => ipcRenderer.invoke('journal:updatePage', id, page, patch || {}),
+    rename: (id, title) => ipcRenderer.invoke('journal:rename', id, title),
+    duplicate: (id, patch) => ipcRenderer.invoke('journal:duplicate', id, patch || {}),
+    remove: (id) => ipcRenderer.invoke('journal:remove', id),
+    markOpened: (id, page) => ipcRenderer.invoke('journal:markOpened', id, page),
+    recentPage: (id, page) => ipcRenderer.invoke('journal:recentPage', id, page),
+    bookmark: {
+      set: (id, page, label) => ipcRenderer.invoke('journal:bookmark:set', id, page, label),
+      remove: (id, page) => ipcRenderer.invoke('journal:bookmark:remove', id, page),
+      toggle: (id, page, label) => ipcRenderer.invoke('journal:bookmark:toggle', id, page, label)
+    },
+    search: (id, query, options) => ipcRenderer.invoke('journal:search', id, query, options || {}),
+    toc: (id) => ipcRenderer.invoke('journal:toc', id),
+    onChanged: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('journal:changed', listener);
+      return () => ipcRenderer.removeListener('journal:changed', listener);
+    }
+  },
   addNote: (bookId, page, content) => ipcRenderer.invoke('notes:add', bookId, page, content),
+
+  // Paper textures. The renderer asks for appearances and sends references;
+  // it never learns a file path or a download URL, and every mutation answers
+  // with the appearance that resulted, so a panel never has to guess what the
+  // page now wears.
+  paper: {
+    overview: () => ipcRenderer.invoke('paper:overview'),
+    builtins: (request) => ipcRenderer.invoke('paper:builtins', request || {}),
+    textures: (request) => ipcRenderer.invoke('paper:textures', request || {}),
+    appearance: (request) => ipcRenderer.invoke('paper:appearance:get', request || {}),
+    apply: (request) => ipcRenderer.invoke('paper:appearance:apply', request || {}),
+    customize: (request) => ipcRenderer.invoke('paper:appearance:customize', request || {}),
+    clear: (request) => ipcRenderer.invoke('paper:appearance:clear', request || {}),
+    journal: (request) => ipcRenderer.invoke('paper:journal', typeof request === 'object' && request ? request : { bookId: request }),
+    preview: (request) => ipcRenderer.invoke('paper:preview', request || {}),
+    sources: () => ipcRenderer.invoke('paper:sources'),
+    search: (request) => ipcRenderer.invoke('paper:search', request || {}),
+    download: (item) => ipcRenderer.invoke('paper:download', { item }),
+    import: () => ipcRenderer.invoke('paper:import'),
+    importPaths: (paths) => ipcRenderer.invoke('paper:importPaths', { paths }),
+    favorite: (id, favorite) => ipcRenderer.invoke('paper:favorite', { id, favorite }),
+    remove: (id) => ipcRenderer.invoke('paper:delete', { id }),
+    reveal: (id) => ipcRenderer.invoke('paper:reveal', { id }),
+    openLicense: (url) => ipcRenderer.invoke('paper:license:open', { url }),
+    syncStatus: () => ipcRenderer.invoke('paper:sync:status'),
+    chooseSyncFolder: () => ipcRenderer.invoke('paper:sync:choose'),
+    clearSyncFolder: () => ipcRenderer.invoke('paper:sync:folder', { folder: null }),
+    runSync: (direction) => ipcRenderer.invoke('paper:sync:run', { direction }),
+    keyStatus: () => ipcRenderer.invoke('paper:key:status'),
+    setKey: (key) => ipcRenderer.invoke('paper:key:set', { key }),
+    removeKey: () => ipcRenderer.invoke('paper:key:remove'),
+    onChanged: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('paper:changed', listener);
+      return () => ipcRenderer.removeListener('paper:changed', listener);
+    },
+    onLibraryChanged: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('paper:library', listener);
+      return () => ipcRenderer.removeListener('paper:library', listener);
+    },
+    onSync: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('paper:sync', listener);
+      return () => ipcRenderer.removeListener('paper:sync', listener);
+    }
+  },
+  // Discovery hub: search across arXiv and Anna's Archive, an embedded web
+  // browser, the assistant and the parallel download queue. The renderer sends
+  // addresses and card identities only; main resolves URLs, files and jobs.
+  discoveryHub: {
+    overview: () => ipcRenderer.invoke('discoveryHub:overview'),
+    search: (params) => ipcRenderer.invoke('discoveryHub:search', params || {}),
+    cancelSearch: (id) => ipcRenderer.invoke('discoveryHub:search:cancel', id),
+    suggestions: (q) => ipcRenderer.invoke('discoveryHub:search:suggestions', q),
+    history: () => ipcRenderer.invoke('discoveryHub:search:history'),
+    clearHistory: () => ipcRenderer.invoke('discoveryHub:search:history:clear'),
+    deleteHistory: (id) => ipcRenderer.invoke('discoveryHub:search:history:delete', id),
+    savedSearches: () => ipcRenderer.invoke('discoveryHub:search:saved'),
+    saveSearch: (entry) => ipcRenderer.invoke('discoveryHub:search:saved:save', entry || {}),
+    deleteSavedSearch: (id) => ipcRenderer.invoke('discoveryHub:search:saved:delete', id),
+    papers: (params) => ipcRenderer.invoke('discoveryHub:papers', params || {}),
+    books: (params) => ipcRenderer.invoke('discoveryHub:books', params || {}),
+    read: (url) => ipcRenderer.invoke('discoveryHub:read', url),
+    assistantStatus: () => ipcRenderer.invoke('discoveryHub:assistant:status'),
+    ask: (params) => ipcRenderer.invoke('discoveryHub:assistant:ask', params || {}),
+    cancelAsk: (id) => ipcRenderer.invoke('discoveryHub:assistant:cancel', id),
+    download: (items) => ipcRenderer.invoke('discoveryHub:download', { items: items || [] }),
+    downloads: () => ipcRenderer.invoke('discoveryHub:downloads'),
+    cancelDownload: (id) => ipcRenderer.invoke('discoveryHub:download:cancel', id),
+    cancelAllDownloads: () => ipcRenderer.invoke('discoveryHub:download:cancelAll'),
+    retryDownloads: () => ipcRenderer.invoke('discoveryHub:download:retry'),
+    clearDownloads: () => ipcRenderer.invoke('discoveryHub:download:clear'),
+    pauseDownloads: () => ipcRenderer.invoke('discoveryHub:download:pause'),
+    resumeDownloads: () => ipcRenderer.invoke('discoveryHub:download:resume'),
+    setConcurrency: (n) => ipcRenderer.invoke('discoveryHub:download:concurrency', n),
+    updateSettings: (patch) => ipcRenderer.invoke('discoveryHub:settings:update', patch || {}),
+    browse: {
+      state: () => ipcRenderer.invoke('discoveryHub:browse:state'),
+      navigate: (url) => ipcRenderer.invoke('discoveryHub:browse:navigate', url),
+      bounds: (rect) => ipcRenderer.invoke('discoveryHub:browse:bounds', rect || {}),
+      show: () => ipcRenderer.invoke('discoveryHub:browse:show'),
+      hide: () => ipcRenderer.invoke('discoveryHub:browse:hide'),
+      back: () => ipcRenderer.invoke('discoveryHub:browse:back'),
+      forward: () => ipcRenderer.invoke('discoveryHub:browse:forward'),
+      reload: () => ipcRenderer.invoke('discoveryHub:browse:reload'),
+      stop: () => ipcRenderer.invoke('discoveryHub:browse:stop'),
+      capture: () => ipcRenderer.invoke('discoveryHub:browse:capture'),
+      close: () => ipcRenderer.invoke('discoveryHub:browse:close')
+    },
+    onDownloads: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('discovery:downloads', listener);
+      return () => ipcRenderer.removeListener('discovery:downloads', listener);
+    },
+    onBrowse: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('discovery:browse', listener);
+      return () => ipcRenderer.removeListener('discovery:browse', listener);
+    },
+    onAssistant: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('discovery:assistant', listener);
+      return () => ipcRenderer.removeListener('discovery:assistant', listener);
+    },
+    onSearchProgress: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('discovery:search:progress', listener);
+      return () => ipcRenderer.removeListener('discovery:search:progress', listener);
+    }
+  },
   removeNote: (id) => ipcRenderer.invoke('notes:remove', id),
   notes: {
     list: (bookId) => ipcRenderer.invoke('notes:list', bookId),
@@ -601,7 +978,18 @@ contextBridge.exposeInMainWorld('flipbook', {
 
   annotations: {
     load: (bookId) => ipcRenderer.invoke('annotations:load', bookId),
-    save: (bookId, list) => ipcRenderer.invoke('annotations:save', bookId, list)
+    save: (bookId, list) => ipcRenderer.invoke('annotations:save', bookId, list),
+    loadLayers: (bookId) => ipcRenderer.invoke('annotations:loadLayers', bookId),
+    saveLayers: (bookId, state) => ipcRenderer.invoke('annotations:saveLayers', bookId, state),
+    removeAll: (bookId) => ipcRenderer.invoke('annotations:removeAll', bookId),
+    exportPdf: (bookId, list) => ipcRenderer.invoke('annotations:exportPdf', bookId, list)
+  },
+
+  // Text highlights: their own sidecar so drawing tools never touch them.
+  highlights: {
+    load: (bookId) => ipcRenderer.invoke('highlights:load', bookId),
+    save: (bookId, list) => ipcRenderer.invoke('highlights:save', bookId, list),
+    exportPdf: (bookId, list) => ipcRenderer.invoke('highlights:exportPdf', bookId, list)
   },
 
   editor: {
@@ -674,7 +1062,13 @@ contextBridge.exposeInMainWorld('flipbook', {
     items: (id) => ipcRenderer.invoke('collections:items', id),
     addItem: (id, item) => ipcRenderer.invoke('collections:addItem', id, item),
     removeItem: (itemId) => ipcRenderer.invoke('collections:removeItem', itemId),
-    forBook: (bookId) => ipcRenderer.invoke('collections:forBook', bookId)
+    forBook: (bookId) => ipcRenderer.invoke('collections:forBook', bookId),
+    moveItem: (itemId, targetCollectionId) => ipcRenderer.invoke('collections:moveItem', itemId, targetCollectionId),
+    search: (id, query) => ipcRenderer.invoke('collections:search', id, query),
+    exportMetadata: (id, format) => ipcRenderer.invoke('collections:export', id, format),
+    folders: () => ipcRenderer.invoke('collections:folders'),
+    createFolder: (name) => ipcRenderer.invoke('collections:createFolder', name),
+    setFolder: (collectionId, folderId) => ipcRenderer.invoke('collections:setFolder', collectionId, folderId)
   },
   links: {
     list: (bookId) => ipcRenderer.invoke('links:list', bookId),
@@ -723,11 +1117,229 @@ contextBridge.exposeInMainWorld('flipbook', {
       return () => ipcRenderer.removeListener('ai:multi', listener);
     }
   },
+  /**
+   * The knowledge graph.
+   *
+   * Every call returns `{ ok, ... }`; a failure is data, not a rejected promise,
+   * so a graph surface can paint an honest error instead of an empty canvas. The
+   * snapshot is filtered and bounded in the main process — the renderer never
+   * receives the whole stored graph and then has to throw most of it away.
+   */
+  graph: {
+    snapshot: (params) => ipcRenderer.invoke('graph:snapshot', params || {}),
+    expand: (params) => ipcRenderer.invoke('graph:expand', params || {}),
+    inspect: (nodeId) => ipcRenderer.invoke('graph:inspect', nodeId),
+    search: (params) => ipcRenderer.invoke('graph:search', params || {}),
+    link: (payload) => ipcRenderer.invoke('graph:link', payload || {}),
+    suggest: (payload) => ipcRenderer.invoke('graph:suggest', payload || {}),
+    confirm: (edgeId) => ipcRenderer.invoke('graph:confirm', edgeId),
+    unlink: (edgeId) => ipcRenderer.invoke('graph:unlink', edgeId),
+    pin: (params) => ipcRenderer.invoke('graph:pin', params || {}),
+    state: () => ipcRenderer.invoke('graph:state:get'),
+    saveState: (patch) => ipcRenderer.invoke('graph:state:set', patch || {}),
+    layout: () => ipcRenderer.invoke('graph:layout:get'),
+    saveLayout: (entries) => ipcRenderer.invoke('graph:layout:set', entries || []),
+    clusters: (params) => ipcRenderer.invoke('graph:clusters', params || {}),
+    stats: () => ipcRenderer.invoke('graph:stats'),
+    rebuild: (params) => ipcRenderer.invoke('graph:rebuild', params || {}),
+    vocabulary: () => ipcRenderer.invoke('graph:vocabulary'),
+    onChange: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('graph:changed', listener);
+      return () => ipcRenderer.removeListener('graph:changed', listener);
+    }
+  },
+
+  // Personal Knowledge Intelligence. Read-only analytics plus the quiz that
+  // writes its own intelligence_* rows.
+  intelligence: {
+    snapshot: (options) => ipcRenderer.invoke('intelligence:snapshot', options || {}),
+    timeline: (options) => ipcRenderer.invoke('intelligence:timeline', options || {}),
+    topics: (options) => ipcRenderer.invoke('intelligence:topics', options || {}),
+    insights: (options) => ipcRenderer.invoke('intelligence:insights', options || {}),
+    recommendations: (options) => ipcRenderer.invoke('intelligence:recommendations', options || {}),
+    day: (day) => ipcRenderer.invoke('intelligence:day', day),
+    graphSummary: (options) => ipcRenderer.invoke('intelligence:graphSummary', options || {}),
+    invalidate: () => ipcRenderer.invoke('intelligence:invalidate'),
+    stats: () => ipcRenderer.invoke('intelligence:stats'),
+    quizOptions: () => ipcRenderer.invoke('intelligence:quiz:options'),
+    quizCreate: (options) => ipcRenderer.invoke('intelligence:quiz:create', options || {}),
+    quizNext: (sessionId) => ipcRenderer.invoke('intelligence:quiz:next', sessionId),
+    quizAnswer: (payload) => ipcRenderer.invoke('intelligence:quiz:answer', payload || {}),
+    quizSession: (sessionId) => ipcRenderer.invoke('intelligence:quiz:session', sessionId),
+    quizHistory: (options) => ipcRenderer.invoke('intelligence:quiz:history', options || {}),
+    export: (options) => ipcRenderer.invoke('intelligence:export', options || {})
+  },
+
   // main -> renderer notification that the window entered/left full screen
   onFullScreen: (handler) => {
     ipcRenderer.on('window:fullscreen', (_e, isFull) => handler(!!isFull));
   },
   windowControl: (action) => ipcRenderer.invoke('window:control', action),
+
+  // --- reading intelligence ---
+  // One namespace for real reading activity: sessions, page dwell, durable
+  // progress, annotations observed while reading, goals and milestones. The
+  // dashboard and any other feature read from here instead of the tables.
+  reading: {
+    startSession: (payload) => ipcRenderer.invoke('reading:startSession', payload || {}),
+    beat: (payload) => ipcRenderer.invoke('reading:beat', payload || {}),
+    page: (payload) => ipcRenderer.invoke('reading:page', payload || {}),
+    endSession: (payload) => ipcRenderer.invoke('reading:endSession', payload || {}),
+    closeAll: (reason) => ipcRenderer.invoke('reading:closeAll', reason),
+    recover: () => ipcRenderer.invoke('reading:recover'),
+    annotation: (payload) => ipcRenderer.invoke('reading:annotation', payload || {}),
+    syncAnnotations: (payload) => ipcRenderer.invoke('reading:syncAnnotations', payload || {}),
+    summary: (bookId) => ipcRenderer.invoke('reading:summary', bookId),
+    documentState: (bookId) => ipcRenderer.invoke('reading:document:state', bookId),
+    documents: (opts) => ipcRenderer.invoke('reading:documents', opts || {}),
+    setProgress: (payload) => ipcRenderer.invoke('reading:setProgress', payload || {}),
+    sessions: (opts) => ipcRenderer.invoke('reading:sessions', opts || {}),
+    daily: (opts) => ipcRenderer.invoke('reading:daily', opts || {}),
+    timeline: (opts) => ipcRenderer.invoke('reading:timeline', opts || {}),
+    stats: (opts) => ipcRenderer.invoke('reading:stats', opts || {}),
+    pages: (bookId, opts) => ipcRenderer.invoke('reading:pages', bookId, opts || {}),
+    highlights: (opts) => ipcRenderer.invoke('reading:highlights', opts || {}),
+    goals: {
+      list: () => ipcRenderer.invoke('reading:goals:list'),
+      all: () => ipcRenderer.invoke('reading:goals'),
+      save: (payload) => ipcRenderer.invoke('reading:goals:save', payload || {}),
+      remove: (id) => ipcRenderer.invoke('reading:goals:delete', id)
+    },
+    milestones: (opts) => ipcRenderer.invoke('reading:milestones', opts || {}),
+    checkMilestones: () => ipcRenderer.invoke('reading:milestones:check'),
+    settings: {
+      get: () => ipcRenderer.invoke('reading:settings:get'),
+      update: (patch) => ipcRenderer.invoke('reading:settings:update', patch || {})
+    },
+    prune: (opts) => ipcRenderer.invoke('reading:prune', opts || {}),
+    diagnostics: (bookId) => ipcRenderer.invoke('reading:diagnostics', bookId),
+    onChanged: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('reading:changed', listener);
+      return () => ipcRenderer.removeListener('reading:changed', listener);
+    },
+    onSettings: (handler) => {
+      const listener = (_e, settings) => handler(settings);
+      ipcRenderer.on('reading:settings', listener);
+      return () => ipcRenderer.removeListener('reading:settings', listener);
+    }
+  },
+
+  // Research Librarian. Background classification, metadata, relationships and
+  // recommendations. Every mutation is a review action on a proposal the main
+  // process already holds; the renderer never submits a classification to be
+  // stored. Long work is observed through `onProgress` and `onBook`.
+  librarian: {
+    status: () => ipcRenderer.invoke('librarian:status'),
+    overview: () => ipcRenderer.invoke('librarian:overview'),
+    getSettings: () => ipcRenderer.invoke('librarian:settings:get'),
+    updateSettings: (patch) => ipcRenderer.invoke('librarian:settings:update', patch || {}),
+    providers: () => ipcRenderer.invoke('librarian:providers'),
+    books: (options) => ipcRenderer.invoke('librarian:books:list', options || {}),
+    book: (bookId) => ipcRenderer.invoke('librarian:books:get', bookId),
+    analyze: (bookId, options) => ipcRenderer.invoke('librarian:books:analyze', bookId, options || {}),
+    analyzeAll: (options) => ipcRenderer.invoke('librarian:books:analyze-all', options || {}),
+    cancel: (bookId) => ipcRenderer.invoke('librarian:books:cancel', bookId),
+    cancelAll: () => ipcRenderer.invoke('librarian:books:cancel-all'),
+    decisions: (options) => ipcRenderer.invoke('librarian:decisions:list', options || {}),
+    decide: (payload) => ipcRenderer.invoke('librarian:decisions:decide', payload || {}),
+    reclassify: (bookId, patch) => ipcRenderer.invoke('librarian:books:reclassify', bookId, patch || {}),
+    mergeCategories: (payload) => ipcRenderer.invoke('librarian:categories:merge', payload || {}),
+    edges: (options) => ipcRenderer.invoke('librarian:edges:list', options || {}),
+    decideEdge: (payload) => ipcRenderer.invoke('librarian:edges:decide', payload || {}),
+    createEdge: (payload) => ipcRenderer.invoke('librarian:edges:create', payload || {}),
+    graphAround: (options) => ipcRenderer.invoke('librarian:graph:around', options || {}),
+    graphPending: (options) => ipcRenderer.invoke('librarian:graph:pending', options || {}),
+    projectGraph: (options) => ipcRenderer.invoke('librarian:graph:project', options || {}),
+    recommendations: (options) => ipcRenderer.invoke('librarian:recommendations:list', options || {}),
+    setRecommendationStatus: (payload) => ipcRenderer.invoke('librarian:recommendations:status', payload || {}),
+    interests: () => ipcRenderer.invoke('librarian:interests:list'),
+    recomputeInterests: (options) => ipcRenderer.invoke('librarian:interests:recompute', options || {}),
+    usage: (options) => ipcRenderer.invoke('librarian:usage', options || {}),
+    events: (options) => ipcRenderer.invoke('librarian:events', options || {}),
+    disclosure: () => ipcRenderer.invoke('librarian:disclosure'),
+    onBook: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:book', listener);
+      return () => ipcRenderer.removeListener('librarian:book', listener);
+    },
+    onProgress: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:progress', listener);
+      return () => ipcRenderer.removeListener('librarian:progress', listener);
+    },
+    onQueue: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:queue', listener);
+      return () => ipcRenderer.removeListener('librarian:queue', listener);
+    },
+    onSettings: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:settings', listener);
+      return () => ipcRenderer.removeListener('librarian:settings', listener);
+    },
+    onEdge: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:edge', listener);
+      return () => ipcRenderer.removeListener('librarian:edge', listener);
+    },
+    onInterests: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:interests', listener);
+      return () => ipcRenderer.removeListener('librarian:interests', listener);
+    },
+    onRecommendations: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('librarian:recommendations', listener);
+      return () => ipcRenderer.removeListener('librarian:recommendations', listener);
+    }
+  },
+
+  // Research Ingest. `start` returns a session id immediately and progress
+  // arrives on `onEvent`; every read below is resolved in the main process from
+  // its own data, so a payload the renderer invented cannot become a library
+  // row. The channel names are the ones `main/ingest/contracts.js` declares.
+  ingest: {
+    status: () => ipcRenderer.invoke('ingest:status'),
+    getSettings: () => ipcRenderer.invoke('ingest:settings:get'),
+    updateSettings: (patch) => ipcRenderer.invoke('ingest:settings:update', patch),
+    describeSettings: () => ipcRenderer.invoke('ingest:settings:describe'),
+    start: (request) => ipcRenderer.invoke('ingest:start', request),
+    cancel: (sessionId) => ipcRenderer.invoke('ingest:cancel', sessionId),
+    pause: (sessionId) => ipcRenderer.invoke('ingest:pause', sessionId),
+    resume: (sessionId) => ipcRenderer.invoke('ingest:resume', sessionId),
+    retry: (sessionId) => ipcRenderer.invoke('ingest:retry', sessionId),
+    session: (sessionId) => ipcRenderer.invoke('ingest:session', sessionId),
+    sessions: () => ipcRenderer.invoke('ingest:sessions'),
+    documents: (sessionId) => ipcRenderer.invoke('ingest:documents', sessionId),
+    document: (documentId) => ipcRenderer.invoke('ingest:document', documentId),
+    // `ingest:collections`, `ingest:destination`, `ingest:reading-order:recompute`
+    // and `ingest:progress` are declared in `main/ingest/contracts.js` but the
+    // bridge never registers them, so they are not exposed here: an exposed
+    // channel with no handler rejects at runtime instead of returning a value.
+    order: (sessionId) => ipcRenderer.invoke('ingest:reading-order', sessionId),
+    queue: (options) => ipcRenderer.invoke('ingest:queue', options),
+    updateQueue: (itemId, patch) => ipcRenderer.invoke('ingest:queue:update', itemId, patch),
+    reorderQueue: (ids) => ipcRenderer.invoke('ingest:queue:reorder', ids),
+    skipQueue: (itemId) => ipcRenderer.invoke('ingest:queue:skip', itemId),
+    noteQueue: (itemId, note) => ipcRenderer.invoke('ingest:queue:note', itemId, note),
+    continueQueue: (itemId) => ipcRenderer.invoke('ingest:queue:continue', itemId),
+    resumeReadingQueue: () => ipcRenderer.invoke('ingest:reading-queue:resume'),
+    intelligence: (sessionId) => ipcRenderer.invoke('ingest:intelligence', sessionId),
+    ask: (sessionId, question) => ipcRenderer.invoke('ingest:ask', sessionId, question),
+    compare: (sessionId, options) => ipcRenderer.invoke('ingest:compare', sessionId, options),
+    graph: (sessionId) => ipcRenderer.invoke('ingest:graph', sessionId),
+    export: (sessionId, format) => ipcRenderer.invoke('ingest:export', sessionId, format),
+    exportSave: (sessionId, format) => ipcRenderer.invoke('ingest:export:save', sessionId, format),
+    openBook: (documentId) => ipcRenderer.invoke('ingest:open', documentId),
+    reveal: (documentId) => ipcRenderer.invoke('ingest:reveal', documentId),
+    onEvent: (handler) => {
+      const listener = (_e, event) => handler(event);
+      ipcRenderer.on('ingest:event', listener);
+      return () => ipcRenderer.removeListener('ingest:event', listener);
+    }
+  },
 
   // Performance and scheduler introspection for the benchmark harness and the
   // diagnostics panel. Read-only except `scheduler.pause()` and `cancel()`.
@@ -744,3 +1356,73 @@ contextBridge.exposeInMainWorld('flipbook', {
     cancel: (target) => ipcRenderer.invoke('scheduler:cancel', target || {})
   }
 });
+
+// ============================================================================
+// Cloud Explorer bridge (Feature 03).
+//
+// Inline, not required: Electron sandboxes preload scripts, and a sandboxed
+// preload can only require a small polyfilled set of modules. The canonical
+// factory lives in main/cloud/bridge.js and is unit-tested there; this block is
+// checked against that module's channel map by test/cloud-contracts.test.js.
+//
+// It exposes operations only. There is no generic invoke, and no method returns
+// a token: credentials stay in the main process and in the OS credential store.
+// ============================================================================
+contextBridge.exposeInMainWorld('flipbookCloud', (() => {
+  const METHODS = {
+  "status": "status",
+  "providers": "providers",
+  "configuration": "configuration",
+  "configure": "configure",
+  "connect": "connect",
+  "disconnect": "disconnect",
+  "reauthorize": "reauthorize",
+  "setWrite": "setWrite",
+  "sync": "sync",
+  "syncAll": "syncAll",
+  "cancelSync": "cancelSync",
+  "syncStatus": "syncStatus",
+  "listCloud": "listCloud",
+  "listAll": "listAll",
+  "tree": "tree",
+  "facets": "facets",
+  "duplicates": "duplicates",
+  "duplicateMap": "duplicateMap",
+  "scanDuplicates": "scanDuplicates",
+  "dismissDuplicate": "dismissDuplicate",
+  "open": "open",
+  "prepareOpen": "prepareOpen",
+  "ensureLocal": "ensureLocal",
+  "pin": "pin",
+  "unpin": "unpin",
+  "cancelDownload": "cancelDownload",
+  "upload": "upload",
+  "conflicts": "conflicts",
+  "resolveConflict": "resolveConflict",
+  "graph": "graph",
+  "graphExtraEdges": "graphExtraEdges",
+  "graphLegend": "graphLegend"
+};
+  const call = (channel, payload) => ipcRenderer.invoke('cloud:' + channel, payload && typeof payload === 'object' ? payload : {}).then((envelope) => {
+    if (envelope && envelope.ok === true) return envelope.data;
+    const error = new Error((envelope && envelope.error && envelope.error.message) || 'Cloud operation failed');
+    error.name = 'CloudError';
+    error.code = envelope && envelope.error && envelope.error.code;
+    error.status = envelope && envelope.error && envelope.error.status;
+    error.provider = envelope && envelope.error && envelope.error.provider;
+    error.retryable = Boolean(envelope && envelope.error && envelope.error.retryable);
+    error.details = envelope && envelope.error && envelope.error.details;
+    throw error;
+  });
+  const api = {};
+  for (const [channel, method] of Object.entries(METHODS)) {
+    api[method] = (payload) => call(channel, payload);
+  }
+  api.onEvent = (handler) => {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, message) => handler(message);
+    ipcRenderer.on('cloud:event', listener);
+    return () => ipcRenderer.removeListener('cloud:event', listener);
+  };
+  return api;
+})());

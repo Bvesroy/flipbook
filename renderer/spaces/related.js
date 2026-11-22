@@ -22,6 +22,7 @@
 
   const LINK_KINDS = [
     { id: 'related', label: 'Related' },
+    { id: 'similar', label: 'Similar' },
     { id: 'cites', label: 'Cites' },
     { id: 'contradicts', label: 'Contradicts' },
     { id: 'supersedes', label: 'Supersedes' },

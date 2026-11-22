@@ -21,14 +21,17 @@ if (!inElectron) {
   const { app, BrowserWindow } = require('electron');
 
   app.setName('flipbook');
-  app.setPath('userData', path.join(app.getPath('appData'), 'flipbook'));
+  // Never run these against the operator's own session: the tests open
+  // documents, add workspaces and write notes.
+  require(path.join(__dirname, 'helpers', 'sandbox.js')).useSandboxUserData(app);
 
   let win;
   let run;
+  let env;
 
   async function boot() {
     if (!app.isReady()) await app.whenReady();
-    require(path.join(ROOT, 'main', 'ipc.js')).registerIpc();
+    env = require(path.join(ROOT, 'main', 'ipc.js')).registerIpc();
     const errors = [];
     win = new BrowserWindow({
       width: 1440,
@@ -108,16 +111,14 @@ if (!inElectron) {
     });
 
     await t.test('cross-document search finds the document it is written in', async () => {
-      const word = await run(`
-        const pane = document.querySelector('.pane');
-        const text = pane ? (pane.textContent || '') : '';
-        const words = text.replace(/[^A-Za-z0-9 ]+/g, ' ').split(/\\s+/).filter((w) => w.length > 6);
-        return words.length ? words[Math.floor(words.length / 3)] : null;
-      `);
-      if (!word) {
-        t.diagnostic('the open document has no extracted text yet; skipping the search leg');
-        return;
-      }
+      // Index a known page directly. The search leg must read the index rather
+      // than whatever the renderer happens to have painted, so the assertion
+      // does not depend on how far pdf.js got through the document.
+      const word = 'zephyrometry';
+      env.store.indexBookPages(Number(opened.id), [
+        { page: 1, text: `A synthetic page for ${word} and its neighbours.` }
+      ]);
+      await wait(400);
       const results = await run(`
         const out = await window.flipbook.search.crossDocument(${JSON.stringify(word)}, { limit: 40, perBook: 3 });
         return { count: out.results.length, first: out.results[0] ? { bookId: out.results[0].bookId, hits: out.results[0].hits.length, page: out.results[0].hits[0] && out.results[0].hits[0].page } : null };

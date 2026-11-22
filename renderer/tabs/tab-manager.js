@@ -26,6 +26,7 @@
   let spaces = null;        // SpaceModel state: every space and its panels
   let bar = null;
   let ready = false;
+  let initPromise = null;
   let saveTimer = null;
   let lastSignature = null;
   let menuTimer = null;
@@ -312,7 +313,94 @@
 
   // -------------------------------- opening -------------------------------
 
+  const VIEW_LIKE = ['book', 'single', 'double', 'scroll', 'grid'];
+  const SPEED_LIKE = ['slow', 'normal', 'quick', 'instant'];
+
+  /**
+   * Open a journal. A journal *is* a document here: it gets a book id with a
+   * `journal:` prefix, a tab, a cached handle and a page-flip surface exactly
+   * like a PDF. The prefix is what the registry uses to pick its source, and it
+   * is why mixed PDF and journal tabs need no special case in the strip.
+   */
+  async function openJournal(journalId, options = {}) {
+    if (!ready) await init();
+    if (!ws || journalId == null) return false;
+    const raw = String(journalId);
+    const bookId = raw.startsWith('journal:') ? raw : `journal:${raw}`;
+    const existing = ws.tabs.find((t) => t.bookId != null && String(t.bookId) === bookId);
+    if (existing && !options.force) return activateTab(existing.id);
+
+    // A journal remembers where it was left, in the document rather than in the
+    // tab, so reopening it after closing the tab returns to that page. An
+    // explicit view from the caller always wins.
+    let view = options.view || null;
+    if (!view) {
+      // Where a journal was left, and how, comes from the document itself, which
+      // is the only place a closed tab cannot lose. A notebook reopens in the
+      // mode and at the speed it was last read in.
+      view = { page: 1, zoom: 100 };
+      try {
+        const doc = await window.flipbook.journal.get(bookId.slice('journal:'.length));
+        if (doc && doc.lastPage > 1) view.page = doc.lastPage;
+        if (doc && VIEW_LIKE.includes(doc.viewMode)) view.viewMode = doc.viewMode;
+        if (doc && SPEED_LIKE.includes(doc.flipSpeed)) view.flipSpeed = doc.flipSpeed;
+      } catch (_) {
+        /* an unreadable document opens at the first page */
+      }
+    }
+
+    const tab = Model.addTab(ws, {
+      bookId,
+      // A journal's identity in the strip: a note glyph and a paper-derived
+      // colour, both overridable like any other tab's.
+      icon: options.icon || 'note',
+      color: options.color || options.tabColor || 'blue',
+      title: options.title || null,
+      view: view || undefined
+    });
+    render();
+    ensureDocument(tab).catch(() => {});
+    return activateTab(tab.id, options);
+  }
+
+  /** Presentation is a tab property, so re-opening a journal restores the mode
+   *  and speed it was read in. */
+  function setViewMode(tabId, mode) {
+    if (!ws || !tabId) return false;
+    Model.setView(ws, tabId, { viewMode: mode });
+    scheduleSave();
+    return true;
+  }
+
+  function setFlipSpeed(tabId, speed) {
+    if (!ws || !tabId) return false;
+    Model.setView(ws, tabId, { flipSpeed: speed });
+    scheduleSave();
+    return true;
+  }
+
+  /** Drop a document's cached parse and re-open the tabs showing it. Used after
+   *  a journal page is written, so the page on screen is the page on disk. */
+  async function reloadDocument(bookId) {
+    if (!ws || bookId == null) return false;
+    const key = String(bookId);
+    window.DocumentRegistry.forget(key);
+    const affected = ws.tabs.filter((t) => String(t.bookId) === key);
+    for (const tab of affected) {
+      releaseTabDocument(tab.id, tab.bookId);
+      tabMeta.delete(tab.id);
+      ensureDocument(tab).catch(() => {});
+    }
+    const active = Model.tab(ws, ws.activeTabId);
+    if (active && String(active.bookId) === key) {
+      const pane = paneTabs[0] === active.id ? 0 : paneTabs[1] === active.id ? 1 : 0;
+      await mountInto(pane, active);
+    }
+    return true;
+  }
+
   async function openBook(bookId, options = {}) {
+    if (!ready) await init();
     if (!ws || bookId == null) return false;
     const key = String(bookId);
     const existing = ws.tabs.find((t) => t.bookId != null && String(t.bookId) === key);
@@ -349,6 +437,17 @@
 
     if (inPrimary) capturePane(0);
     if (inSplit) capturePane(1);
+
+    // A closed tab is a save point. A journal keeps its position inside its own
+    // document, and the pane only reports that position while it is mounted, so
+    // the last reading is written here rather than lost with the tab.
+    if (tab.bookId != null && String(tab.bookId).startsWith('journal:') && tab.view && tab.view.page > 1) {
+      try {
+        await window.flipbook.journal.recentPage(String(tab.bookId).slice('journal:'.length), tab.view.page);
+      } catch (_) {
+        /* the document is still readable from its last saved page */
+      }
+    }
 
     Model.pushRecent(ws, tab, index);
     Model.removeTab(ws, id);
@@ -528,6 +627,12 @@
 
   function setColor(ids, color) {
     Model.setColor(ws, ids, color);
+    render();
+    scheduleSave();
+  }
+
+  function setIcon(ids, icon) {
+    Model.setIcon(ws, ids, icon);
     render();
     scheduleSave();
   }
@@ -1111,63 +1216,67 @@
   // --------------------------------- boot ---------------------------------
 
   async function init() {
-    if (ready) return;
-    const root = $('readerTabBar');
-    if (!root) return;
-    spaces = Space.createState({ open: false, workspace: { name: 'Research' } });
-    ws = Space.active(spaces).tabState;
-    bar = new window.TabBar(root, window.__tabManagerApi);
-    ready = true;
+    if (ready) return true;
+    if (initPromise) return initPromise;
+    initPromise = (async () => {
+      const root = $('readerTabBar');
+      if (!root) return false;
+      spaces = Space.createState({ open: false, workspace: { name: 'Research' } });
+      ws = Space.active(spaces).tabState;
+      bar = new window.TabBar(root, window.__tabManagerApi);
+      ready = true;
 
-    let saved = null;
-    try {
-      saved = await window.flipbook.session.load();
-    } catch (_) {
-      saved = null;
-    }
-    if (saved) {
-      // Normalizing lifts a Phase-1/2 session (a bare tab array) into one space.
-      spaces = Space.normalize(saved);
-      const space = Space.active(spaces);
-      ws = space.tabState;
-      paneTabs[0] = space.paneTabs && space.paneTabs[0] ? space.paneTabs[0] : null;
-      paneTabs[1] = space.paneTabs && space.paneTabs[1] ? space.paneTabs[1] : null;
-      focusedPane = space.focusedPane === 1 ? 1 : 0;
-      if (paneTabs[1] && !Model.tab(ws, paneTabs[1])) paneTabs[1] = null;
-      if (paneTabs[0] && !Model.tab(ws, paneTabs[0])) paneTabs[0] = null;
-      bar.render(ws);
-      lastSignature = saveSignature();
-      syncMenu();
-      if (ws.tabs.length) {
-        warmOpenTabs();
-        const active = Model.activeTab(ws);
-        restoring = true;
-        const ok = active ? await activateTab(active.id, { focus: false }) : false;
-        if (ok && paneTabs[1]) {
-          const second = Model.tab(ws, paneTabs[1]);
-          if (second) await mountInto(1, second);
-        }
-        restoring = false;
-        if (!ok && ws.tabs.length) {
-          // The remembered document is gone. Keep the strip, drop the tab that
-          // cannot be shown, and say so once instead of failing silently.
-          await closeTab(active ? active.id : ws.tabs[0].id, { silent: true });
-        }
-        if (saved.closedCleanly === false) {
-          toast('Restored your workspace after an unexpected quit');
-        }
+      let saved = null;
+      try {
+        saved = await window.flipbook.session.load();
+      } catch (_) {
+        saved = null;
       }
-      if (window.Spaces && window.Spaces.onSpaceChanged) window.Spaces.onSpaceChanged(space);
-    } else {
-      bar.render(ws);
-    }
+      if (saved) {
+        // Normalizing lifts a Phase-1/2 session (a bare tab array) into one space.
+        spaces = Space.normalize(saved);
+        const space = Space.active(spaces);
+        ws = space.tabState;
+        paneTabs[0] = space.paneTabs && space.paneTabs[0] ? space.paneTabs[0] : null;
+        paneTabs[1] = space.paneTabs && space.paneTabs[1] ? space.paneTabs[1] : null;
+        focusedPane = space.focusedPane === 1 ? 1 : 0;
+        if (paneTabs[1] && !Model.tab(ws, paneTabs[1])) paneTabs[1] = null;
+        if (paneTabs[0] && !Model.tab(ws, paneTabs[0])) paneTabs[0] = null;
+        bar.render(ws);
+        lastSignature = saveSignature();
+        syncMenu();
+        if (ws.tabs.length) {
+          warmOpenTabs();
+          const active = Model.activeTab(ws);
+          restoring = true;
+          const ok = active ? await activateTab(active.id, { focus: false }) : false;
+          if (ok && paneTabs[1]) {
+            const second = Model.tab(ws, paneTabs[1]);
+            if (second) await mountInto(1, second);
+          }
+          restoring = false;
+          if (!ok && ws.tabs.length) {
+            // The remembered document is gone. Keep the strip, drop the tab that
+            // cannot be shown, and say so once instead of failing silently.
+            await closeTab(active ? active.id : ws.tabs[0].id, { silent: true });
+          }
+          if (saved.closedCleanly === false) {
+            toast('Restored your workspace after an unexpected quit');
+          }
+        }
+        if (window.Spaces && window.Spaces.onSpaceChanged) window.Spaces.onSpaceChanged(space);
+      } else {
+        bar.render(ws);
+      }
 
-    window.addEventListener('pagehide', () => flushSave({ closedCleanly: true }));
-    window.addEventListener('beforeunload', () => flushSave({ closedCleanly: true }));
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') flushSave({ closedCleanly: false });
-    });
-    return true;
+      window.addEventListener('pagehide', () => flushSave({ closedCleanly: true }));
+      window.addEventListener('beforeunload', () => flushSave({ closedCleanly: true }));
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushSave({ closedCleanly: false });
+      });
+      return true;
+    })();
+    return initPromise;
   }
 
   // ------------------------------- shortcuts ------------------------------
@@ -1218,10 +1327,17 @@
     get workspace() {
       return ws;
     },
+    get activeTabId() {
+      return ws ? ws.activeTabId : null;
+    },
     get dirtySignature() {
       return saveSignature();
     },
     openBook,
+    openJournal,
+    setViewMode,
+    setFlipSpeed,
+    reloadDocument,
     newTab,
     activateTab,
     activate,
@@ -1235,6 +1351,7 @@
     renameTab,
     resetTabName,
     setColor,
+    setIcon,
     setPinned,
     duplicateTab,
     reorderTab,

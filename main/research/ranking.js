@@ -1,14 +1,14 @@
 /* ============================================================================
    Research Discovery: the ranking engine.
 
-   Eleven signals, each computed independently and each able to explain itself,
+   Thirteen signals, each computed independently and each able to explain itself,
    then combined with weights. The reasons this is structured that way:
 
      - a single number with no explanation is not a recommendation, it is an
        assertion. Every contribution here is a named signal with a sentence the
        UI can print, so "94%" always arrives with "because";
      - keyword overlap alone is what the brief forbids, so keywords are only one
-       of eleven inputs and they are combined with citation, methodological and
+       of thirteen inputs and they are combined with citation, methodological and
        domain evidence;
      - the score is labelled an *estimate* everywhere it surfaces. It is not a
        scientific measurement and this file never dresses it as one.
@@ -28,6 +28,7 @@
 
 const { BASE_WEIGHTS, SORTS, SORT_IDS } = require('./constants');
 const { jaccard, stem, tokenize, isContentWord } = require('./text');
+const { extractDatasets } = require('./entities');
 
 /** How far back "recent" reaches before the recency signal floors out. */
 const RECENCY_HORIZON_YEARS = 8;
@@ -38,7 +39,7 @@ const IMPACT_SATURATION = 500;
 /**
  * Display calibration for the percentage shown next to a recommendation.
  *
- * The raw score is a weighted mean over eleven signals, and most papers have no
+ * The raw score is a weighted mean over thirteen signals, and most papers have no
  * evidence for four or five of them — no shared author, no citation link, no open
  * access, no venue overlap. A paper that matches strongly on topic and semantics
  * and has nothing else to say therefore lands near 0.35, which is a *correct*
@@ -92,6 +93,21 @@ const WEIGHT_SETS = new Map(SORTS.map((entry) => [entry.id, entry.weights]));
 function topicSet(paper) {
   const parts = [paper.title || '', (paper.keywords || []).join(' '), (paper.concepts || []).join(' ')];
   return new Set(tokenize(parts.join(' ')).filter(isContentWord).map(stem));
+}
+
+function titleSet(paper) {
+  return new Set(tokenize(paper.title || paper.text || '').filter(isContentWord).map(stem));
+}
+
+function abstractSet(paper) {
+  const text = paper.abstract || paper.text || '';
+  if (!text) return null;
+  return new Set(tokenize(text).filter(isContentWord).map(stem));
+}
+
+function keywordSet(paper) {
+  const list = (paper.keywords || []).map((k) => String(typeof k === 'string' ? k : k && (k.label || k.name) || '').toLowerCase().trim()).filter(Boolean);
+  return new Set(list);
 }
 
 /** Method-family vocabulary, used to decide whether two approaches differ. */
@@ -171,6 +187,57 @@ function createRankingEngine(options = {}) {
   function normalizeName(name) {
     const parts = String(name || '').toLowerCase().replace(/[^a-z\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
     return parts.length ? parts[parts.length - 1] : '';
+  }
+
+  /** A comparable key for a dataset or institution name. */
+  function entityKey(value) {
+    const name = typeof value === 'string' ? value : value && value.name;
+    return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  /** Display names from a declared list or from a scan of the paper's text. */
+  function entityNames(paper, field, extractor) {
+    const declared = Array.isArray(paper && paper[field]) ? paper[field] : [];
+    const names = declared.map((entry) => (typeof entry === 'string' ? entry : entry && entry.name)).filter(Boolean);
+    if (names.length || !extractor) return names;
+    const text = [paper && paper.title, paper && paper.abstract, (paper && paper.keywords || []).join(' ')].filter(Boolean).join(' ');
+    return extractor(text, 8).map((entry) => entry.name);
+  }
+
+  /**
+   * Dataset overlap.
+   *
+   * Absent on one side means absent, not zero: most records do not declare a
+   * dataset, and treating that as "uses nothing" would make the signal punish
+   * better-documented papers. A hit names the dataset so the reader can check it.
+   */
+  function datasetOverlap(candidate, anchor) {
+    const anchorNames = entityNames(anchor, 'datasets', extractDatasets);
+    const candidateNames = entityNames(candidate, 'datasets', extractDatasets);
+    if (!anchorNames.length || !candidateNames.length) return { value: null, shared: [] };
+    const wanted = new Map(anchorNames.map((name) => [entityKey(name), name]));
+    const shared = [];
+    for (const name of candidateNames) {
+      const key = entityKey(name);
+      if (wanted.has(key)) shared.push(wanted.get(key));
+    }
+    if (!shared.length) return { value: 0, shared: [] };
+    return { value: clamp01(shared.length / Math.max(1, candidateNames.length)), shared };
+  }
+
+  /** Institution overlap, using affiliations both records declare. */
+  function institutionOverlap(candidate, anchor) {
+    const anchorNames = entityNames(anchor, 'institutions', null);
+    const candidateNames = entityNames(candidate, 'institutions', null);
+    if (!anchorNames.length || !candidateNames.length) return { value: null, shared: [] };
+    const wanted = new Map(anchorNames.map((name) => [entityKey(name), name]));
+    const shared = [];
+    for (const name of candidateNames) {
+      const key = entityKey(name);
+      if (wanted.has(key)) shared.push(wanted.get(key));
+    }
+    if (!shared.length) return { value: 0, shared: [] };
+    return { value: clamp01(shared.length / Math.max(1, candidateNames.length)), shared };
   }
 
   /**
@@ -306,6 +373,8 @@ function createRankingEngine(options = {}) {
     const semanticResult = semantic(candidate, anchor);
     const topics = jaccard(topicSet(candidate), topicSet(anchor));
     const authors = authorOverlap(candidate, anchor);
+    const datasets = datasetOverlap(candidate, anchor);
+    const institutions = institutionOverlap(candidate, anchor);
     const domains = domainAlignment(candidate, anchor, context.topicAnchors || []);
     const cross = crossDomainDistance(candidate, anchor);
     const method = methodology(candidate, anchor);
@@ -315,9 +384,95 @@ function createRankingEngine(options = {}) {
     const oa = openAccess(candidate);
     const rel = relation(candidate, context);
 
+    // Title similarity
+    const titleA = titleSet(anchor);
+    const titleB = titleSet(candidate);
+    const titleSim = titleA.size && titleB.size ? jaccard(titleA, titleB) : null;
+
+    // Abstract similarity
+    const absA = abstractSet(anchor);
+    const absB = abstractSet(candidate);
+    let absSim = null;
+    if (absA && absB && absA.size && absB.size) {
+      absSim = jaccard(absA, absB);
+    }
+
+    // Research keywords
+    const kwA = keywordSet(anchor);
+    const kwB = keywordSet(candidate);
+    const kwSim = kwA.size && kwB.size ? jaccard(kwA, kwB) : null;
+
+    // Reading history signal (if personalization is active)
+    let historySim = null;
+    if (context.personalized !== false && Array.isArray(context.readingHistory) && context.readingHistory.length > 0) {
+      let maxHist = 0;
+      for (const item of context.readingHistory) {
+        if (!item) continue;
+        const hTitle = titleSet(item);
+        if (hTitle.size && titleB.size) {
+          const sim = jaccard(hTitle, titleB);
+          if (sim > maxHist) maxHist = sim;
+        }
+      }
+      historySim = maxHist > 0 ? clamp01(maxHist * 1.5) : 0;
+    }
+
+    // Saved documents signal (if personalization is active)
+    let savedSim = null;
+    if (context.personalized !== false && Array.isArray(context.savedDocuments) && context.savedDocuments.length > 0) {
+      let maxSaved = 0;
+      for (const item of context.savedDocuments) {
+        if (!item) continue;
+        const sTitle = titleSet(item);
+        if (sTitle.size && titleB.size) {
+          const sim = jaccard(sTitle, titleB);
+          if (sim > maxSaved) maxSaved = sim;
+        }
+      }
+      savedSim = maxSaved > 0 ? clamp01(maxSaved * 1.5) : 0;
+    }
+
+    // User-selected topics & excluded topics
+    let userTopicsVal = null;
+    let matchedPreferred = [];
+    let matchedExcluded = [];
+    const prefTopics = Array.isArray(context.preferredTopics) ? context.preferredTopics : [];
+    const exclTopics = Array.isArray(context.excludedTopics) ? context.excludedTopics : [];
+    const candDomains = (candidate.domains || []).map((d) => (typeof d === 'string' ? d : d.id || d.label || '')).filter(Boolean);
+    const candKw = (candidate.keywords || []).map((k) => String(k).toLowerCase());
+
+    if (prefTopics.length > 0) {
+      matchedPreferred = prefTopics.filter((p) => {
+        const pNorm = String(p).toLowerCase().trim();
+        return pNorm && (
+          candDomains.some((d) => String(d).toLowerCase().includes(pNorm)) ||
+          candKw.some((k) => k.includes(pNorm)) ||
+          String(candidate.title || '').toLowerCase().includes(pNorm)
+        );
+      });
+      userTopicsVal = matchedPreferred.length > 0 ? clamp01((matchedPreferred.length / prefTopics.length) * 1.6) : 0;
+    }
+
+    if (exclTopics.length > 0) {
+      matchedExcluded = exclTopics.filter((e) => {
+        const eNorm = String(e).toLowerCase().trim();
+        return eNorm && (
+          candDomains.some((d) => String(d).toLowerCase().includes(eNorm)) ||
+          candKw.some((k) => k.includes(eNorm)) ||
+          String(candidate.title || '').toLowerCase().includes(eNorm)
+        );
+      });
+    }
+
     const signals = {
       semantic: { value: semanticResult.value, lexical: semanticResult.lexical !== false },
       topic: { value: topics > 0 ? clamp01(topics * 1.6) : (topicSet(candidate).size ? 0 : null) },
+      titleSimilarity: { value: titleSim !== null ? clamp01(titleSim * 1.5) : null },
+      abstractSimilarity: { value: absSim !== null ? clamp01(absSim * 1.5) : null },
+      keywords: { value: kwSim !== null ? clamp01(kwSim * 1.5) : null },
+      readingHistory: { value: historySim },
+      savedDocuments: { value: savedSim },
+      userTopics: { value: userTopicsVal, preferred: matchedPreferred, excluded: matchedExcluded },
       methodology: { value: method.value, same: method.same },
       citation: { value: rel.value, kind: rel.kind, sharedRefs: rel.sharedRefs || 0 },
       recency: { value: rec.value, year: rec.year, age: rec.age === undefined ? null : rec.age },
@@ -326,6 +481,8 @@ function createRankingEngine(options = {}) {
       domain: { value: domains.value, shared: domains.shared },
       novelty: { value: nov.value, age: nov.age === undefined ? null : nov.age },
       oa: { value: oa.value, status: oa.status },
+      dataset: { value: datasets.value, shared: datasets.shared },
+      institution: { value: institutions.value, shared: institutions.shared },
       relation: { value: rel.value, kind: rel.kind, foreign: cross.foreign }
     };
 
@@ -343,7 +500,11 @@ function createRankingEngine(options = {}) {
       totalWeight += weight;
     }
 
-    const raw = totalWeight > 0 ? weighted / totalWeight : 0;
+    let raw = totalWeight > 0 ? weighted / totalWeight : 0;
+    // Penalty if paper matches excluded topics
+    if (matchedExcluded.length > 0) {
+      raw *= 0.2;
+    }
     const scoreValue = Number(clamp01(raw).toFixed(4));
 
     return {
@@ -369,6 +530,27 @@ function createRankingEngine(options = {}) {
       if (!text) return;
       reasons.push({ signal, contribution: Number(weight.toFixed(4)), text });
     };
+
+    if (signals.titleSimilarity && signals.titleSimilarity.value !== null && signals.titleSimilarity.value >= 0.3) {
+      add('titleSimilarity', (BASE_WEIGHTS.titleSimilarity || 0.08) * signals.titleSimilarity.value,
+        `High title similarity with the open paper (${Math.round(signals.titleSimilarity.value * 100)}%).`);
+    }
+    if (signals.abstractSimilarity && signals.abstractSimilarity.value !== null && signals.abstractSimilarity.value >= 0.3) {
+      add('abstractSimilarity', (BASE_WEIGHTS.abstractSimilarity || 0.08) * signals.abstractSimilarity.value,
+        `Abstract explores closely related research questions (${Math.round(signals.abstractSimilarity.value * 100)}% similarity).`);
+    }
+    if (signals.keywords && signals.keywords.value !== null && signals.keywords.value >= 0.3) {
+      add('keywords', (BASE_WEIGHTS.keywords || 0.06) * signals.keywords.value, 'Shares key research terminology and keywords.');
+    }
+    if (signals.readingHistory && signals.readingHistory.value !== null && signals.readingHistory.value >= 0.25) {
+      add('readingHistory', (BASE_WEIGHTS.readingHistory || 0.05) * signals.readingHistory.value, 'Aligns with your recent reading activity.');
+    }
+    if (signals.savedDocuments && signals.savedDocuments.value !== null && signals.savedDocuments.value >= 0.25) {
+      add('savedDocuments', (BASE_WEIGHTS.savedDocuments || 0.05) * signals.savedDocuments.value, 'Related to documents in your saved collections.');
+    }
+    if (signals.userTopics && signals.userTopics.preferred && signals.userTopics.preferred.length) {
+      add('userTopics', (BASE_WEIGHTS.userTopics || 0.07) * (signals.userTopics.value || 1), `Matches your preferred research topic (${signals.userTopics.preferred.slice(0, 2).join(', ')}).`);
+    }
 
     if (signals.topic.value !== null && signals.topic.value >= 0.35) {
       add('topic', BASE_WEIGHTS.topic * signals.topic.value, 'Shares the central research topic and terminology.');
@@ -396,6 +578,12 @@ function createRankingEngine(options = {}) {
     }
     if (signals.author.shared && signals.author.shared.length) {
       add('author', BASE_WEIGHTS.author * signals.author.value, `Shares an author (${signals.author.shared.slice(0, 2).join(', ')}).`);
+    }
+    if (signals.dataset && signals.dataset.shared && signals.dataset.shared.length) {
+      add('dataset', BASE_WEIGHTS.dataset * signals.dataset.value, `Uses the same dataset (${signals.dataset.shared.slice(0, 2).join(', ')}).`);
+    }
+    if (signals.institution && signals.institution.shared && signals.institution.shared.length) {
+      add('institution', BASE_WEIGHTS.institution * signals.institution.value, `Shares an institution (${signals.institution.shared.slice(0, 2).join(', ')}).`);
     }
     if (signals.domain.shared && signals.domain.shared.length) {
       add('domain', BASE_WEIGHTS.domain * signals.domain.value, `Same research domain (${signals.domain.shared.map(prettifyDomain).slice(0, 2).join(', ')}).`);
@@ -465,7 +653,7 @@ function createRankingEngine(options = {}) {
     };
   }
 
-  return { score, rank, weightsFor: (sortId) => ({ ...(WEIGHT_SETS.get(sortId) || WEIGHT_SETS.get('relevant')) }), semantic, clamp01, displayPercent };
+  return { score, rank, explain, weightsFor: (sortId) => ({ ...(WEIGHT_SETS.get(sortId) || WEIGHT_SETS.get('relevant')) }), semantic, clamp01, displayPercent };
 }
 
 module.exports = { createRankingEngine, WEIGHT_SETS, RECENCY_HORIZON_YEARS, IMPACT_SATURATION, METHOD_FAMILIES, DISPLAY_ANCHORS, displayPercent, clampUnit };

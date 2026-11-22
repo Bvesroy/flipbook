@@ -2,6 +2,158 @@
 
 Notable changes to Flipbook. Entries are grouped by the phase of work that produced them, drawn from the actual commit history. This project is pre-1.0: the format and feature set still move.
 
+## [Unreleased]
+
+### Fixed
+
+- **Anna's Archive search survives a dead mirror, and says why it failed.** The
+  default mirror (`.gd`) can lose its DNS zone for weeks while the catalogue is
+  fine; every search then failed with one generic sentence, and the Books pane
+  reported the result as "No results found". `main/annas/client.js` now walks the
+  closed mirror list — the configured host first, then the rest — moving on only
+  for failures that mean "this host is unreachable" (`network`, `timeout`, `429`)
+  and never for an auth rejection, a refused record or a 5xx. The page names the
+  host that actually answered, an all-mirrors failure is one sentence listing
+  every host tried and how each failed, and a 429 on the sign-in POST is reported
+  as a rate limit instead of a rejected key. A search where every source failed
+  is no longer written to the fifteen-minute cache, so a retry really retries.
+  The Books pane now shows which sources answered (`.hub-leg`), renders "The
+  catalogue did not answer" with each source's own reason when none did, and its
+  retry forces a fresh request. `tools/annas-search-probe.js` runs one live
+  search against the real keychain and mirror for diagnosis.
+
+### Added
+
+- **One settings service.** Every preference now has a registered descriptor and a
+  single writer in the main process: id, category, group, name, description, type,
+  default, range/options, validator, search keywords, apply hint, owner, and an
+  `unavailable` reason for controls the engine cannot honour. Values persist over
+  the existing `library_state` table under `settings.<id>` — no new table, no new
+  store — with schema versioning and a one-shot import of the ten `localStorage`
+  preferences the old sheet kept (unknown ids are parked for their module rather
+  than dropped). Also in this pass: profiles as diffs with four built-ins
+  (Study, Research, Reading, Journal) where switching touches only the ids the two
+  profiles mention, batched undo, customisation state (pinned, sidebar order,
+  hidden categories, recently visited), ranked search across names, keywords,
+  categories and descriptions, and a versioned `flipbook-settings` export/import
+  envelope that never carries a credential. Six page-turn and accessibility
+  controls the engine genuinely has no parameter for are registered
+  `unavailable` with a stated reason instead of being drawn as working switches.
+
+- **The settings window.** Settings is now one macOS-shaped window over the
+  registry: a material sidebar with every category plus Profiles, Change history
+  and the older panels; a grouped panel with one row per setting (name,
+  description, current value, default, reset, pin); an optional preview column
+  that draws the theme, page, flip and ink previews from the live tokens; and a
+  footer that reports the write honestly — "Saving…", then "Saved" only after the
+  main process has stored the value, or the reason it refused. Auto-save is
+  per-change with no Apply button; ⌘F or `/` opens a ranked palette over names,
+  keywords, categories and descriptions; ⌘, is the shortcut everywhere.
+  `renderer/settings/{controls,shell,panels,consumers}.js` hold the widgets, the
+  layout, the five panels that are more than a list (profiles, history, backup,
+  diagnostics, About) and the bridge from a stored value to real behaviour.
+  `window.Settings` keeps its old signature so every existing caller lands in the
+  new window, and the old sheet is still reachable as "Older panels" for the
+  Finder and Z-Library screens it alone implements.
+
+- **Diagnostics and About measure, they do not assert.** `main/diagnostics.js`
+  samples real CPU deltas from `os.cpus()`, process memory, disk free/total and
+  a walked storage breakdown with a cached directory scan, plus one probe per
+  subsystem (scheduler, thumbnails, AI index, PDF cache) and the tail of the log,
+  and can write a redacted JSON report through a save dialog. About reads the
+  running version from `app.getVersion()` and the shipped `CHANGELOG.md` from
+  disk, so neither can drift from the build.
+
+- **A wiring gate for settings.** `test/settings-wiring.test.js` fails when a
+  descriptor is offered but no consumer reads its id, when a descriptor names an
+  `apply` action the consumers do not implement, or when an unavailable setting
+  has no stated reason. The number of available settings therefore fell from 195
+  to 37: everything the app genuinely honours stayed (appearance, reader,
+  page-turn speed/sound/animation, library layout and sort, shortcut bindings,
+  gesture sensitivity, settings-history preference, diagnostics sampling,
+  changelog depth), and the rest is now folded into a closed "Not available in
+  this build" section per group with the reason attached, rather than drawn as
+  switches that changed nothing.
+
+- **Archive front page** — Home is now the film-archive design language applied
+  to a real library: one full-bleed sheet of warm paper (lampblack ink, one
+  cobalt accent, film grain over the whole page), a curved shelf of your own
+  books in the middle, an archival caption beneath it, and a twin-reel magnetic
+  tape deck along the bottom. The deck is the shelf's instrument, not a second
+  control surface: dragging its ribbon, pressing either reel, or scrubbing with
+  `←`/`→`/`Home`/`End` moves the same spring the shelf moves, the spools turn
+  with the row (`rotate(continuous × 72°)`), the supply pack empties into the
+  take-up pack (`r` from 0.88 to 0.44 of the spool), the twenty-three magnetic
+  notches swell under the read-head carriage, and the readout names the book
+  under it (`INDEX 04 / 06 · TITLE`, author, pages, file state). The cobalt
+  play ring rides the active cover and opens it; DETAILS opens the inspector
+  for the centred book. The sheet is exactly one content pane tall, the library
+  sections continue below a hairline, and dark mode is a second ink-and-paper
+  set, not an inversion. The archive shares the shelf's geometry and gestures
+  rather than re-implementing them: `archive.js` reads `Shelf.position()`,
+  `setIndex()` and `stepBy()` and writes to one rAF, which it retires when the
+  page is left. `tools/archive-check.js` boots the renderer, seeds a shelf and
+  reports the measured box of every archive surface in both appearances.
+  (`renderer/archive.js`, `renderer/archive.css`, `test/archive-ui.test.js`)
+- **Cover Shelf** — a fifth layout alongside grid, compact, list and detail. The
+  library becomes a row of books in three dimensions, ported from the archive
+  page. Every book is a slab with two faces: a spine facing the reader at rest,
+  and a cover plane standing perpendicular to it. The pivot turns a quarter
+  turn at the centre of the row and up to 26° at the edges, so the book you are
+  on swings its cover out while its neighbours present their spines; each face
+  is shaded by its own distance and the row sinks into a bowl as it recedes
+  (`z = P(1 - 1/scl)`, `y = yo * k`), which is what makes it read as a curved
+  shelf rather than a row of cards. Spines carry the title set vertically over
+  a cloth colour derived from the book's id. The projection is exact — the
+  perspective scale is `scl`, so a book's projected box is analytic and
+  hit-testing needs no DOM query. Arrows, `←`/`→`/`Home`/`End`, the scroll wheel,
+  drag and the ruler all move the same spring, which settles rather than snaps,
+  and the ruler's dot tracks the position through the whole library. The centre
+  cover answers the pointer with a few degrees of tilt. At most 25 covers exist
+  in the DOM whatever the library's size: slots are rebound by index, never
+  re-appended, so a 520-book library and a 12-book library cost the same. The
+  centred book is announced through `aria-activedescendant` and a labelled
+  caption; Enter or Space opens it. Search, filters, sorting and the sidebar
+  keep working — the shelf renders whatever the current query returns — and
+  `prefers-reduced-motion` drops the spring, the tilt and the caption slide.
+- **Opening effect** — the reader grows out of the cover that was clicked. The
+  clicked rect is captured at the moment of the click and the reader's
+  `clip-path` opens from that inset to the full window over 1050ms; closing
+  reverses it onto the cover the book came from, holding the frame until the
+  shrink lands. It applies to the grid, the list and the shelf alike. A capture
+  older than three seconds is discarded, so a slow document never tears the
+  reader out of a stale card, and the effect is skipped entirely under
+  `prefers-reduced-motion`. Nothing animates opacity.
+
+### Fixed
+
+- **Clicking a cover opens the book.** A face turned in three dimensions is not
+  hit-tested by the browser — a click on the centred cover resolved to the shelf
+  root — so the gesture never reached the element that owned it. The shelf now
+  takes the pointer on its own surface and resolves every position analytically;
+  a click on a spine brings that book to the centre, a click on the centre book
+  opens it, and the arrow buttons are excluded from the gesture. `pick()` scores
+  by nearest box centre, not nearest plane, so overlapping spines resolve to the
+  spine that was clicked.
+
+### Notes
+
+- `renderer/shelf.js`, `renderer/shelf.css` and `renderer/open-effect.js` are
+  new; `library.js` gained `thumbInto`/`originFor` and the shelf branch,
+  `viewer.js` reveals on mount and conceals on hide, `app.js` needed no change.
+- `test/shelf-ui.test.js` drives the real renderer and asserts rendered state:
+  bounded pool, the quarter turn at the centre, spines (not covers) on the
+  neighbours, arrow and key movement, the clip present mid-reveal and released
+  afterwards, position preserved across a read, and the grid restored when the
+  layout is left.
+- The front page's shelf is served by `renderer/archive.js`, which hosts the
+  shelf inside the tape deck. `Archive.mount` now resolves its reel buttons, so
+  the hero mounts; the home shelf is shelved by title (the four home lists are
+  gathered, not concatenated) and opens on the book you are reading, or on the
+  middle of the collection when that book sits at an end of the row.
+- `Shelf.destroy()` forgets the remembered position; a repaint of the same shelf
+  keeps it. That is the difference between closing a book and leaving the view.
+
 ## [0.1.0] — 2026-11-19
 
 First packaged release: a signed-out, notarised-by-nobody dmg and zip for Apple
@@ -9,6 +161,25 @@ Silicon, published with SHA-256 sums, plus the documentation to go with it.
 
 ### Added
 
+- **Journals** — a document type, not a second application. A journal opens in a
+  tab, turns with the same page-flip engine a PDF uses, shares split view, the
+  contents/thumbnail/recents panel, search, highlighting, bookmarks and reading
+  position with every other document, and is included in backup and restore.
+  Paper types, text blocks, normalized ink strokes, per-page direction and LTR/RTL
+  spreads; one JSON file per journal, atomic writes, a repaired index. Five
+  viewing modes (book, single, double, continuous scroll, grid) and five
+  page-turn speeds, both remembered per tab and per document, a contents/pages/
+  recents panel on `⌘⇧O` that a PDF gets too, and search inside the document.
+  Docked as a sidebar section (`Journals`, `⌘⇧J` creates one), with a page
+  editor, contents derived from headings, rename, duplicate and
+  typed-confirmation delete.
+  `docs/journal.md` records the reuse map and the limits.
+- `test/journal-model.test.js`, `test/journal-store.test.js` and
+  `test/journal-ui.test.js` — schema/normalization, the file store and its index
+  repair, and nine assertions about the reader integration in a live window: a
+  tab that turns, every viewing mode, the speed control, the navigation panel,
+  in-document search, split view beside a PDF, restoration of page and mode, the
+  shelf, and the editor round trip.
 - Split-view workspace: two documents in one window, independent page, zoom,
   scroll, search and annotations, a draggable divider, presets, swap, maximize,
   scroll sync (independent / page / proportional / manual), a comparison drawer
@@ -33,11 +204,35 @@ Silicon, published with SHA-256 sums, plus the documentation to go with it.
 
 ## Unreleased
 
+### Research Librarian — proposals, not decisions
+
+- **The library reads itself in the background.** On import and on an idle scan, the librarian samples a bounded excerpt of each local document (never the whole PDF, never provider bytes for a cloud-only book), then proposes a subject, concepts, tags, a category, bibliographic corrections, connections and further reading. Opening a document never waits for it.
+- **Every inference is reviewable.** A proposal carries a confidence band, an explanation, verbatim quotes with page numbers, the provider, the model, the prompt version and a timestamp. Accept writes the safe effect (tags, category, title/author/publisher/date/description); edit corrects it; reject keeps the audit row and changes nothing. Nothing is auto-applied by default.
+- **One provider-independent gateway.** Fast classification, deep audit and embeddings resolve to whichever provider Flipbook AI is configured with — a Liquid AI or Gemini Flash OpenAI-compatible endpoint, a local Ollama model, or the CLI adapter. Remote providers require both Flipbook AI consent and a second librarian opt-in; local does not. Failures fall through in order and the ledger records every attempt, token and known cost against a daily budget.
+- **Local analysis always answers.** Without a model, consent or budget, deterministic text analysis still produces a usable classification at a capped confidence, and says that is what happened. A quote the document does not contain is never evidence; an unverifiable concept is kept and discounted, not silently removed.
+- **Relationships update the shared graph.** Proposed edges use the knowledge graph's vocabulary and stay `suggested`; accepting one confirms it in the graph when that engine is present, and the librarian's own ledger stands alone when it is not. Read-only views are exposed as `librarian:graph:pending` and `librarian:graph:around`.
+- **Built for a real library.** Idempotent `librarian_*` tables created from the store, incremental content-hash passes, cached answers, bounded concurrency, a persisted queue that survives restart, engagement-weighted interests that prefer Feature 05's reading analytics over navigation logs, and duplicate detection that treats identifiers as decisive and title similarity as a ranking signal.
+- **Tests and docs.** 20 core tests and a live-renderer workspace test; documented in [`docs/librarian.md`](docs/librarian.md).
+
+### Deep research — an autonomous research team
+
+- **One click, ten agents, real concurrency.** *Start Deep Research* launches a coordinated team: paper analysis, semantic discovery, citation network, arXiv, academic databases, archive catalogues, web pages, technical deep-dive, research gaps and verification. They run under a scheduler with a real ceiling, priority, per-host pacing, timeouts, cancellation and exponential backoff — the dashboard's active-agent count is the scheduler's in-flight count, not a timer.
+- **The orchestrator spawns agents it was not given.** When a subtopic, a named technique or a stated gap has no searched direction, a temporary research agent is created for it, capped by configurable concurrency and agent limits. Spawning is driven by coverage, not by a round number.
+- **Research stops on evidence.** A session continues while a round still adds verified papers, and stops on diminishing returns, the round ceiling, the paper ceiling or the time budget. It says which, in `results.stats.stoppedBy`, and a run stopped by time keeps everything it found.
+- **Verification gates the collection.** A record is delivered only when an identifier resolves at the source that issues it (`verified`) or two independent sources agree on title and author/year (`corroborated`). Everything else is kept, attributed, and listed under *Not included* with a reason from a closed vocabulary — a network failure during a lookup is recorded as such and never reported as a fake paper.
+- **A shared workspace with no overwrites.** Agents submit to an append-only workspace keyed by the discovery engine's canonical key. A second submission fills only empty fields; a conflicting value is recorded with the agent that proposed it. Queries are de-duplicated, but a query another agent already ran is reused from the memo instead of withheld, so no agent is starved by overlap.
+- **A live dashboard, not progress theatre.** The right-drawer panel shows the stage, elapsed time, counters (active/completed/queued/failed agents, sources searched, papers found, verified, duplicates removed), a card per agent with its live task, its findings, and Inspect / Stop / Retry; then the collection by category with confidence bands and reasons, the rejected list with reasons, the paper's own stated gaps, and the sources that answered or failed. Sessions reopen with their results.
+- **Sessions survive everything.** Written atomically to `userData/research/deep-research.json` with one generation of backup and the newest 30 sessions kept; closing the panel, navigating away or quitting the app does not end a run, and a resume continues from saved state.
+- **Bounded by construction.** Per-agent query, model-call, token and time budgets; a session token and time budget; SSRF protection through the finder's HTTP client plus an HTTPS-only allowlist for the web agent; paper text fenced as untrusted data in every prompt; keys read from the same Keychain items the discovery service uses and never exposed to the renderer; no shell and no model-generated URL.
+- **Tests.** 28 engine and contract tests (scheduler ceiling/priority/retry/timeout/pause/cancel, memory merge and conflicts, query reuse, web allowlist, metadata extraction, JSON repair, verification bands, scoring, session-store recovery, and the full workflow including concurrent execution, spawned agents, cancel-keeps-partial and resume) plus a live-renderer dashboard test. Documented in [`docs/deep-research.md`](docs/deep-research.md).
+
 ### Tabs — many documents in one window
 
 - **The reader became a workspace.** A document no longer has to be closed to open another. Each tab carries its own page, zoom and scroll position, so two tabs on the same PDF can hold two different places, and closing a tab does not disturb any other.
 - **A real tab strip.** Tabs flex between 92 px and 210 px and then scroll; middle-click closes, double-click renames in place, drag reorders, and Command- or Shift-click selects several at once for colouring. The strip carries live state: a spinner while a document parses, a dot for a cloud book, an error mark with a reason, and a dirty dot while annotation writes are in flight.
 - **Names that are not filenames.** A tab can be renamed to anything, persisted, and reset back to the document's title. The document never moves, and the library never learns the new name.
+- **An icon, if you want one.** A tab can take one glyph from a closed vocabulary (`books bookmark heart sparkles tag flask doc folder note clock`) from its own menu, so a shelf of similar PDFs stops being nine identical rectangles. Clearing it returns the tab to plain. Pinned tabs keep the pin in that slot.
+- **Menus where the commands belong.** A tab's menu carries rename, colour, icon, pin, duplicate, move to group, split view, the three closes and reopen; right-clicking the empty strip carries the commands with no tab to live on (new tab, reopen, save workspace).
 - **Nine colours plus a picker.** `red orange yellow green blue purple pink teal grey`, or any hex. Colour is an accent — a hairline at the tab's leading edge and a tint on the group chip — never a filled surface, which is what keeps nine of them legible in both appearances.
 - **Groups.** Create, rename, recolour, reorder, fold, ungroup, or close a group's tabs. Dragging a tab onto a chip files it; group members stay contiguous at the first member's position, so the block moves as a block. Collapsing a group whose tab is active moves the reader to a tab that is actually on screen.
 - **The session comes back.** Tabs, order, active tab, custom names, colours, groups, pinning and per-tab reading position are written ~600 ms after any edit, synchronously when the window closes, and restored on launch. The write is atomic (temp file, `fsync`, rename) with a one-generation backup, so a crash mid-write leaves the previous session readable. A crash is detected (`closedCleanly: false`) and reported rather than silently restored, and a tab whose book has vanished restores as an explained error instead of an empty frame.

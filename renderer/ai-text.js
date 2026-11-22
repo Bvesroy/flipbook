@@ -43,6 +43,18 @@
   async function buildLayer(pageNumber) {
     const host = pageNode(pageNumber);
     if (!host || !host.classList.contains('is-rendered')) return null;
+    // The highlight engine now keeps an always-on, offset-tagged text layer on
+    // every rendered page. Reuse it: a second overlapping layer would make every
+    // drag select the same words twice and defeat the geometry mapping.
+    const shared = host.querySelector(':scope > .hl-textlayer');
+    if (shared) {
+      let sharedEntry = layers.get(pageNumber);
+      if (!sharedEntry || sharedEntry.container !== shared) {
+        sharedEntry = { el: host, container: shared, viewport: null, observer: null, textDivs: [], reused: true };
+        layers.set(pageNumber, sharedEntry);
+      }
+      return sharedEntry;
+    }
     if (layers.has(pageNumber)) return layers.get(pageNumber);
     const info = window.Reader.textInfo ? await window.Reader.textInfo(pageNumber) : null;
     if (!info || !info.page) return null;
@@ -85,7 +97,7 @@
     const entry = layers.get(pageNumber);
     if (!entry) return;
     if (entry.observer) entry.observer.disconnect();
-    if (entry.container.parentNode) entry.container.parentNode.removeChild(entry.container);
+    if (!entry.reused && entry.container.parentNode) entry.container.parentNode.removeChild(entry.container);
     layers.delete(pageNumber);
   }
 
@@ -119,7 +131,11 @@
     let node = range.startContainer;
     let host = null;
     while (node) {
-      if (node.nodeType === 1 && node.classList && node.classList.contains('ai-textlayer')) { host = node; break; }
+      if (node.nodeType === 1 && node.classList &&
+        (node.classList.contains('ai-textlayer') || node.classList.contains('hl-textlayer'))) {
+        host = node;
+        break;
+      }
       node = node.parentNode;
     }
     if (!host) return null;
@@ -167,7 +183,11 @@
     let node = e.target;
     let inside = false;
     while (node) {
-      if (node.nodeType === 1 && node.classList && node.classList.contains('ai-textlayer')) { inside = true; break; }
+      if (node.nodeType === 1 && node.classList &&
+        (node.classList.contains('ai-textlayer') || node.classList.contains('hl-textlayer'))) {
+        inside = true;
+        break;
+      }
       node = node.parentNode;
     }
     if (!inside) { hideMenu(); return; }

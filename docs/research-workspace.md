@@ -145,9 +145,9 @@ list.
   page does). Assistant citations are the ones that draw real rectangles, and
   only from rects the extractor produced.
 
-Benchmark (250 documents, 37 500 pages, in-memory): a common term across the
-entire library returns a grouped result in **13 ms p50 / 16 ms p95**; a term in
-one document in **2 ms**; a scoped search in **5.5 ms**. See §9.
+Benchmark (200 documents, 24 000 pages, in-memory): a common term across the
+entire library returns a grouped result in **12 ms p50 / 15 ms p95**; a term in
+one document in **2 ms**; a scoped search in **4 ms**. See §9.
 
 ---
 
@@ -226,9 +226,13 @@ reorganises tabs on its own, and the panel says so in its own words.
 * **Left column**: workspaces, library views, collections, groups.
 * **Centre**: the split reader. Unchanged from Phase 2.
 * **Right drawer**: AI assistant, notes, related documents. The drawer is a
-  real column: the stage, the chrome and the next-page arrow all move aside, so
-  no page is ever hidden behind the panel discussing it. Width is draggable and
-  remembered per workspace.
+  real column, not a sheet over the page: opening it narrows `#readerBody`
+  (the flex parent of the stages) by `--sp-drawer-w` and re-fits the flipbook,
+  so the spread is genuinely smaller rather than padded and slid under the
+  panel. The drawer starts below the tab strip plus the toolbar and stops above
+  the footer, so the workspace switcher, the document toolbar and the page
+  scrubber all stay clickable. The next-page arrow is offset by the same width.
+  Width is draggable and remembered per workspace.
 * **Overlays**: search, overview, collections, history, organise, snapshots.
   `Esc` closes the topmost one and nothing below it.
 
@@ -257,20 +261,25 @@ of writing and keeps the draft.
 
 ## 9. Measurements
 
-`npm run bench:workspace` — 250 documents × 150 pages = 37 500 indexed pages,
+`npm run bench:workspace` — 200 documents × 120 pages = 24 000 indexed pages,
 in-memory database, Electron's own runtime:
 
 | Measure | p50 | p95 |
 |---|---|---|
 | switch workspace (model) | 0.001 ms | 0.002 ms |
-| serialize 12 workspaces × 10 tabs | 0.011 ms | 0.021 ms |
-| normalize (restore) the same | 0.20 ms | 0.27 ms |
-| search, common term, library-wide | 13.3 ms | 15.9 ms |
-| search, term in one document | 2.0 ms | 2.3 ms |
-| search, scoped to one document | 5.5 ms | 5.9 ms |
-| search, no hits | 0.05 ms | 0.05 ms |
-| snapshot save (32 tabs) | 0.035 ms | 0.043 ms |
+| serialize 12 workspaces × 10 tabs | 0.012 ms | 0.022 ms |
+| normalize (restore) the same | 0.22 ms | 0.28 ms |
+| search, common term, library-wide | 12.4 ms | 14.7 ms |
+| search, term in one document | 2.1 ms | 2.9 ms |
+| search, phrase | 14.0 ms | 16.4 ms |
+| search, scoped to one document | 4.0 ms | 4.7 ms |
+| search, no hits | 0.05 ms | 0.15 ms |
+| snapshot save (32 tabs) | 0.037 ms | 0.069 ms |
 | snapshot restore | 0.012 ms | 0.017 ms |
+| links:list | 0.007 ms | 0.009 ms |
+
+Results are written to `benchmarks/results/workspace-<label>.json`; the run
+quoted here is `npm run bench:workspace -- --label=2026-11-19`.
 
 The numbers that matter: switching a workspace costs a microsecond of model
 work, so any latency a reader notices is document mounting and is addressed by
@@ -291,25 +300,39 @@ Non-blocking guarantees:
 ## 10. Tests
 
 ```
-npm test                       # 716 assertions, no Electron window needed
-npm run test:electron -- test/spaces-ui.test.js      # chrome, drawer, overlays, keys
-npm run test:electron -- test/spaces-doc-ui.test.js  # a real document in a workspace
+npm test                       # no Electron window needed
+./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron \
+  --no-sandbox --test test/spaces-ui.test.js          # chrome, drawer, overlays, keys
+./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron \
+  --no-sandbox --test test/spaces-doc-ui.test.js      # a real document in a workspace
 ```
+
+The two UI tests run against a **copied** userData directory
+(`test/helpers/sandbox.js`): they open documents, create workspaces and write
+notes, and pointed at the real profile they left duplicate workspaces and
+synthetic page text behind. The copy still holds a real library, so the test
+opens a real book.
 
 | File | Covers |
 |---|---|
 | `test/workspace-model.test.js` | 17 tests: dedupe, moves, split, duplicate, delete, unload candidates, round trip, legacy migration, corrupt input, overview rows |
-| `test/research-workspace.test.js` | 12 tests: grouped search, collections, the auto-link invariant, explained suggestions, note refs and Markdown export, visit throttling, event pruning, snapshots, index status |
+| `test/research-workspace.test.js` | 13 tests: grouped search, collections, the auto-link invariant, explained suggestions, note refs and Markdown export, visit throttling, event pruning, snapshots, index status |
 | `test/multi-assistant.test.js` | 7 tests: balanced retrieval, prompt rules, classification, citation identity, invented markers, refusal, document-set change, turn history |
-| `test/spaces-ui.test.js` | panels and overlays mount and close; shortcuts reach the same commands; no renderer errors |
-| `test/spaces-doc-ui.test.js` | opening a book into a workspace, overview membership, workspace switching keeps tabs, cross-document search, note written against the open page, related panel |
+| `test/spaces-ui.test.js` | 7 tests: panels and overlays mount and close; shortcuts reach the same commands; no renderer errors |
+| `test/spaces-doc-ui.test.js` | 5 tests: opening a book into a workspace, overview membership, workspace switching keeps tabs, cross-document search, note written against the open page, related panel |
+
+The cross-document search leg indexes one page with a known word through the
+app's own store, so it asserts index → hit → page rather than "whatever pdf.js
+had painted".
 
 The model and store tests found three real defects while being written: groups
 called a `TabModel` entry point that did not exist under that name; the
 overview's "on screen" flag was always false because the live pane occupancy was
 never written back into the saved layout; and `replaceAutoLinks` silently
 dropped every suggestion because it read `fromBookId` from the suggestion rather
-than from its own argument.
+than from its own argument. Driving the real snapshot overlay found a fourth:
+`saveSnapshot` counted tabs only at `workspace.tabs`, so a whole-spaces payload
+(`workspace.tabState.tabs`) was saved with a tab count of zero.
 
 ---
 
@@ -334,6 +357,13 @@ than from its own argument.
   model, and dismissed rules reset when the app restarts.
 * **One library.** Workspaces organise what is in the library; they do not
   partition it.
+* **A document's name comes from the library row.** Tabs opened before that row
+  is read (for example from a restored session) may briefly be titled
+  “Untitled”; the overview and the assistant fall back to the book record
+  instead of showing an id.
+* **Paper colour is a reader setting, not the app appearance.** In a dark
+  window a light paper stays light, because it is independent of the chrome and
+  remembered per reader.
 * **Search is lexical.** bm25 over the page index, with a title fallback. The
   assistant's retrieval adds stemming and optional vectors; library search does
   not, on purpose, because it must return in milliseconds and be explainable.

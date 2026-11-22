@@ -40,6 +40,12 @@ function registerWorkspaceIpc({
   ipcMain.handle('collections:addItem', (_e, id, item) => workspaceStore.addCollectionItem(id, item || {}));
   ipcMain.handle('collections:removeItem', (_e, itemId) => workspaceStore.removeCollectionItem(itemId));
   ipcMain.handle('collections:forBook', (_e, bookId) => workspaceStore.collectionsForBook(bookId));
+  ipcMain.handle('collections:moveItem', (_e, itemId, targetCollectionId) => workspaceStore.moveCollectionItem(itemId, targetCollectionId));
+  ipcMain.handle('collections:search', (_e, id, query) => workspaceStore.searchCollection(id, query));
+  ipcMain.handle('collections:export', (_e, id, format) => workspaceStore.exportCollectionMetadata(id, format));
+  ipcMain.handle('collections:folders', (_e) => workspaceStore.listCollectionFolders());
+  ipcMain.handle('collections:createFolder', (_e, name) => workspaceStore.createCollectionFolder(name));
+  ipcMain.handle('collections:setFolder', (_e, collectionId, folderId) => workspaceStore.setCollectionFolder(collectionId, folderId));
 
   // --------------------------------------------------------- relationships --
 

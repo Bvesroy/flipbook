@@ -9,6 +9,7 @@
 #   npm run install:app            # full: pack, sign, replace, relaunch
 #   npm run install:app -- --fast  # reuse dist/mac-arm64/FlipBook.app (already packed)
 #   npm run install:app -- --dry   # pack and verify, but do not touch /Applications
+#   npm run install:app -- --ensure # only build when the installed app is stale, then open it
 #
 # Signing: the only codesigning identity on this machine ("Iume Local Signer") is
 # invalid for the codesigning policy, so electron-builder's sign step fails with
@@ -20,20 +21,62 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${FLIPBOOK_APP_PATH:-/Applications/FlipBook.app}"
 BUILT="$ROOT/dist/mac-arm64/FlipBook.app"
-ASAR="$BUILT/Contents/Resources/app.asar"
 NODE_ELECTRON="$ROOT/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
 
 FAST=0
 DRY=0
+ENSURE=0
 for arg in "$@"; do
   case "$arg" in
     --fast) FAST=1 ;;
     --dry) DRY=1 ;;
+    --ensure) ENSURE=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
 step() { printf '\n== %s\n' "$1"; }
+
+# --ensure is the launcher's path: open the installed app when it already
+# carries this checkout, otherwise run the full build below first. It is
+# deliberately exclusive with the two build-shortcut flags.
+if [ "$ENSURE" -eq 1 ] && { [ "$FAST" -eq 1 ] || [ "$DRY" -eq 1 ]; }; then
+  echo "--ensure cannot be combined with --fast or --dry" >&2
+  exit 2
+fi
+
+if [ "$ENSURE" -eq 1 ]; then
+  if ELECTRON_RUN_AS_NODE=1 "$NODE_ELECTRON" "$ROOT/tools/app-current.js" "$TARGET" >/dev/null 2>&1; then
+    echo "$TARGET already carries this checkout; opening it"
+    open -a "$TARGET"
+    exit 0
+  fi
+  # The build takes a while with no window to show it, so say so up front.
+  osascript -e 'display notification "Rebuilding the app from the working tree…" with title "FlipBook"' >/dev/null 2>&1 || true
+fi
+
+# One builder at a time. Several agents can ask for a build (the Dock launcher,
+# a test run, a manual install), and two electron-builder runs writing the same
+# dist directory interleave file data into a corrupt app.asar. Serialise them;
+# a lock older than twenty minutes is from a killed run and is reclaimed.
+INSTALL_LOCK="${TMPDIR:-/tmp}/flipbook-install.lock"
+acquire_install_lock() {
+  local waited=0
+  while ! mkdir "$INSTALL_LOCK" 2>/dev/null; do
+    if [ -d "$INSTALL_LOCK" ] && [ -n "$(find "$INSTALL_LOCK" -maxdepth 0 -mmin +20 2>/dev/null)" ]; then
+      rmdir "$INSTALL_LOCK" 2>/dev/null || true
+      continue
+    fi
+    if [ "$waited" -ge 600 ]; then
+      echo "another FlipBook build is still running (lock: $INSTALL_LOCK)" >&2
+      exit 1
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  trap 'rmdir "$INSTALL_LOCK" 2>/dev/null' EXIT
+}
+acquire_install_lock
 
 step "packing from $ROOT"
 if [ "$FAST" -eq 1 ] && [ -d "$BUILT" ]; then
@@ -48,39 +91,16 @@ codesign --force --deep --sign - "$BUILT"
 codesign --verify --deep --strict "$BUILT"
 
 step "verifying the bundle carries this tree's code"
-# Content, not timestamps: every packed file under main/, renderer/ and
-# preload.js is compared byte for byte with the working tree, so a stale or
-# half-written bundle cannot be installed by accident.
-ELECTRON_RUN_AS_NODE=1 "$NODE_ELECTRON" -e "
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-const asar = require('$ROOT/node_modules/@electron/asar');
-const archive = '$ASAR';
-const listing = asar.listPackage(archive);
-const hash = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
-const wanted = listing.filter((p) => p.startsWith('/main/') || p.startsWith('/renderer/') || p === '/preload.js' || p === '/main.js');
-const stale = [];
-for (const entry of wanted) {
-  const onDisk = path.join('$ROOT', entry);          // listing paths start with '/'
-  const inArchive = entry.replace(/^\//, '');        // extractFile wants them without
-  if (!fs.existsSync(onDisk)) { stale.push(entry + ' (missing from disk)'); continue; }
-  if (!fs.statSync(onDisk).isFile()) continue;       // the listing includes directories
-  if (hash(asar.extractFile(archive, inArchive)) !== hash(fs.readFileSync(onDisk))) stale.push(entry);
-}
-if (stale.length) {
-  console.error('the bundle differs from the working tree in ' + stale.length + ' file(s):');
-  for (const entry of stale.slice(0, 10)) console.error('  ' + entry);
-  process.exit(1);
-}
-console.log('all ' + wanted.length + ' packed files match the working tree');
-"
+# Content, not timestamps: every packed file is compared byte for byte with the
+# working tree, so a stale or half-written bundle cannot be installed by
+# accident. The same check answers the launcher's "is the app current?" question.
+ELECTRON_RUN_AS_NODE=1 "$NODE_ELECTRON" "$ROOT/tools/app-current.js" "$BUILT"
 
 step "smoke test: the packed app really starts"
 # Bytes matching the tree is not the same as an app that opens. The bundle is
 # launched against a throwaway profile and must expose a rendered "Flipbook"
 # page, which is what a missing or half-written module breaks.
-SMOKE_PORT="${FLIPBOOK_SMOKE_PORT:-9339}"
+SMOKE_PORT="${FLIPBOOK_SMOKE_PORT:-$((9300 + RANDOM % 500))}"
 SMOKE_DIR="$(mktemp -d)"
 FLIPBOOK_USER_DATA="$SMOKE_DIR" "$BUILT/Contents/MacOS/FlipBook" \
   --remote-debugging-port="$SMOKE_PORT" > "$SMOKE_DIR/launch.log" 2>&1 &

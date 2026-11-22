@@ -82,9 +82,15 @@ function createWorkspaceStore({ db } = {}) {
     if (!single && !whole) throw new Error('A snapshot needs a workspace state with tabs');
     const id = newId('snap');
     const label = String(name || `Snapshot ${new Date().toLocaleString()}`).slice(0, 120);
-    const tabs = single
-      ? state.tabs.length
-      : state.workspaces.reduce((n, w) => n + ((w && Array.isArray(w.tabs)) ? w.tabs.length : 0), 0);
+    // A workspace in the session payload keeps its tabs under `tabState`; an
+    // older single-workspace snapshot keeps them at the top level.
+    const tabsOf = (w) => {
+      if (!w) return 0;
+      if (Array.isArray(w.tabs)) return w.tabs.length;
+      if (w.tabState && Array.isArray(w.tabState.tabs)) return w.tabState.tabs.length;
+      return 0;
+    };
+    const tabs = single ? state.tabs.length : state.workspaces.reduce((n, w) => n + tabsOf(w), 0);
     stmt(`INSERT INTO workspace_snapshots (id, workspace_id, workspace_name, name, state_json, tab_count, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(id, workspaceId == null ? null : String(workspaceId), workspaceName, label, JSON.stringify(state), tabs, now());
@@ -139,11 +145,14 @@ function createWorkspaceStore({ db } = {}) {
   }
 
   function mapCollection(row, { withItems = false } = {}) {
+    if (!row) return null;
     const collection = {
       id: row.id,
       name: row.name,
       description: row.description || '',
       color: row.color || null,
+      coverPath: row.cover_path || null,
+      folderId: row.folder_id || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       itemCount: stmt('SELECT COUNT(*) AS n FROM collection_items WHERE collection_id = ?').get(row.id).n
@@ -158,22 +167,25 @@ function createWorkspaceStore({ db } = {}) {
       .map((row) => mapCollection(row, { withItems }));
   }
 
-  function createCollection({ name, description = '', color = null } = {}) {
+  function createCollection({ name, description = '', color = null, coverPath = null, folderId = null } = {}) {
     const trimmed = String(name || '').trim();
     if (!trimmed) throw new Error('A collection needs a name');
     const id = newId('col');
-    stmt('INSERT INTO research_collections (id, name, description, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, trimmed, description, color, now(), now());
+    stmt('INSERT INTO research_collections (id, name, description, color, cover_path, folder_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, trimmed, description, color, coverPath, folderId, now(), now());
     return mapCollection(stmt('SELECT * FROM research_collections WHERE id = ?').get(id), { withItems: true });
   }
 
   function updateCollection(id, patch = {}) {
     const row = stmt('SELECT * FROM research_collections WHERE id = ?').get(id);
     if (!row) return null;
-    stmt('UPDATE research_collections SET name = ?, description = ?, color = ?, updated_at = ? WHERE id = ?')
+    const coverVal = patch.coverPath !== undefined ? patch.coverPath : (patch.cover !== undefined ? patch.cover : row.cover_path);
+    const folderVal = patch.folderId !== undefined ? patch.folderId : row.folder_id;
+    stmt('UPDATE research_collections SET name = ?, description = ?, color = ?, cover_path = ?, folder_id = ?, updated_at = ? WHERE id = ?')
       .run(patch.name != null ? String(patch.name).trim() || row.name : row.name,
         patch.description != null ? patch.description : row.description,
         patch.color !== undefined ? patch.color : row.color,
+        coverVal, folderVal,
         now(), id);
     return mapCollection(stmt('SELECT * FROM research_collections WHERE id = ?').get(id), { withItems: true });
   }
@@ -216,6 +228,116 @@ function createWorkspaceStore({ db } = {}) {
     return stmt('SELECT * FROM collection_items WHERE collection_id = ? ORDER BY position ASC, rowid ASC')
       .all(collectionId)
       .map(mapCollectionItem);
+  }
+
+  function moveCollectionItem(itemId, targetCollectionId) {
+    const target = stmt('SELECT id FROM research_collections WHERE id = ?').get(targetCollectionId);
+    if (!target) throw new Error('Target collection does not exist');
+    const item = stmt('SELECT * FROM collection_items WHERE id = ?').get(itemId);
+    if (!item) throw new Error('Collection item not found');
+    const sourceCollectionId = item.collection_id;
+    stmt('UPDATE collection_items SET collection_id = ? WHERE id = ?').run(targetCollectionId, itemId);
+    stmt('UPDATE research_collections SET updated_at = ? WHERE id IN (?, ?)').run(now(), targetCollectionId, sourceCollectionId);
+    return mapCollectionItem(stmt('SELECT * FROM collection_items WHERE id = ?').get(itemId));
+  }
+
+  function searchCollection(collectionId, query = '') {
+    const q = `%${String(query || '').trim().toLowerCase()}%`;
+    let rows;
+    if (collectionId && collectionId !== 'all') {
+      rows = stmt(`SELECT i.* FROM collection_items i
+                   LEFT JOIN books b ON b.id = i.book_id
+                   WHERE i.collection_id = ? AND (
+                     LOWER(i.title) LIKE ? OR
+                     LOWER(IFNULL(i.note, '')) LIKE ? OR
+                     LOWER(IFNULL(b.title, '')) LIKE ? OR
+                     LOWER(IFNULL(b.author, '')) LIKE ?
+                   )
+                   ORDER BY i.position ASC, i.rowid ASC`).all(collectionId, q, q, q, q);
+    } else {
+      rows = stmt(`SELECT i.* FROM collection_items i
+                   LEFT JOIN books b ON b.id = i.book_id
+                   WHERE LOWER(i.title) LIKE ? OR
+                         LOWER(IFNULL(i.note, '')) LIKE ? OR
+                         LOWER(IFNULL(b.title, '')) LIKE ? OR
+                         LOWER(IFNULL(b.author, '')) LIKE ?
+                   ORDER BY i.position ASC, i.rowid ASC`).all(q, q, q, q);
+    }
+    return rows.map(mapCollectionItem);
+  }
+
+  function createCollectionFolder(name) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) throw new Error('A folder needs a name');
+    const id = newId('cfolder');
+    stmt('INSERT INTO collection_folders (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run(id, trimmed, now(), now());
+    return { id, name: trimmed, collections: [] };
+  }
+
+  function listCollectionFolders() {
+    const folders = stmt('SELECT * FROM collection_folders ORDER BY name COLLATE NOCASE ASC').all();
+    const cols = listCollections({ withItems: false });
+    return folders.map((f) => ({
+      id: f.id,
+      name: f.name,
+      createdAt: f.created_at,
+      updatedAt: f.updated_at,
+      collections: cols.filter((c) => c.folderId === f.id)
+    }));
+  }
+
+  function setCollectionFolder(collectionId, folderId) {
+    const col = stmt('SELECT id FROM research_collections WHERE id = ?').get(collectionId);
+    if (!col) throw new Error('Collection not found');
+    stmt('UPDATE research_collections SET folder_id = ?, updated_at = ? WHERE id = ?').run(folderId || null, now(), collectionId);
+    return mapCollection(stmt('SELECT * FROM research_collections WHERE id = ?').get(collectionId));
+  }
+
+  function exportCollectionMetadata(collectionId, format = 'json') {
+    const collection = stmt('SELECT * FROM research_collections WHERE id = ?').get(collectionId);
+    if (!collection) throw new Error('Collection not found');
+    const mapped = mapCollection(collection, { withItems: true });
+    const fmt = String(format || 'json').toLowerCase();
+
+    if (fmt === 'bibtex') {
+      const entries = mapped.items.map((item, idx) => {
+        const citeKey = (item.book && item.book.author ? item.book.author.split(/\s+/).pop().toLowerCase() : 'ref') + (item.bookId || idx);
+        const title = item.title || (item.book && item.book.title) || 'Untitled';
+        const author = (item.book && item.book.author) || 'Unknown';
+        return `@article{${citeKey},\n  title = {${title}},\n  author = {${author}},\n  note = {${item.note || ''}}\n}`;
+      }).join('\n\n');
+      return { format: 'bibtex', mimeType: 'application/x-bibtex', content: entries, filename: `${mapped.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.bib` };
+    }
+
+    if (fmt === 'markdown') {
+      const lines = [
+        `# ${mapped.name}`,
+        '',
+        mapped.description ? `${mapped.description}\n` : '',
+        `**Exported:** ${new Date().toISOString()}`,
+        `**Documents:** ${mapped.items.length}`,
+        '',
+        '## Documents',
+        ''
+      ];
+      for (const item of mapped.items) {
+        lines.push(`### ${item.title}`);
+        if (item.book && item.book.author) lines.push(`- **Author:** ${item.book.author}`);
+        if (item.page) lines.push(`- **Page:** ${item.page}`);
+        if (item.note) lines.push(`- **Note:** ${item.note}`);
+        lines.push('');
+      }
+      return { format: 'markdown', mimeType: 'text/markdown', content: lines.join('\n'), filename: `${mapped.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.md` };
+    }
+
+    return {
+      format: 'json',
+      mimeType: 'application/json',
+      content: JSON.stringify(mapped, null, 2),
+      filename: `${mapped.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.json`,
+      collection: mapped
+    };
   }
 
   /** Collections a book belongs to, for the "add to collection" checkmarks. */
@@ -681,6 +803,12 @@ function createWorkspaceStore({ db } = {}) {
     removeCollectionItem,
     listCollectionItems,
     collectionsForBook,
+    moveCollectionItem,
+    searchCollection,
+    createCollectionFolder,
+    listCollectionFolders,
+    setCollectionFolder,
+    exportCollectionMetadata,
     // relationships
     listLinks,
     addLink,

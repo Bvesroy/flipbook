@@ -20,7 +20,7 @@ function mapResult(record) {
     abstract: record.abstractText,
     doi: record.doi,
     pmid: record.pmid,
-    pmcid: record.pmcId,
+    pmcid: record.pmcid || record.pmcId,
     authors: record.authorString ? record.authorString.split(/\s*;\s*/) : [],
     publication_date: record.firstPublicationDate,
     year: record.pubYear,
@@ -42,7 +42,23 @@ function createEuropePmcSource() {
     needs: [],
     home: 'https://europepmc.org',
     note: 'Biomedical and life-science literature with open-access full text.',
-    capabilities: { search: true, byIdentifier: true, references: false, citations: false, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: true,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      if (record.pdfUrl) return record.pdfUrl;
+      if (record.fullTextUrl && /\.pdf($|\?)/i.test(record.fullTextUrl)) return record.fullTextUrl;
+      const pmcid = record.pmcid || record.pmcId;
+      return pmcid ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${encodeURIComponent(pmcid)}&blobtype=pdf` : null;
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);

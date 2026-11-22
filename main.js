@@ -1,7 +1,10 @@
 const { app, BrowserWindow, Menu, shell, protocol, ipcMain } = require('electron');
 const path = require('path');
 const { registerIpc } = require('./main/ipc');
+const { createCloudService } = require('./main/cloud');
+const { registerCloudIpc } = require('./main/cloud/ipc');
 const { registerThumbnailScheme, attachThumbnailProtocol } = require('./main/thumb/protocol');
+const { registerPaperScheme, attachPaperProtocol } = require('./main/paper/protocol');
 const { createMetrics } = require('./main/perf');
 
 // One metrics registry for the process, created before anything else starts so
@@ -14,6 +17,10 @@ metrics.mark('startup:process');
 // Chromium answers from its decoded-image cache instead of re-reading a file.
 // This must happen before the app is ready.
 registerThumbnailScheme({ protocol });
+// Paper textures are content-addressed files served over their own scheme for
+// the same reason, plus one more: a texture URL then never carries a filesystem
+// path, so the renderer cannot name a file the library does not own.
+registerPaperScheme({ protocol });
 
 const isMac = process.platform === 'darwin';
 
@@ -137,7 +144,9 @@ function buildMenu() {
         { label: 'Add Folder to Browse…', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('menu:addFolder') },
         { type: 'separator' },
         { label: 'New Collection…', accelerator: 'CmdOrCtrl+N', click: () => send('menu:newCollection') },
+        { label: 'New Journal…', accelerator: 'CmdOrCtrl+Shift+J', click: () => send('menu:newJournal') },
         { type: 'separator' },
+        { label: 'Export Annotated PDF…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:exportAnnotatedPdf') },
         { label: 'Export / Backup Library…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('menu:exportBackup') },
         { label: 'Import / Restore Library…', accelerator: 'CmdOrCtrl+Shift+R', click: () => send('menu:importRestore') },
         { type: 'separator' },
@@ -235,13 +244,46 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// Cloud Explorer (Feature 03). Created after the library because it shares the
+// library's one SQLite connection: a cloud index write and a books write must be
+// able to share a transaction, and a second connection would make WAL the
+// arbiter of which one won.
+let cloudService = null;
+
 app.whenReady().then(() => {
   metrics.mark('startup:ready');
-  const { thumbnailEngine, scheduler } = registerIpc({ metrics });
+  const { thumbnailEngine, scheduler, store, paper } = registerIpc({ metrics });
   metrics.mark('startup:ipc-registered');
   metrics.measure('startup:process', 'startup:ipc-registered', 'startup:to-ipc');
   app.__flipbookScheduler = scheduler;
   attachThumbnailProtocol(thumbnailEngine, { protocol });
+  attachPaperProtocol(paper, { protocol });
+
+  const broadcast = (channel, payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  };
+  try {
+    cloudService = createCloudService({
+      store,
+      userData: app.getPath('userData'),
+      openExternal: (url) => shell.openExternal(url),
+      emit: (type, payload) => broadcast('cloud:event', { type, payload }),
+      log: (message) => console.log(message)
+    });
+    registerCloudIpc({
+      ipcMain,
+      service: cloudService,
+      broadcast,
+      log: (message) => console.log(message)
+    });
+    cloudService.start();
+  } catch (err) {
+    // A cloud subsystem that cannot start must not take the library with it.
+    console.error('cloud: failed to start:', err && err.message);
+    cloudService = null;
+  }
 
   // The tab strip tells the menu what is open; the menu is then rebuilt so
   // Command-1…9 and the window list describe the real tabs.
@@ -255,6 +297,14 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  if (cloudService) {
+    try {
+      cloudService.stop();
+    } catch (_) {}
+  }
 });
 
 app.on('window-all-closed', () => {

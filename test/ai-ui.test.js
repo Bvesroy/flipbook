@@ -193,7 +193,10 @@ if (!inElectron) {
       // A real .page node, without needing a PDF: the highlighter only needs the
       // page element and normalized rects.
       const marks = await js(`
-        const book = document.getElementById('book');
+        // The pane's book element only exists once a tab has been mounted, so fall
+        // back to the stage: these assertions are about the highlight layer, not
+        // about which host the synthetic page happens to hang from.
+        const book = document.getElementById('book') || document.getElementById('readerStage');
         const page = document.createElement('div');
         page.className = 'page is-rendered';
         page.dataset.page = '7';
@@ -244,7 +247,7 @@ if (!inElectron) {
 
     await t.test('a source with no geometry produces no highlight and says so', async () => {
       const state = await js(`
-        const book = document.getElementById('book');
+        const book = document.getElementById('book') || document.getElementById('readerStage');
         const page = document.createElement('div');
         page.className = 'page is-rendered';
         page.dataset.page = '3';
@@ -268,7 +271,7 @@ if (!inElectron) {
         const page = document.createElement('div');
         page.className = 'page is-rendered';
         page.dataset.page = '4';
-        document.getElementById('book').appendChild(page);
+        (document.getElementById('book') || document.getElementById('readerStage')).appendChild(page);
         const real = window.Reader.pageElement;
         window.Reader.pageElement = () => page;
         window.AIHighlights.apply([{ id: 'S1', page: 4, quote: 'q', precise: true, rects: [{ x: 0.2, y: 0.3, w: 0.3, h: 0.03 }] }], { follow: false });
@@ -313,22 +316,31 @@ if (!inElectron) {
           const page = window.Reader.page();
           const entry = await window.AIText.buildLayer(page);
           const host = window.Reader.pageElement(page);
-          const spans = host ? host.querySelectorAll('.ai-textlayer span') : [];
+          // The reader now keeps one always-on, offset-tagged text layer and the
+          // assistant reuses it, so a page may carry either layer. Both are
+          // selectable; only the assistant-owned one is CSS-scaled.
+          const layer = host ? host.querySelector('.ai-textlayer, .hl-textlayer') : null;
+          const spans = layer ? layer.querySelectorAll('span') : [];
           return {
             page,
             layers: window.AIText.layers.size,
             spans: spans.length,
             firstText: spans.length ? spans[0].textContent.slice(0, 24) : '',
-            transform: host && host.querySelector('.ai-textlayer') ? host.querySelector('.ai-textlayer').style.transform : ''
+            shared: !!(layer && layer.classList.contains('hl-textlayer')),
+            transform: layer ? layer.style.transform : ''
           };
         `);
         assert.equal(built.layers >= 1, true, 'a layer is mounted for the visible page');
         assert.ok(built.spans > 5, `the page has selectable spans (got ${built.spans})`);
-        assert.match(built.transform, /^scale\(/, 'the layer is scaled to the page box, not to a fixed size');
+        if (built.shared) {
+          assert.equal(built.transform, '', 'the shared layer is laid out in page pixels, not scaled');
+        } else {
+          assert.match(built.transform, /^scale\(/, 'the layer is scaled to the page box, not to a fixed size');
+        }
 
         const selection = await js(`
           const host = window.Reader.pageElement(window.Reader.page());
-          const spans = [...host.querySelectorAll('.ai-textlayer span')].filter((s) => s.textContent.trim().length > 3);
+          const spans = [...host.querySelectorAll('.ai-textlayer span, .hl-textlayer span')].filter((s) => s.textContent.trim().length > 3);
           if (spans.length < 2) return null;
           const range = document.createRange();
           range.setStart(spans[0].firstChild, 0);

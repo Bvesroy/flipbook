@@ -24,7 +24,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 
 const { INDEX_VERSION, LIMITS } = require('./contracts');
 const { extractDocument } = require('./extract');
@@ -36,36 +35,9 @@ function abortError() {
   return err;
 }
 
-/** Identity of a file's contents, cheap enough to run on every open.
- *
- *  Size plus mtime alone is not enough (a replaced file can preserve both), and a
- *  full hash of a 300 MB scan is not cheap. Hashing the first and last 256 KiB
- *  plus the size and mtime catches every realistic edit while reading 0.5 MB. */
-async function fileFingerprint(filePath) {
-  const stat = await fs.promises.stat(filePath);
-  const handle = await fs.promises.open(filePath, 'r');
-  try {
-    const span = 256 * 1024;
-    const first = Buffer.alloc(Math.min(span, stat.size));
-    await handle.read(first, 0, first.length, 0);
-    const lastLen = Math.min(span, stat.size);
-    const last = Buffer.alloc(lastLen);
-    if (lastLen > 0) await handle.read(last, 0, lastLen, Math.max(0, stat.size - lastLen));
-    const hash = crypto.createHash('sha256');
-    hash.update(String(stat.size));
-    hash.update(String(Math.round(stat.mtimeMs)));
-    hash.update(first);
-    hash.update(last);
-    return {
-      docId: hash.digest('hex').slice(0, 32),
-      size: stat.size,
-      mtimeMs: Math.round(stat.mtimeMs),
-      filePath
-    };
-  } finally {
-    await handle.close();
-  }
-}
+// Document identity is owned by Feature 3's text engine (main/text/fingerprint.js):
+// the AI index and the text cache must key the same file to the same docId.
+const { fileFingerprint } = require('../text/fingerprint');
 
 function createIndexer({
   cacheDir,

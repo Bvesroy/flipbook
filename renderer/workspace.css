@@ -1409,7 +1409,13 @@ body.ws-open #toastStack {
 /* Dark paper support: the workspace follows the app theme. */
 [data-theme='dark'] .wspage__paper,
 .theme-dark .wspage__paper {
-  background: #fff;
+  background: #1c1c1e !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='dark'] .wspage__canvas,
+.theme-dark .wspage__canvas {
+  filter: invert(1) hue-rotate(180deg) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1424,10 +1430,4 @@ body.ws-open #toastStack {
   .pane.is-flash::after {
     animation: none;
   }
-}
-
-/* The split affordance in the reader chrome: a glyph, not an icon asset. */
-.reader__glyph {
-  font-size: 14px;
-  line-height: 1;
 }

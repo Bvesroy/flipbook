@@ -1,0 +1,691 @@
+/* ============================================================================
+   CAP Phase 3 — layers, overview, sticky notes, shortcut editor.
+
+   Loaded after renderer/app.css. Everything here reads the design tokens; the
+   fallbacks exist only so the file is also legible in isolation. No raw colour
+   is used for chrome, and every animation is disabled under Reduce Motion.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   Shared controls
+   --------------------------------------------------------------------------- */
+
+.cap-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-md, 28px);
+  height: var(--control-md, 28px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--fg-secondary, #57534e);
+  font: inherit;
+  font-size: var(--text-sm, 12px);
+  line-height: 1;
+  cursor: default;
+  transition: background var(--duration-fast, 130ms) var(--ease-out, ease),
+    color var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+
+.cap-icon-btn:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.045));
+  color: var(--fg-primary, #1c1a18);
+}
+
+.cap-icon-btn:active {
+  background: var(--bg-pressed, rgba(0, 0, 0, 0.085));
+}
+
+.cap-icon-btn:focus-visible,
+.cap-btn:focus-visible,
+.cap-layer:focus-visible,
+.cap-nav__row:focus-visible {
+  outline: 2px solid var(--accent, #0a84ff);
+  outline-offset: 1px;
+}
+
+.cap-icon-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.cap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+  height: var(--control-md, 28px);
+  padding: 0 var(--space-3, 12px);
+  border: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg-elevated, #fff);
+  color: var(--fg-primary, #1c1a18);
+  font: inherit;
+  font-size: var(--text-sm, 12px);
+  cursor: default;
+  transition: background var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+
+.cap-btn:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.045));
+}
+
+.cap-btn--primary {
+  background: var(--accent, #0a84ff);
+  border-color: transparent;
+  color: var(--fg-on-accent, #fff);
+}
+
+.cap-btn--primary:hover {
+  background: var(--accent-pressed, #0060df);
+}
+
+.cap-btn--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-secondary, #57534e);
+}
+
+.cap-chip--sm {
+  height: 22px;
+  padding: 0 var(--space-2, 8px);
+  font-size: var(--text-xs, 11px);
+}
+
+/* ---------------------------------------------------------------------------
+   Layer panel
+   --------------------------------------------------------------------------- */
+
+.cap-layers {
+  position: absolute;
+  top: 72px;
+  right: 16px;
+  z-index: 1001;
+  display: flex;
+  flex-direction: column;
+  width: 264px;
+  max-height: min(520px, calc(100vh - 140px));
+  padding: var(--space-2, 8px);
+  border: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+  border-radius: var(--radius-lg, 10px);
+  background: var(--bg-elevated, #fff);
+  box-shadow: var(--shadow-panel, 0 12px 40px rgba(28, 26, 24, 0.16));
+  color: var(--fg-primary, #1c1a18);
+  font-family: var(--font-ui, -apple-system, sans-serif);
+  font-size: var(--text-sm, 12px);
+  user-select: none;
+  animation: cap-panel-in var(--duration-base, 180ms) var(--ease-out, ease);
+}
+
+.cap-layers[hidden] {
+  display: none;
+}
+
+@keyframes cap-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cap-layers__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: var(--space-1, 4px) var(--space-1, 4px) var(--space-2, 8px);
+}
+
+.cap-layers__title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cap-layers__eyebrow {
+  font-size: var(--text-base, 13px);
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: var(--tracking-snug, -0.011em);
+}
+
+.cap-layers__sub {
+  font-size: var(--text-2xs, 10px);
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-layers__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.cap-layer {
+  display: grid;
+  grid-template-columns: 12px 24px 24px 16px 1fr auto 16px 16px;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 var(--space-1, 4px);
+  border-radius: var(--radius-sm, 4px);
+  cursor: default;
+}
+
+.cap-layer:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.045));
+}
+
+.cap-layer.is-hidden .cap-layer__name,
+.cap-layer.is-hidden .cap-layer__glyph {
+  opacity: 0.45;
+}
+
+.cap-layer.is-locked .cap-layer__name {
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-layer.is-dragging {
+  opacity: 0.5;
+}
+
+.cap-layer.is-drop {
+  box-shadow: inset 0 -2px 0 var(--accent, #0a84ff);
+}
+
+.cap-layer__drag {
+  color: var(--fg-quaternary, #a9a39c);
+  font-size: 9px;
+  letter-spacing: -1px;
+  cursor: grab;
+}
+
+.cap-layer__toggle {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  font-size: 11px;
+  line-height: 1;
+  cursor: default;
+  opacity: 0.75;
+}
+
+.cap-layer__toggle:hover {
+  background: var(--bg-pressed, rgba(0, 0, 0, 0.085));
+  opacity: 1;
+}
+
+.cap-layer__glyph {
+  font-size: 12px;
+  color: var(--fg-secondary, #57534e);
+  text-align: center;
+}
+
+.cap-layer__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cap-layer__count {
+  min-width: 16px;
+  font-size: var(--text-2xs, 10px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary, #86807a);
+  text-align: right;
+}
+
+.cap-layer__step {
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--fg-tertiary, #86807a);
+  font-size: 10px;
+  opacity: 0;
+  cursor: default;
+}
+
+.cap-layer:hover .cap-layer__step,
+.cap-layer:focus-within .cap-layer__step {
+  opacity: 1;
+}
+
+.cap-layer__step:hover {
+  background: var(--bg-pressed, rgba(0, 0, 0, 0.085));
+  color: var(--fg-primary, #1c1a18);
+}
+
+.cap-layers__move {
+  padding: var(--space-2, 8px) var(--space-1, 4px) 0;
+  border-top: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+  margin-top: var(--space-1, 4px);
+}
+
+.cap-layers__move-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: var(--text-2xs, 10px);
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-layers__select {
+  flex: 1;
+  height: 22px;
+  border: 1px solid var(--border-input, rgba(0, 0, 0, 0.12));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-elevated, #fff);
+  font: inherit;
+  font-size: var(--text-xs, 11px);
+  color: var(--fg-primary, #1c1a18);
+}
+
+.cap-layers__arrange {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: var(--space-2, 8px) 0 0;
+}
+
+.cap-layers__sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 var(--space-1, 4px);
+  background: var(--border-hairline, rgba(0, 0, 0, 0.085));
+}
+
+.cap-layers__foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-1, 4px);
+}
+
+/* ---------------------------------------------------------------------------
+   Annotation overview
+   --------------------------------------------------------------------------- */
+
+.cap-nav {
+  position: absolute;
+  top: 72px;
+  right: 16px;
+  z-index: 1001;
+  display: flex;
+  flex-direction: column;
+  width: 296px;
+  max-height: min(620px, calc(100vh - 140px));
+  border: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+  border-radius: var(--radius-lg, 10px);
+  background: var(--bg-elevated, #fff);
+  box-shadow: var(--shadow-panel, 0 12px 40px rgba(28, 26, 24, 0.16));
+  color: var(--fg-primary, #1c1a18);
+  font-family: var(--font-ui, -apple-system, sans-serif);
+  overflow: hidden;
+  animation: cap-panel-in var(--duration-base, 180ms) var(--ease-out, ease);
+}
+
+.cap-nav[hidden] {
+  display: none;
+}
+
+.cap-nav__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-2, 8px) var(--space-1, 4px);
+}
+
+.cap-nav__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2, 8px);
+}
+
+.cap-nav__eyebrow {
+  font-size: var(--text-base, 13px);
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: var(--tracking-snug, -0.011em);
+}
+
+.cap-nav__count {
+  font-size: var(--text-xs, 11px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-nav__controls {
+  display: flex;
+  gap: 1px;
+}
+
+.cap-nav__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+  margin: 0 var(--space-2, 8px) var(--space-2, 8px);
+  padding: 0 var(--space-2, 8px);
+  height: 26px;
+  border: 1px solid var(--border-input, rgba(0, 0, 0, 0.12));
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg-input, rgba(0, 0, 0, 0.045));
+}
+
+.cap-nav__search:focus-within {
+  background: var(--bg-input-focus, #fff);
+  border-color: var(--accent, #0a84ff);
+}
+
+.cap-nav__search-glyph {
+  color: var(--fg-tertiary, #86807a);
+  font-size: var(--text-sm, 12px);
+}
+
+.cap-nav__input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm, 12px);
+  color: var(--fg-primary, #1c1a18);
+  outline: none;
+}
+
+.cap-nav__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 0 var(--space-2, 8px) var(--space-2, 8px);
+}
+
+.cap-nav__map {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 14px;
+  margin: 0 var(--space-2, 8px) var(--space-2, 8px);
+  padding: 0 1px;
+}
+
+.cap-nav__tick {
+  flex: 1 1 0;
+  min-width: 1px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: var(--bg-skeleton, rgba(0, 0, 0, 0.055));
+  cursor: default;
+  transition: background var(--duration-fast, 130ms) var(--ease-out, ease),
+    height var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+
+.cap-nav__tick:hover {
+  background: var(--accent-subtle, rgba(10, 132, 255, 0.13));
+}
+
+.cap-nav__tick.is-marked {
+  height: 12px;
+  background: var(--accent, #0a84ff);
+  opacity: 0.75;
+}
+
+.cap-nav__viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+}
+
+.cap-nav__spacer {
+  position: absolute;
+  inset: 0 0 auto 0;
+}
+
+.cap-nav__rows {
+  position: absolute;
+  inset: 0 0 auto 0;
+}
+
+.cap-nav__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: 34px 1fr auto;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  width: 100%;
+  padding: 0 var(--space-2, 8px);
+  border: 0;
+  border-bottom: 1px solid var(--border-soft, rgba(0, 0, 0, 0.06));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.cap-nav__row:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.045));
+}
+
+.cap-nav__row.is-current {
+  background: var(--accent-subtle, rgba(10, 132, 255, 0.13));
+}
+
+.cap-nav__page {
+  font-size: var(--text-xs, 11px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-nav__main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cap-nav__row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm, 12px);
+  color: var(--fg-primary, #1c1a18);
+}
+
+.cap-nav__row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-2xs, 10px);
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-nav__badge {
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-selected, rgba(0, 0, 0, 0.075));
+  font-size: var(--text-2xs, 10px);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--fg-secondary, #57534e);
+}
+
+.cap-nav__empty {
+  padding: var(--space-6, 24px) var(--space-4, 16px);
+  text-align: center;
+  font-size: var(--text-sm, 12px);
+  color: var(--fg-tertiary, #86807a);
+  line-height: var(--leading-normal, 1.5);
+}
+
+.cap-nav__foot {
+  padding: var(--space-2, 8px);
+  border-top: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+  font-size: var(--text-2xs, 10px);
+  color: var(--fg-tertiary, #86807a);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------------
+   Shortcut editor
+   --------------------------------------------------------------------------- */
+
+.cap-modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 50);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6, 24px);
+  background: var(--bg-scrim, rgba(30, 28, 26, 0.28));
+  animation: cap-fade-in var(--duration-fast, 130ms) var(--ease-out, ease);
+}
+
+@keyframes cap-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cap-modal__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(680px, 90vh);
+  border-radius: var(--radius-xl, 14px);
+  background: var(--bg-elevated, #fff);
+  box-shadow: var(--shadow-modal, 0 24px 68px rgba(28, 26, 24, 0.26));
+  color: var(--fg-primary, #1c1a18);
+  font-family: var(--font-ui, -apple-system, sans-serif);
+  overflow: hidden;
+}
+
+.cap-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4, 16px) var(--space-4, 16px) var(--space-2, 8px);
+}
+
+.cap-modal__head h2 {
+  margin: 0;
+  font-size: var(--text-md, 15px);
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: var(--tracking-snug, -0.011em);
+}
+
+.cap-modal__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 var(--space-4, 16px) var(--space-4, 16px);
+}
+
+.cap-shortcut-group h3 {
+  margin: var(--space-4, 16px) 0 var(--space-2, 8px);
+  font-size: var(--text-2xs, 10px);
+  font-weight: var(--weight-semibold, 600);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label, 0.06em);
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4, 16px);
+  padding: var(--space-1, 4px) 0;
+  border-bottom: 1px solid var(--border-soft, rgba(0, 0, 0, 0.06));
+}
+
+.cap-shortcut-row__label {
+  font-size: var(--text-sm, 12px);
+}
+
+.cap-shortcut-row__key {
+  min-width: 92px;
+  height: 24px;
+  padding: 0 var(--space-2, 8px);
+  border: 1px solid var(--border-input, rgba(0, 0, 0, 0.12));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-raised, #fbfaf9);
+  font: inherit;
+  font-size: var(--text-xs, 11px);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-primary, #1c1a18);
+  cursor: default;
+}
+
+.cap-shortcut-row__key.is-recording {
+  border-color: var(--accent, #0a84ff);
+  color: var(--accent-fg, #0071e3);
+}
+
+.cap-shortcut-row__key.is-conflict {
+  border-color: #ff3b30;
+  color: #b3261e;
+}
+
+.cap-modal__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border-top: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.085));
+}
+
+.cap-modal__status {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-2xs, 10px);
+  color: var(--fg-tertiary, #86807a);
+}
+
+.cap-modal__status.is-warning {
+  color: #b3261e;
+}
+
+/* ---------------------------------------------------------------------------
+   Reader-side integration
+   --------------------------------------------------------------------------- */
+
+/* The overlay's pointer-events are owned by app.css and by engine.setActive()
+   (`.is-armed`). Repeating the rule here would arm every pane's overlay at
+   once, so split view could no longer be focused by clicking the other page. */
+
+/* Keep the CAP panels above page transforms without escaping the reader. */
+.reader__stage {
+  position: relative;
+}
+
+/* Reduced motion: no sliding, no spring, no fade. */
+@media (prefers-reduced-motion: reduce) {
+  .cap-layers,
+  .cap-nav,
+  .cap-modal {
+    animation: none !important;
+    transition: none !important;
+  }
+}

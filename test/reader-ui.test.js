@@ -26,7 +26,8 @@ if (!inElectron) {
   const { app, BrowserWindow } = require('electron');
 
   app.setName('flipbook');
-  app.setPath('userData', path.join(app.getPath('appData'), 'flipbook'));
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'flipbook-reader-ui-'));
+  app.setPath('userData', sandbox);
 
   let win;
 
@@ -81,6 +82,12 @@ if (!inElectron) {
     // before the first refresh, and refresh is what fills Store.state.books.
     await js(`window.FB.applyTheme('light'); window.Store.navigate('all'); await window.Library.refresh(); return true;`);
     await wait(600);
+    let hasBooks = await js(`return Boolean(window.Store.state.books && window.Store.state.books.length);`);
+    if (!hasBooks) {
+      const fixturePdf = path.join(ROOT, 'benchmarks/thumbnails/.fixtures/standard.pdf');
+      await js(`await window.flipbook.importPaths(${JSON.stringify([fixturePdf])}); await window.Library.refresh(); return true;`);
+      await wait(600);
+    }
     const opened = await js(`
       const books = window.Store.state.books;
       if (!books.length) return false;

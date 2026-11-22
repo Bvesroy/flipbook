@@ -25,6 +25,10 @@
     discoveryId: null,        // canonical key when a discovery detail is open
     authorName: null,
     layout: localStorage.getItem('flipbook.layout') || 'grid',
+    // Which reading list the home page is showing. It survives a relaunch for
+    // the same reason the layout does: it is a standing preference about how
+    // the library opens, not a transient click.
+    shelf: localStorage.getItem('flipbook.shelf') || 'all',
     sort: localStorage.getItem('flipbook.sort') || 'created_at',
     sortOrder: localStorage.getItem('flipbook.sortOrder') || 'desc',
     filter: localStorage.getItem('flipbook.filter') || 'all',
@@ -106,6 +110,12 @@
   function setFilter(filter) {
     persist('flipbook.filter', filter);
     set({ filter });
+  }
+
+  /** Which reading list the home page shows. The view repaints itself. */
+  function setShelf(shelf) {
+    persist('flipbook.shelf', shelf);
+    set({ shelf });
   }
 
   function setSearchFilters(patch) {
@@ -329,6 +339,7 @@
     setSortOrder,
     toggleSortOrder,
     setFilter,
+    setShelf,
     toggleSidebar,
     select,
     closeInspector,

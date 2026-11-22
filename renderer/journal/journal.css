@@ -1,0 +1,957 @@
+/* ============================================================================
+   Journals: the shelf and the page editor.
+
+   The shelf shows documents, so it is built like a shelf: a light plate per
+   journal, the first page as the page actually looks, and the facts a reader
+   needs to tell two notebooks apart — page count, paper, direction.
+
+   Nothing here renames the library's own vocabulary: the section uses the same
+   content padding, the same control heights and the same type ramp as the rest
+   of Flipbook, so moving between the library and the journals is a change of
+   subject rather than a change of application.
+   ========================================================================== */
+
+.content--journals {
+  padding: 0;
+  overflow-y: auto;
+}
+
+.journals {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 34px 40px 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.journals__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.journals__title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--fg-primary);
+}
+
+.journals__lede {
+  margin: 8px 0 0;
+  max-width: 62ch;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+}
+
+.journals__tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.journals__search {
+  width: 220px;
+}
+
+/* --------------------------------- shelf --------------------------------- */
+
+.journals__shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 22px 20px;
+}
+
+.jcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 10px;
+  border-radius: 14px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-hairline);
+  transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.jcard:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+  box-shadow: 0 12px 26px -18px rgba(0, 0, 0, 0.5);
+}
+
+.jcard.is-selected {
+  border-color: var(--accent);
+}
+
+.jcard__open {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.jcard__cover {
+  margin: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-cover-plate);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 24px -18px rgba(0, 0, 0, 0.6);
+  /* The bound edge: a hairline on the spine side, the same cue the reader uses. */
+  border-left: 3px solid rgba(0, 0, 0, 0.14);
+}
+
+.jcard__canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.jcard__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.jcard__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jcard__subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jcard__facts {
+  margin: 2px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  color: var(--fg-placeholder);
+}
+
+.jcard__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.jcard:hover .jcard__actions,
+.jcard:focus-within .jcard__actions,
+.jcard.is-selected .jcard__actions {
+  opacity: 1;
+}
+
+/* ------------------------------- controls -------------------------------- */
+
+.jbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-md);
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+
+.jbtn:hover {
+  background: var(--bg-hover);
+}
+
+.jbtn--primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--fg-on-accent);
+}
+
+.jbtn--primary:hover {
+  background: var(--accent-pressed);
+}
+
+.jbtn--quiet {
+  background: transparent;
+}
+
+.jbtn--danger {
+  color: var(--danger);
+  border-color: var(--danger-subtle);
+}
+
+.jbtn--small {
+  height: var(--control-sm);
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.jbtn--icon {
+  width: var(--control-md);
+  padding: 0;
+  justify-content: center;
+}
+
+.jbtn__icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.jfield {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.jfield__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-placeholder);
+}
+
+.jfield__input {
+  height: var(--control-md);
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--fg-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.jfield__input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-input-focus);
+}
+
+/* ------------------------------ empty state ------------------------------- */
+
+.journals__empty {
+  border: 1px dashed var(--border-soft);
+  border-radius: 16px;
+  padding: 46px 30px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.journals__empty-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.journals__empty-body {
+  margin: 0;
+  max-width: 52ch;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+}
+
+/* --------------------------------- sheet ---------------------------------- */
+
+.jsheet {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  background: var(--bg-scrim);
+  backdrop-filter: blur(2px);
+}
+
+.jsheet__panel {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: 26px;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.6);
+}
+
+.jsheet__title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.jsheet__lede {
+  margin: 6px 0 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fg-secondary);
+}
+
+.jsheet__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
+}
+
+.jsheet__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+/* -------------------------------- editor ---------------------------------- */
+
+.jeditor {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 380;
+  width: min(420px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px 26px;
+  overflow-y: auto;
+  background: var(--bg-raised);
+  border-left: 1px solid var(--border-hairline);
+  box-shadow: -24px 0 60px -40px rgba(0, 0, 0, 0.6);
+  animation: jeditor-in var(--duration-panel) var(--ease-drawer);
+}
+
+@keyframes jeditor-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jeditor {
+    animation: none;
+  }
+  .jcard {
+    transition: none;
+  }
+}
+
+.jeditor__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.jeditor__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jeditor__settings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.jeditor__settings .jfield:first-child {
+  grid-column: 1 / -1;
+}
+
+.jeditor__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.jeditor__page {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-secondary);
+}
+
+.jeditor__text {
+  width: 100%;
+  min-height: 220px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--fg-primary);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.jeditor__text:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-input-focus);
+}
+
+.jeditor__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-placeholder);
+}
+
+.jeditor__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* ============================================================================
+   Reader furniture: the alternate page surfaces, the navigation panel, and the
+   viewing-mode and speed controls.
+
+   These are styled here rather than in app.css because they are the journal's
+   contribution to the reader (the surfaces a journal needed), but nothing in
+   them names a journal: a PDF in scroll mode gets the same column, the same
+   panel and the same controls. Colours come from the application's tokens, so a
+   dark paper, a dark window and a light window all read correctly.
+   ========================================================================== */
+
+/* ------------------------------ page surfaces ----------------------------- */
+
+/* Scroll and grid are not page turns, so they sit on top of the flip book in
+   the same stage rather than pretending to be pages inside it. */
+.jv {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  /* The top chrome floats over the stage, so the first page has to start below
+     it rather than behind it. */
+  padding: 96px var(--space-6) var(--space-8);
+  background: var(--paper-bg, var(--paper-light-bg));
+  animation: content-in var(--duration-base) var(--ease-out) both;
+}
+
+.jv[hidden] {
+  display: none;
+}
+
+.jv__column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  margin: 0 auto;
+  width: max-content;
+  max-width: 100%;
+}
+
+/* A row of four pages should look like four pages, not four columns stretched
+   across the window, so the tiles keep a page's width and the row is centred. */
+.jv__grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: var(--space-5);
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.jv__grid .jv__cell {
+  flex: 0 0 auto;
+  width: 168px;
+}
+
+.jv__cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.jv__cell:hover {
+  transform: translateY(-2px);
+}
+
+.jv__cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.jv__canvas {
+  display: block;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 8px 22px rgb(0 0 0 / 10%);
+  border: 1px solid var(--border-hairline);
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.jv--scroll .jv__canvas {
+  border-radius: 4px;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 10%), 0 18px 44px rgb(0 0 0 / 14%);
+}
+
+.jv__cell.is-current .jv__canvas {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.jv__label {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+  opacity: 0.75;
+}
+
+/* ---------------------------- navigation panel ---------------------------- */
+
+/* Docked right, like the bookmarks/notes panel: one drawer idiom in a reader
+   that already has one. It slides in rather than fading, so it reads as a
+   surface pushed in from the edge, not as a modal over the page. */
+.jnav {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-width: 84vw;
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-panel);
+  color: var(--fg-primary);
+  overflow: hidden;
+  transform: translateX(100%);
+  transition: transform var(--duration-panel) var(--ease-drawer);
+}
+
+.jnav[hidden] {
+  display: none;
+}
+
+.jnav.is-open {
+  transform: translateX(0);
+}
+
+.jnav__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: calc(var(--toolbar-height) + var(--space-2)) var(--space-2) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-raised);
+}
+
+.jnav__title {
+  margin-right: auto;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-snug);
+}
+
+.jnav__tabs {
+  display: flex;
+  gap: 2px;
+  padding: var(--space-2) var(--space-2) 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.jnav__tab {
+  flex: 1;
+  padding: 7px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  transition: color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.jnav__tab:hover {
+  color: var(--fg-primary);
+  background: var(--bg-hover);
+}
+
+.jnav__tab.is-active {
+  color: var(--fg-primary);
+  border-bottom-color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+.jnav__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.jnav__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2);
+}
+
+.jnav__empty {
+  padding: var(--space-5) var(--space-3);
+  text-align: center;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--fg-tertiary);
+}
+
+.jnav__empty-title {
+  margin-bottom: 4px;
+  font-weight: var(--weight-semibold);
+  color: var(--fg-secondary);
+}
+
+/* Contents */
+
+.jnav__toc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.jnav__toc-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 6px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jnav__toc-row:hover {
+  background: var(--bg-hover);
+}
+
+.jnav__toc-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.jnav__toc-row[data-level='2'] {
+  padding-left: var(--space-5);
+  color: var(--fg-secondary);
+}
+
+.jnav__toc-row[data-level='3'] {
+  padding-left: var(--space-6);
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+}
+
+.jnav__toc-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jnav__toc-page {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+/* Pages */
+
+.jnav__thumbs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-1);
+}
+
+.jnav__thumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font: inherit;
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jnav__thumb:hover {
+  background: var(--bg-hover);
+}
+
+.jnav__thumb.is-current {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+
+.jnav__thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.jnav__thumb-frame {
+  flex: 0 0 auto;
+  width: 108px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 14%);
+  overflow: hidden;
+}
+
+.jnav__thumb-canvas {
+  display: block;
+  max-width: 100%;
+}
+
+.jnav__thumb-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.jnav__thumb-num {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+}
+
+.jnav__thumb-title {
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Recent */
+
+.jnav__recent {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.jnav__recent-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 7px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jnav__recent-row:hover {
+  background: var(--bg-hover);
+}
+
+.jnav__recent-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.jnav__recent-page {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-secondary);
+}
+
+.jnav__recent-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+}
+
+/* ----------------------- viewing mode and turn speed ---------------------- */
+
+.viewmodes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.viewmode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 2px 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.01em;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.viewmode:hover {
+  color: var(--fg-primary);
+  background: var(--bg-hover);
+}
+
+.viewmode.is-active {
+  color: var(--fg-on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.viewmode:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.viewmode [data-icon] {
+  display: block;
+}
+
+.speedrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.speedrow select {
+  flex: 1;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--fg-primary);
+  cursor: pointer;
+}
+
+.speedrow select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The dark paper is a scene, not a theme swap: the panel keeps its own surface
+   but the empty states and page numbers have to stay legible against it. */
+.reader[data-paper='dark'] .jv__label {
+  color: var(--paper-dark-fg);
+  opacity: 0.6;
+}
+
+@media (max-width: 900px) {
+  .jnav {
+    width: min(300px, calc(100% - var(--space-5)));
+  }
+
+  .jv {
+    padding: calc(var(--toolbar-height) + var(--space-3)) var(--space-2) var(--space-6);
+  }
+
+  .viewmodes {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .viewmode {
+    font-size: 9px;
+    padding: 6px 1px;
+  }
+}
+/* The drawer takes the right edge, so the body gives it that edge: the stages
+   are flex children of the body, and the flip engine measures its stage, so
+   narrowing the body is the only way the spread actually gets smaller instead
+   of sliding under the panel. (Same idiom as the spaces drawer.) */
+.reader.is-nav .reader__body {
+  right: 320px;
+}

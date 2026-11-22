@@ -44,7 +44,15 @@ function createDoajSource() {
     needs: [],
     home: 'https://doaj.org',
     note: 'Articles from journals verified as open access.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: false,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);
@@ -57,6 +65,21 @@ function createDoajSource() {
       if (!res.ok) return failed('doaj', res.reason);
       const results = (res.json.results || []).map(mapRecord).filter(Boolean);
       return ok('doaj', results);
+    },
+
+    async byIdentifier(ctx, ids = {}) {
+      const id = ids.doi || ids.id;
+      if (!id) return null;
+      const url = `${API}/${encodeURIComponent(id)}?pageSize=1`;
+      const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 15000 });
+      if (!res.ok) return { error: res.reason, record: null };
+      const results = (res.json.results || []).map(mapRecord).filter(Boolean);
+      return { error: results.length ? null : 'invalid', record: results[0] || null };
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      return record.pdfUrl || null;
     }
   });
 }

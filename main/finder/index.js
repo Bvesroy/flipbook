@@ -241,6 +241,164 @@ function createFinderService(options = {}) {
 
   // -------------------------------- batches --------------------------------
 
+  /**
+   * Import a discovered paper into the library.
+   *
+   * A discovery result is not a book. This function is the seam that turns one
+   * into a real library row by reusing the same pipeline a found PDF goes
+   * through: an existing book that already represents the work is reused, a new
+   * row is created only when there is none, the resolver is asked for an open
+   * copy, and the downloader/registrar do the rest.
+   *
+   * A direct `pdfUrl` from the source is used as a fallback when the resolver
+   * cannot find an open copy. A paper with neither an identifier nor an open URL
+   * is refused rather than downloaded from a guessed address.
+   *
+   * @param {object} paper - a normalised research paper
+   * @param {object} [options]
+   * @returns {Promise<object>}
+   */
+  async function importDiscovered(paper, options = {}) {
+    if (!paper || !paper.title) {
+      throw new FinderError('That record has no title to import.', { reason: 'no-metadata' });
+    }
+    const ids = {
+      title: paper.title,
+      doi: paper.doi || null,
+      arxivId: paper.arxivId || null,
+      year: paper.year || null,
+      publisher: paper.publisher || null,
+      abstract: paper.abstract || null
+    };
+    const pdfUrl = /^https?:\/\//i.test(String(paper.pdfUrl || '')) ? paper.pdfUrl : null;
+    const landingUrl = /^https?:\/\//i.test(String(paper.landingUrl || '')) ? paper.landingUrl : null;
+    if (!ids.doi && !ids.arxivId && !pdfUrl) {
+      return { ok: false, reason: 'no-identifier', message: 'This record has no DOI, arXiv id or open PDF to fetch.' };
+    }
+
+    const existing = store.findBookByPublication
+      ? store.findBookByPublication({ doi: ids.doi, arxivId: ids.arxivId })
+      : null;
+    let book = existing && existing.book ? existing.book : null;
+    const localFile = book
+      ? (book.offline_copy_path || (!/^https?:/i.test(String(book.path || '')) ? book.path : null))
+      : null;
+    if (localFile && fs.existsSync(localFile)) {
+      return { ok: true, alreadyInLibrary: true, book, message: 'This paper is already in your library.' };
+    }
+
+    if (!book) {
+      const folderId = options.folderId == null ? null : Number(options.folderId);
+      const bookId = store.addBook({
+        title: ids.title,
+        author: Array.isArray(paper.authors) ? paper.authors.join(', ') || null : (paper.authors || null),
+        path: pdfUrl || landingUrl || (ids.doi ? `https://doi.org/${ids.doi}` : `https://arxiv.org/abs/${ids.arxivId}`),
+        pageCount: null,
+        sizeBytes: null,
+        folderId,
+        format: 'pdf'
+      });
+      store.updateBook(bookId, {
+        origin: 'remote',
+        source: 'remote',
+        remoteUrl: pdfUrl || landingUrl || null,
+        remoteProvider: Array.isArray(paper.sources) && paper.sources.length ? paper.sources[0] : 'discovery',
+        remoteId: ids.doi || ids.arxivId || null,
+        storageStatus: pdfUrl ? 'available' : 'unknown',
+        description: paper.abstract || null,
+        publisher: ids.publisher || null,
+        publishedAt: ids.year ? String(ids.year) : null
+      });
+      if (store.upsertPublicationMeta) {
+        try {
+          store.upsertPublicationMeta(bookId, {
+            source: 'discovery',
+            doi: ids.doi,
+            arxivId: ids.arxivId,
+            venue: paper.venue || null,
+            publisher: ids.publisher,
+            year: ids.year,
+            abstract: ids.abstract,
+            citationCount: paper.citationCount == null ? null : Number(paper.citationCount),
+            isOpenAccess: paper.isOpenAccess === true,
+            pdfUrl,
+            sourceUrl: landingUrl,
+            provenance: { source: 'discovery', sources: paper.sources || [] }
+          });
+        } catch (err) {
+          log(`[finder] publication metadata could not be stored: ${err && err.message}`);
+        }
+      }
+      book = store.getBook(bookId);
+    }
+
+    let resolution = await batch.findOne(book);
+    if (!resolution.ok && pdfUrl) {
+      // The resolver could not find an open copy through an identifier, but the
+      // source did hand us a URL. Use it, and record that this was a direct
+      // fetch rather than pretending the resolver found it.
+      resolution = {
+        ok: true,
+        ids,
+        result: {
+          sourceId: Array.isArray(paper.sources) && paper.sources.length ? paper.sources[0] : 'discovery',
+          label: 'Discovery result',
+          method: 'direct',
+          finalPdfUrl: pdfUrl,
+          headers: {},
+          allowPrivateHost: ''
+        },
+        attempts: [{ provider: 'discovery', reason: 'direct-url' }]
+      };
+    }
+    if (!resolution.ok) {
+      library.recordFailure(book, resolution, {});
+      return {
+        ok: false,
+        reason: resolution.reason,
+        message: resolution.message || 'No open copy of this paper could be found.',
+        bookId: book.id,
+        attempts: resolution.attempts
+      };
+    }
+
+    const settings = settingsService.load();
+    const file = await downloader.download({
+      url: resolution.result.finalPdfUrl,
+      headers: resolution.result.headers || {},
+      allowPrivateHost: resolution.result.allowPrivateHost || '',
+      destDir: settings.downloadDir,
+      title: book.title,
+      maxBytes: settings.maxDownloadBytes,
+      signal: options.signal || null,
+      onProgress: (progress) => {
+        emitProgress({
+          scope: 'finder',
+          kind: 'item',
+          bookId: book.id,
+          received: progress.received,
+          total: progress.total || 0
+        });
+      }
+    });
+
+    const registered = await library.register(book, resolution, file, {
+      startedAt: new Date(now()).toISOString()
+    });
+    return {
+      ok: true,
+      message: registered.message,
+      book: registered.book,
+      created: registered.created,
+      duplicate: registered.duplicate,
+      path: file.path,
+      bytes: file.bytes,
+      provider: resolution.result.sourceId,
+      method: resolution.result.method,
+      url: resolution.result.finalPdfUrl
+    };
+  }
+
   async function startBatch(bookIds, batchOptions = {}) {
     const wanted = Array.isArray(bookIds) ? bookIds : [];
     const items = wanted
@@ -311,6 +469,7 @@ function createFinderService(options = {}) {
     // single document
     find,
     download,
+    importDiscovered,
     // batch
     startBatch,
     pause: () => batch.pause(),

@@ -1,0 +1,67 @@
+/* ============================================================================
+   Reader text: hit marks, and the two extra pieces of the find bar.
+
+   The bar itself is `.findbar` in app.css — this only adds the count-adjacent
+   scan affordance and the sentence that explains why a scan is not searchable.
+   The marks are positioned inside the page element from normalized geometry, so
+   they scale with the page because their units are percentages, not pixels.
+   ========================================================================== */
+
+.findbar__hint {
+  flex: 1 1 100%;
+  order: 9;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-3, rgba(0, 0, 0, 0.5));
+  padding: 2px 2px 0;
+}
+
+.findbar__hint[hidden] { display: none; }
+
+.findbar__scan {
+  order: 3;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+  background: var(--accent-subtle, rgba(0, 0, 0, 0.05));
+  color: var(--accent-fg, inherit);
+  border-radius: var(--radius-sm, 6px);
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--duration-instant, 90ms) var(--ease-out, ease-out);
+}
+
+.findbar__scan:hover { background: color-mix(in srgb, var(--accent, #0a84ff) 16%, transparent); }
+.findbar__scan[hidden] { display: none; }
+.findbar__scan[disabled] { opacity: 0.55; cursor: progress; }
+
+/* ------------------------------------------------------------- hit marks -- */
+
+.tx-hits {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.tx-hit {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent, #0a84ff) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #0a84ff) 34%, transparent);
+  mix-blend-mode: multiply;
+  transition: background var(--duration-instant, 90ms) var(--ease-out, ease-out);
+}
+
+:root[data-theme='dark'] .tx-hit { mix-blend-mode: screen; }
+
+.tx-hit--active {
+  background: color-mix(in srgb, var(--accent, #0a84ff) 46%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent, #0a84ff);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tx-hit { transition: none; }
+}

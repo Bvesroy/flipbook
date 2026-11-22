@@ -256,18 +256,37 @@
 
   // ------------------------------- home view ------------------------------
 
-  function renderHome(home) {
-    const wrap = document.createElement('div');
-    wrap.className = 'home';
+  /** The books a shelf front page holds: the home payload's own collections,
+   *  deduplicated. Store.state.books is empty until the All view has loaded, so
+   *  shelving it on Home produced an arc with nothing in it. */
+  function shelfHomeBooks(home) {
+    const seen = new Set();
+    const out = [];
+    const push = (book) => {
+      if (!book || seen.has(String(book.id))) return;
+      seen.add(String(book.id));
+      out.push(book);
+    };
+    (home.inProgress || []).forEach(push);
+    (home.recent || []).forEach(push);
+    (home.added || []).forEach(push);
+    (home.favorites || []).forEach(push);
+    // A shelf reads in order, not in batches: the four home lists are gathered
+    // here, then shelved by title. Grouping them would put "in progress" first
+    // and strand the row's opening book against the left edge every time.
+    return out.sort((a, b) =>
+      String(titleOf(a) || '').localeCompare(String(titleOf(b) || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base'
+      })
+    );
+  }
 
-    const inProgress = home.inProgress || [];
-    const added = home.added || [];
-    const favorites = home.favorites || [];
-    const collections = home.collections || [];
-    const folders = (window.Store && window.Store.state.folders) || [];
-    const totals = home.totals || { books: 0, bytes: 0 };
-
-    // ---- greeting ----
+  /**
+   * The ordinary home page's masthead: weekday, greeting, and what the library
+   * holds. The archive front page states the same facts in its own header.
+   */
+  function homeGreeting({ inProgress, collections, folders, totals }) {
     const head = document.createElement('div');
     head.className = 'home__greeting';
 
@@ -282,28 +301,45 @@
     head.appendChild(eyebrow);
     head.appendChild(title);
 
+    const lede = document.createElement('p');
+    lede.className = 'home__lede';
     if (totals.books > 0) {
-      const lede = document.createElement('p');
-      lede.className = 'home__lede';
       const reading = inProgress.length;
       const bits = [plural(totals.books, 'book')];
       if (reading) bits.push(`${reading} in progress`);
       if (collections.length) bits.push(plural(collections.length, 'collection'));
       if (folders.length) bits.push(plural(folders.length, 'folder'));
       lede.textContent = `${bits.join(' · ')} · ${formatBytes(totals.bytes)} on this Mac.`;
-      head.appendChild(lede);
     } else if (folders.length > 0) {
-      const lede = document.createElement('p');
-      lede.className = 'home__lede';
       lede.textContent = `${plural(folders.length, 'folder')} in your library · Browse your folders below or import books directly.`;
-      head.appendChild(lede);
     } else {
-      const lede = document.createElement('p');
-      lede.className = 'home__lede';
       lede.textContent = 'Your library is empty. Add a few books and they will appear here, ready to read.';
-      head.appendChild(lede);
     }
-    wrap.appendChild(head);
+    head.appendChild(lede);
+    return head;
+  }
+
+  function renderHome(home) {
+    const wrap = document.createElement('div');
+    wrap.className = 'home';
+
+    const inProgress = home.inProgress || [];
+    const added = home.added || [];
+    const favorites = home.favorites || [];
+    const collections = home.collections || [];
+    const folders = (window.Store && window.Store.state.folders) || [];
+    const totals = home.totals || { books: 0, bytes: 0 };
+
+    // The front page is the archive: one curved shelf of the library with the
+    // film-archive chrome around it. It needs something to shelve and the
+    // Archive module; otherwise the ordinary home page stands in.
+    const shelved = shelfHomeBooks(home);
+    const archive = shelved.length > 0 && !!window.Archive;
+    if (archive) wrap.classList.add('home--archive');
+
+    // The archive states the same facts in its own header, so the greeting
+    // belongs to the ordinary home page only.
+    if (!archive) wrap.appendChild(homeGreeting({ inProgress, collections, folders, totals }));
 
     // ---- empty library (only when both books and folders are empty) ----
     if (totals.books === 0 && folders.length === 0) {
@@ -319,6 +355,68 @@
         })
       );
       return wrap;
+    }
+
+    // ---- reading lists ----
+    // One bar, one selection. Picking a list narrows the page rather than
+    // appending to it, so the archive hero and the section stack step aside:
+    // a list is a request to see those books, not a fifth section of the home
+    // page.
+    const currentShelf = (window.Store && window.Store.state.shelf) || 'all';
+    const showShelf = (id) => {
+      window.Store.setShelf(id);
+      if (window.Library && typeof window.Library.refresh === 'function') {
+        Promise.resolve(window.Library.refresh()).catch(() => {});
+      }
+    };
+
+    if (window.Shelves) wrap.appendChild(window.Shelves.strip(home, currentShelf));
+
+    if (window.Shelves && currentShelf !== 'all') {
+      const list = window.Shelves.booksFor(currentShelf, home);
+      if (!list.length) {
+        wrap.appendChild(
+          emptyState({
+            icon: 'shelf',
+            title: `Nothing on ${window.Shelves.labelOf(currentShelf)} yet`,
+            body: 'Right-click a book and put it on this list. It stays there until you take it off.',
+            actions: [{ label: 'Show all books', primary: true, onClick: () => showShelf('all') }]
+          })
+        );
+        return wrap;
+      }
+      const sec = section(window.Shelves.labelOf(currentShelf), plural(list.length, 'book'), {
+        label: 'Show all books',
+        onClick: () => showShelf('all')
+      });
+      sec.appendChild(renderBookCollection(list));
+      wrap.appendChild(sec);
+      return wrap;
+    }
+
+    // ---- the archive sheet ----
+    if (archive) {
+      // Open on the book you are already reading — unless it sits at an end of
+      // the row, where centring it would leave the shelf one-sided. A display
+      // shelf shows a row, so the centre has to have neighbours.
+      const at = (b) =>
+        b ? shelved.findIndex((x) => String(x.id) === String(b.id)) : -1;
+      const wanted =
+        shelved.find((b) => inProgress.some((x) => String(x.id) === String(b.id))) ||
+        null;
+      const where = at(wanted);
+      const resume =
+        where > 0 && where < shelved.length - 1
+          ? wanted
+          : shelved[Math.floor(shelved.length / 2)];
+      wrap.appendChild(
+        window.Archive.hero(shelved, {
+          bytes: totals.bytes ? formatBytes(totals.bytes) : '',
+          folders: folders.length,
+          collections: collections.length,
+          startId: resume ? resume.id : null
+        })
+      );
     }
 
     // ---- continue reading ----
@@ -495,9 +593,17 @@
     card.appendChild(cover);
     card.appendChild(body);
 
-    card.addEventListener('click', () => window.Library.openBook(book));
+    card.addEventListener('click', () => openFrom(cover, book));
     card.addEventListener('contextmenu', (e) => showBookMenu(e, book));
     return card;
+  }
+
+  /** Hand the reader the rect it should grow out of. The element is a hint
+   *  only: if it is gone by the time the document resolves the reader simply
+   *  appears, which is why nothing waits on it. */
+  function openFrom(origin, book) {
+    if (window.OpenEffect && origin) window.OpenEffect.captureFrom(origin);
+    window.Library.openBook(book);
   }
 
   // ------------------------------- book card ------------------------------
@@ -543,7 +649,7 @@
     card.addEventListener('click', () => {
       window.Store.select(book.id, true);
     });
-    card.addEventListener('dblclick', () => window.Library.openBook(book));
+    card.addEventListener('dblclick', () => openFrom(cover, book));
     card.addEventListener('contextmenu', (e) => showBookMenu(e, book));
     // A cloud book has no file on this Mac, so it gets no destructive
     // affordance at all: not a greyed-out button, none.
@@ -657,7 +763,7 @@
     }
 
     row.addEventListener('click', () => window.Store.select(book.id, true));
-    row.addEventListener('dblclick', () => window.Library.openBook(book));
+    row.addEventListener('dblclick', () => openFrom(row.querySelector('.thumb') || row, book));
     row.addEventListener('contextmenu', (e) => showBookMenu(e, book));
     if (capsOf(book).canRemove) row.appendChild(trashButton(book));
     return row;
@@ -697,6 +803,10 @@
     const items = [
       { label: 'Read', run: () => window.Library.openBook(book) },
       { label: book.is_favorite ? 'Remove from Favorites' : 'Add to Favorites', run: () => window.Library.toggleFavorite(book) },
+      // The manual shelves, next to the flag they sit beside in the bar. They
+      // come from one place so the menu and the chips can never disagree about
+      // which lists exist.
+      ...(window.Shelves ? window.Shelves.menuItems(book) : []),
       { label: 'Edit Pages…', run: () => window.Library.editBook(book) },
       { label: 'Add to Collection…', run: () => window.Library.assignCollection(book) }
     ];
@@ -908,8 +1018,17 @@
       return;
     }
 
-    releaseThumbs(content);
     destroyVirtual();
+    releaseThumbs(content);
+
+    // The shelf is a surface of its own: one bounded pool of covers, its own
+    // gestures, its own frame loop. It replaces the grid rather than nesting
+    // inside it, so none of the grid's virtualisation applies.
+    if (window.Store.state.layout === 'shelf' && window.Shelf) {
+      window.Shelf.render(content, filtered);
+      return;
+    }
+
     const { layout } = window.Store.state;
     if (filtered.length > VIRTUAL_THRESHOLD && window.Virtual) {
       const handle = window.Virtual.render(content, {
@@ -979,9 +1098,19 @@
     } else if (s.view === 'finder') {
       title = 'PDF Finder';
       subtitle = 'Find and save open-access PDFs for your books';
+    } else if (s.view === 'explorer') {
+      // The section and mode are the title's job to name, not the Explorer's:
+      // the toolbar should say where you are at all times.
+      const sections = { offline: 'Offline', cloud: 'Cloud', all: 'All Files' };
+      const explorer = (window.Store.state.explorer || {});
+      title = `Library Explorer — ${sections[explorer.scope] || 'Offline'}`;
+      subtitle = 'Every document, in one place';
     } else if (s.view === 'archives') {
       title = 'Archives';
       subtitle = 'Folders created by AI organization';
+    } else if (s.view === 'analytics') {
+      title = 'Analytics';
+      subtitle = 'What your reading, documents and marks add up to';
     } else if (s.view === 'research') {
       const surface = s.researchView || 'discover';
       const titles = {
@@ -1031,7 +1160,7 @@
     const fwd = document.getElementById('navForward');
     if (!bar) return;
     const s = window.Store.state;
-    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder';
+    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder' || s.view === 'analytics' || s.view === 'explorer' || s.view === 'journal';
     bar.hidden = !show;
     if (!show) return;
     if (back) back.disabled = !window.Store.canGoBack();
@@ -1051,21 +1180,64 @@
     app.classList.toggle('inspector-open', s.inspectorOpen);
 
     content.classList.remove('is-entering');
+    // The graph is full-bleed: it owns its own scroll, its own canvas and its
+    // own inspector. The library's page padding would give the canvas no height.
+    content.classList.toggle('is-graph', s.view === 'graph');
+    // The Explorer owns the whole content area: one shell, one scroll region and
+    // no outer page padding, so its six views can each decide how to scroll.
+    content.classList.toggle('content--explorer', s.view === 'explorer');
+    // The shelf owns a rAF loop, so the paint that replaces its surface has to
+    // retire it. renderGrid() re-renders it; every other view drops it here.
+    // The archive's tape deck rides the shelf, so it retires first: its loop
+    // reads the shelf's position every frame.
+    if (window.Archive && window.Archive.isActive()) window.Archive.destroy();
+    if (window.Shelf && window.Shelf.isActive()) {
+      const dropped = s.layout !== 'shelf' || [
+        'research', 'graph', 'discovery', 'publication', 'folder', 'archives',
+        'analytics', 'explorer', 'finder', 'journal'
+      ].indexOf(s.view) >= 0;
+      if (dropped) window.Shelf.destroy();
+    }
+
     if (s.view === 'home') {
       if (!s.home) {
         content.replaceChildren(skeletonGrid(8));
         return;
       }
-      content.replaceChildren(renderHome(s.home));
+      const page = renderHome(s.home);
+      content.replaceChildren(page);
+      // The archive hero is a live surface: its shelf measures the stage it is
+      // given, so it can only be mounted once the page is in the document.
+      if (page.classList.contains('home--archive') && window.Archive) {
+        if (window.Thumbnails) window.Thumbnails.beginView();
+        window.Archive.mount(page.querySelector('.archive'));
+      }
     } else if (s.view === 'research') {
       // The research surfaces repaint themselves: they own their own scroll
       // position and their own loading states.
       window.Research.paint();
       return;
+    } else if (s.view === 'graph') {
+      const engine = window.FlipbookGraph || window.KnowledgeGraph;
+      if (engine && typeof engine.mount === 'function') {
+        engine.mount(content, { scope: 'library' });
+      } else {
+        content.replaceChildren(emptyState({
+          icon: 'tree',
+          title: 'Knowledge graph unavailable',
+          body: 'The graph engine did not load. Reopen the window and try again.'
+        }));
+      }
+      return;
     } else if (s.view === 'discovery') {
-      // Discovery owns its five surfaces, their caches and their loading states,
-      // for the same reason Research does.
-      if (window.Discovery) {
+      // The hub owns its six panes, the embedded browser slot and the download
+      // queue. It repaints from its own state, so a repaint here is a re-entry,
+      // not a reset.
+      if (window.DiscoveryHub) {
+        window.DiscoveryHub.paint(content, s.discoveryView || 'search');
+        void content.offsetWidth;
+        content.classList.add('is-entering');
+      } else if (window.Discovery) {
         window.Discovery.paint(content, s.discoveryView);
         void content.offsetWidth;
         content.classList.add('is-entering');
@@ -1086,9 +1258,24 @@
       void content.offsetWidth;
       content.classList.add('is-entering');
       return;
+    } else if (s.view === 'analytics') {
+      // The dashboard owns its own loading state and layout; a repaint here
+      // must not replace the widgets with the library's book grid.
+      if (window.Intelligence) window.Intelligence.paint();
+      return;
+    } else if (s.view === 'explorer') {
+      // The Explorer paints itself. Re-entering the view re-mounts the shell and
+      // refetches, which is exactly what a refresh after an import should do.
+      if (window.ExplorerShell) window.ExplorerShell.paint(content);
+      return;
     } else if (s.view === 'finder') {
       // The finder owns its own panes, selection and batch state.
       window.FinderView.paint();
+      return;
+    } else if (s.view === 'journal') {
+      // The journal shelf paints its own cards, and its covers are drawn with the
+      // reader's page renderer rather than fetched as thumbnails.
+      if (window.JournalView) window.JournalView.paint(content);
       return;
     } else {
       renderGrid();
@@ -1110,6 +1297,16 @@
     syncNavBar,
     emptyState,
     skeletonGrid,
+    thumbInto: (host, book, variant) => mountThumbnail(host, book, variant),
+    originFor: (id) => {
+      if (id == null) return null;
+      const key = String(id).replace(/["\\]/g, '\\$&');
+      const shelf = content.querySelector('.shelfview__book[data-book-id="' + key + '"] .shelfview__face');
+      if (shelf) return shelf;
+      const card = content.querySelector('.book[data-id="' + key + '"]');
+      if (card) return card.querySelector('.thumb') || card;
+      return null;
+    },
     booksForLayout,
     bookCard,
     bookRow,

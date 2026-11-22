@@ -108,33 +108,63 @@ body {
   border-right-color: transparent;
 }
 
+/* The titlebar centres on the traffic lights, so the brand sits on the same
+   optical line as the window controls instead of hugging the bottom edge. */
 .sidebar__titlebar {
   height: var(--titlebar-height);
   flex: none;
   display: flex;
-  align-items: flex-end;
-  padding: 0 var(--space-4) var(--space-2) 88px;
+  align-items: center;
+  padding: 0 var(--space-4) 0 88px;
   -webkit-app-region: drag;
 }
 
-.sidebar__brand {
-  display: flex;
+/* ------------------------------ Brand toggle ----------------------------
+   The top-left control. It is a real button, not a logo that happens to be
+   clickable: hover lifts the chip and swaps the app mark for the panel glyph
+   that names what the click does, press compresses the mark, focus rings. */
+.brandtoggle {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  -webkit-app-region: drag;
+  height: var(--control-md);
+  max-width: 100%;
+  margin-left: calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: default;
   user-select: none;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
 
-.sidebar__logo {
+.brandtoggle__mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.brandtoggle__logo {
+  display: block;
   width: 18px;
   height: 18px;
   border-radius: 4px;
-  display: block;
-  flex-shrink: 0;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-xs);
+  transition: transform var(--duration-base) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
 }
 
-.sidebar__wordmark {
+.brandtoggle__label {
   font-family: var(--font-display);
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
@@ -142,13 +172,88 @@ body {
   text-transform: uppercase;
   color: var(--fg-secondary);
   white-space: nowrap;
-  opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.app.sidebar-hidden .sidebar__brand,
-.app.sidebar-hidden .sidebar__wordmark {
+/* The toggle half of the control. It rides on the mark rather than beside the
+   wordmark, so revealing it costs no layout width and the brand never
+   truncates in a 232px rail. */
+.brandtoggle__glyph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--fg-secondary);
   opacity: 0;
+  transform: scale(0.8);
+  transition: opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-base) var(--ease-spring);
+}
+
+.brandtoggle__glyph .icon {
+  width: 13px;
+  height: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .brandtoggle:hover {
+    background: var(--bg-hover);
+    color: var(--fg-primary);
+  }
+  .brandtoggle:hover .brandtoggle__label {
+    color: var(--fg-primary);
+  }
+  .brandtoggle:hover .brandtoggle__logo {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  .brandtoggle:hover .brandtoggle__glyph {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.brandtoggle:active {
+  background: var(--bg-pressed);
+}
+
+.brandtoggle:active .brandtoggle__glyph {
+  transform: scale(0.92);
+}
+
+.brandtoggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.brandtoggle:focus-visible .brandtoggle__glyph {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.brandtoggle:focus-visible .brandtoggle__logo {
+  opacity: 0;
+}
+
+/* The folded rail keeps the same control in the toolbar: one always-visible
+   logo toggle at the top-left of the window. The slot is reserved in both
+   states, so folding the sidebar never shifts the toolbar titles. */
+.brandtoggle--compact {
+  width: var(--control-md);
+  justify-content: center;
+  padding: 0;
+  margin-left: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.app.sidebar-hidden .brandtoggle--compact {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .sidebar__scroll {
@@ -739,6 +844,100 @@ body {
   line-height: var(--leading-snug);
   color: var(--fg-secondary);
   max-width: 54ch;
+}
+
+/* Reading lists: one icon bar, five mutually exclusive states.
+   A chip is quiet until it is chosen — the bar is a filter over the page, not a
+   second sidebar, so only the selected list carries a fill and a border. */
+.shelfbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius-pill);
+  background: var(--bg-input);
+  /* The page is a flex column with a 40px gap; the bar belongs to the header
+     it filters, not to the sections below it. */
+  margin-bottom: calc(-1 * var(--space-4));
+}
+
+.shelfbar::-webkit-scrollbar {
+  display: none;
+}
+
+.shelfchip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.shelfchip:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.shelfchip:active {
+  background: var(--bg-pressed);
+}
+
+.shelfchip.is-active {
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--border-hairline);
+}
+
+.shelfchip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.shelfchip__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--fg-tertiary);
+}
+
+.shelfchip__icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.shelfchip.is-active .shelfchip__icon {
+  color: var(--fg-primary);
+}
+
+.shelfchip__count {
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--border-soft);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+.shelfchip.is-active .shelfchip__count {
+  color: var(--fg-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelfchip {
+    transition: none;
+  }
 }
 
 /* Section: a label, a quiet meta line, then content. No boxed cards. */
@@ -2219,6 +2418,11 @@ body {
   --paper-fg: var(--paper-dark-fg);
 }
 
+.reader[data-paper='charcoal'] {
+  --paper-bg: #202020;
+  --paper-fg: #d0d0d0;
+}
+
 .reader__stage {
   position: absolute;
   inset: 0;
@@ -2277,8 +2481,10 @@ body {
   background: #fbf0d9;
 }
 
+:root[data-theme='dark'] .reader:not([data-paper='sepia']):not([data-paper='cream']):not([data-paper='blueprint']):not([data-paper='charcoal']) .page,
+:root[data-theme='dark'] .page,
 .reader[data-paper='dark'] .page {
-  background: #1c1c1e;
+  background: #1c1c1e !important;
 }
 
 .reader .page canvas {
@@ -2317,13 +2523,26 @@ body {
   pointer-events: none;
 }
 
-.reader[data-paper='dark'] .page canvas {
-  filter: invert(1) hue-rotate(180deg);
+:root[data-theme='dark'] .reader:not([data-paper='sepia']):not([data-paper='cream']):not([data-paper='blueprint']):not([data-paper='charcoal']) .page canvas:not(.an-overlay),
+:root[data-theme='dark'] .page canvas:not(.an-overlay),
+.reader[data-paper='dark'] .page canvas:not(.an-overlay) {
+  filter: invert(1) hue-rotate(180deg) !important;
 }
 
+.reader[data-paper='charcoal'] .page {
+  background: #2e2e2e;
+}
+
+.reader[data-paper='charcoal'] .page canvas:not(.an-overlay) {
+  filter: url(#charcoal);
+}
+
+/* The engine draws a soft leaf with a clip-path and a 2D transform, and a hard
+   leaf with its own rotateY and its own backface rule. Only the compositor hint
+   belongs here: a blanket `backface-visibility: hidden` would hide a hard leaf's
+   back face for the second half of its turn, which the engine does not ask for. */
 .reader .stf__item {
   will-change: transform;
-  backface-visibility: hidden;
 }
 
 .reader .stf__block {
@@ -2656,14 +2875,42 @@ body {
   position: absolute;
   inset: 0;
   z-index: 5;
-  pointer-events: none;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+  cursor: default;
+  --an-cursor-crosshair: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23fff' stroke-width='3'%3E%3Cpath d='M12 2v6M12 16v6M2 12h6M16 12h6'/%3E%3C/g%3E%3Cg fill='none' stroke='%23000'%3E%3Cpath d='M12 2v6M12 16v6M2 12h6M16 12h6'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='1' fill='%23000'/%3E%3C/svg%3E") 12 12, crosshair;
+  --an-cursor-eraser: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='%23fff' fill-opacity='.35' stroke='%23000' stroke-opacity='.55'/%3E%3C/svg%3E") 12 12, cell;
 }
 
-.reader.annotate .an-overlay {
+/* `.reader .page canvas` (0,2,1) fades every page canvas in and inverts it on
+   dark paper, which would hide and recolour annotation ink. The same properties
+   restated one class higher than it (0,3,1) keep the overlay painted. */
+.reader .page canvas.an-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  filter: none;
+  transition: none;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.reader[data-paper='dark'] .page canvas.an-overlay {
+  filter: none;
+}
+
+/* Input is captured only while a drawing tool is armed, so a resting overlay
+   never swallows page-turn clicks. Scoped to the same ancestry as the block
+   above; a bare `.an-overlay.is-armed` (0,2,0) would lose to it. */
+.reader .page canvas.an-overlay.is-armed,
+.reader.annotate .page canvas.an-overlay {
   pointer-events: auto;
-  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 
 .an-sticky-layer {
@@ -2693,6 +2940,96 @@ body {
 
 .an-sticky:hover {
   transform: translate(-50%, -100%) scale(1.2);
+}
+
+/* Sticky-note chrome. Allowed tints: cream #f7ecd9, beige #efe6d8, lavender
+   #e6e0f3, pale blue #dfe9f5, sage #e2ece1, dusty rose #f2e0e2, peach #f9e6d6,
+   grey #e9e9ec. The engine sets --an-note-tint inline. */
+.an-note {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  max-width: 260px;
+  max-height: 320px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--an-note-tint, #f7ecd9);
+  box-shadow: 0 6px 18px rgba(28, 26, 24, 0.18), 0 1px 3px rgba(28, 26, 24, 0.12);
+  color: #2b2b2b;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: both;
+  /* The sticky layer itself stays transparent to input. */
+  pointer-events: auto;
+}
+
+.an-note__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 4px 4px 0 8px;
+  cursor: grab;
+  user-select: none;
+}
+
+.an-note__body {
+  flex: 1;
+  padding: 2px 10px 10px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.an-note__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  cursor: default;
+}
+
+.an-note__close:hover {
+  background: rgba(28, 26, 24, 0.1);
+  opacity: 1;
+}
+
+.an-note__dot {
+  display: none;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--an-note-tint, #f7ecd9);
+}
+
+.an-note.is-collapsed {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  max-width: 14px;
+  max-height: 14px;
+  border-radius: 50%;
+  resize: none;
+  box-shadow: var(--shadow-sm);
+}
+
+.an-note.is-collapsed > .an-note__bar,
+.an-note.is-collapsed > .an-note__body {
+  display: none;
+}
+
+.an-note.is-collapsed > .an-note__dot {
+  display: block;
 }
 
 .reader__annotoolbar {
@@ -2732,13 +3069,471 @@ body {
   cursor: default;
 }
 
+/* ============================================================================
+   CAP Floating Toolbar & Drawing/Diagram Engine
+   ========================================================================== */
+
+.cap-btn {
+  gap: 4px;
+  font-weight: var(--weight-semibold);
+  color: var(--fg-secondary);
+}
+
+.cap-btn.is-active {
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+}
+
+.cap-btn__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  font-size: 9px;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--fg-on-accent);
+}
+
+.cap-toolbar {
+  position: absolute;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  width: 520px;
+  max-width: calc(100vw - 32px);
+  background: rgba(255, 255, 255, 0.78);
+  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  box-shadow: var(--shadow-panel), inset 0 1px 0 var(--border-soft);
+  color: var(--fg-primary);
+  user-select: none;
+  transform-origin: top center;
+  /* The entrance rides `translate`/`scale` rather than `transform`, which the
+     host owns for centring the panel at left: 50%. */
+  opacity: 0;
+  translate: 0 -6px;
+  scale: 0.97;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-base) var(--ease-drawer),
+    translate var(--duration-base) var(--ease-drawer),
+    scale var(--duration-base) var(--ease-drawer),
+    box-shadow var(--duration-base) var(--ease-drawer);
+}
+
+.cap-toolbar.is-open {
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  pointer-events: auto;
+}
+
+/* The host unhides the panel and adds `.is-open` in one frame; a starting style
+   is what gives that first paint a value to animate from. */
+@starting-style {
+  .cap-toolbar.is-open {
+    opacity: 0;
+    translate: 0 -6px;
+    scale: 0.97;
+  }
+}
+
+.cap-toolbar[hidden] {
+  display: none;
+}
+
+.cap-toolbar.is-dragging {
+  box-shadow: var(--shadow-modal);
+  transition: none;
+  user-select: none;
+}
+
+/* `.reader` hands paper ink down to its children; the panel sits on app
+   surfaces and keeps app ink even over dark paper. */
+.reader[data-paper='dark'] #capToolbar {
+  color: var(--fg-primary);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  border-color: var(--border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cap-toolbar {
+    transition: none;
+  }
+}
+
+.cap-toolbar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.08));
+  cursor: grab;
+}
+
+.cap-toolbar.is-dragging .cap-toolbar__header {
+  cursor: grabbing;
+}
+
+.cap-toolbar__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--fg-secondary);
+}
+
+.cap-toolbar__readout {
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+.cap-toolbar__badge {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--fg-on-accent);
+  font-size: 9px;
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-label);
+}
+
+.cap-toolbar__label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--fg-primary);
+}
+
+.cap-toolbar__header-actions {
+  display: flex;
+  align-items: center;
+}
+
+.cap-toolbar__body {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  gap: 6px;
+}
+
+.cap-toolbar__tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
+  gap: 2px;
+}
+
+.cap-tool-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  width: 100%;
+  max-width: 72px;
+  min-height: 48px;
+  padding: 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-primary);
+  cursor: default;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.cap-tool-btn:hover {
+  background: var(--bg-hover);
+}
+
+.cap-tool-btn:active {
+  background: var(--bg-pressed);
+}
+
+.cap-tool-btn.is-active {
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cap-tool-btn:focus-visible,
+.cap-chip:focus-visible,
+.cap-stroke-btn:focus-visible,
+.cap-swatch:focus-visible,
+.cap-toolbar .iconbtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.cap-tool-btn__soon {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  font-size: 8px;
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-label);
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.cap-tool-icon {
+  font-size: 16px;
+  line-height: 1.1;
+  font-weight: 600;
+}
+
+.cap-tool-name {
+  margin-top: 2px;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.cap-toolbar__subbar {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.cap-subgroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+
+.cap-subgroup[hidden] {
+  display: none;
+}
+
+.cap-subgroup__label {
+  margin-right: 3px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+
+.cap-chip {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--fg-primary);
+  cursor: default;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.cap-chip:hover {
+  background: var(--bg-hover);
+}
+
+.cap-chip.is-active {
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.cap-properties {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  min-width: 0;
+}
+
+.cap-palette {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cap-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 50%;
+  cursor: default;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.cap-swatch:hover {
+  transform: scale(1.12);
+}
+
+.cap-swatch.is-active {
+  transform: scale(1.06);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cap-swatch-custom {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  cursor: default;
+}
+
+.cap-swatch-custom input {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 32px;
+  height: 32px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cap-stroke-widths {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.cap-stroke-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: default;
+}
+
+.cap-stroke-btn span {
+  display: block;
+  width: 14px;
+  background: currentColor;
+  border-radius: 1px;
+}
+
+.cap-stroke-btn:hover {
+  background: var(--bg-hover);
+}
+
+.cap-stroke-btn.is-active {
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cap-fill-selector {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.cap-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.cap-action-glyph {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.cap-btn-danger:hover {
+  color: var(--danger);
+}
+
+.cap-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--border-hairline);
+}
+
+@media (pointer: coarse) {
+  .cap-chip,
+  .cap-stroke-btn,
+  .cap-swatch,
+  .cap-swatch-custom,
+  .cap-actions .iconbtn {
+    min-width: 32px;
+    min-height: 32px;
+  }
+}
+
+/* Canvas cursors: every tool id the engine can set as `an-cursor-<tool>`. */
+.an-overlay.an-cursor-pen,
+.an-overlay.an-cursor-pencil,
+.an-overlay.an-cursor-fineliner,
+.an-overlay.an-cursor-marker,
+.an-overlay.an-cursor-highlighter,
+.an-overlay.an-cursor-arrow_straight,
+.an-overlay.an-cursor-arrow_curved,
+.an-overlay.an-cursor-arrow_double,
+.an-overlay.an-cursor-arrow_elbow,
+.an-overlay.an-cursor-arrow_dashed,
+.an-overlay.an-cursor-circle,
+.an-overlay.an-cursor-ellipse,
+.an-overlay.an-cursor-rectangle,
+.an-overlay.an-cursor-square,
+.an-overlay.an-cursor-rounded_rect,
+.an-overlay.an-cursor-polygon,
+.an-overlay.an-cursor-line,
+.an-overlay.an-cursor-connector,
+.an-overlay.an-cursor-sticky {
+  cursor: var(--an-cursor-crosshair);
+}
+
+.an-overlay.an-cursor-eraser {
+  cursor: var(--an-cursor-eraser);
+}
+
+.an-overlay.an-cursor-text {
+  cursor: text;
+}
+
+.an-overlay.an-cursor-select {
+  cursor: default;
+}
+
 /* Find bar */
 .findbar {
   position: absolute;
   top: calc(var(--toolbar-height) + var(--space-2));
   right: var(--space-4);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  max-width: min(520px, calc(100vw - var(--space-6)));
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
@@ -2815,6 +3610,11 @@ body {
 .papertype[data-paper='dark'] {
   background: var(--paper-dark-bg);
   color: var(--paper-dark-fg);
+}
+
+.papertype[data-paper='charcoal'] {
+  background: #2a2a2a;
+  color: #d0d0d0;
 }
 
 .papertype.is-active {
@@ -5410,4 +6210,27 @@ mark.search-highlight {
   background-repeat: no-repeat;
   background-position: right 9px center;
   cursor: pointer;
+}
+
+/* ------------------------------------------------------------ preferences ---
+   Two settings describe a change the DOM can make on its own, so they are made
+   here rather than by a second code path: both read a data attribute the
+   settings consumers write on <html>. */
+
+/* Sidebar labels only: the row keeps its hit area and its alignment, so turning
+   the glyphs off never moves the text out from under the pointer. */
+:root[data-sidebar-icons='off'] .navitem__icon,
+:root[data-sidebar-icons='off'] .navitem__icon .icon {
+  display: none;
+}
+
+/* With the text layer off, pages are pictures: nothing can be selected, and the
+   highlight layer keeps working because it is a separate element. */
+:root[data-text-layer='off'] .textLayer {
+  pointer-events: none;
+  user-select: none;
+}
+
+:root[data-text-layer='off'] .textLayer > * {
+  visibility: hidden;
 }

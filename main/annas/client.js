@@ -264,7 +264,22 @@ function createAnnasClient({
       .join('; ');
 
     if (!cookie) {
-      // A rejected key still answers 200 — with the sign-in form and no session
+      // Only a 200 with the sign-in form means the key was refused. An outage,
+      // a rate limit or a gateway error says nothing about the key, and telling
+      // the reader to re-paste a working credential sends them in circles.
+      if (response.status === 429) {
+        throw new AnnasError(
+          `Anna's Archive is rate limiting this connection (HTTP 429 on ${host}). Wait a few minutes and try again.`,
+          { code: 'upstream', status: 429 }
+        );
+      }
+      if (response.status !== 200) {
+        throw new AnnasError(
+          `Anna's Archive answered the sign-in with HTTP ${response.status} on ${host}.`,
+          { code: 'upstream', status: response.status }
+        );
+      }
+      // A rejected key answers 200 — with the sign-in form and no session
       // cookie. That is the only signal that distinguishes it from success.
       throw new AnnasError(
         "Anna's Archive did not accept that secret key. Check it on your account page and paste it again.",
@@ -298,9 +313,60 @@ function createAnnasClient({
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
     '(KHTML, like Gecko) Chrome/124.0 Safari/537.36 Flipbook/1.0';
 
-  /** Fetch one search page. `page` is 1-based and omitted for the first page. */
-  async function fetchSearchPage({ query, page = 1, tld = null, key = null }) {
-    const base = resolveBaseUrl(tld);
+  /**
+   * The mirrors to try, in order: the configured one first, then the rest of the
+   * closed list.
+   *
+   * A registered domain can lose its DNS records, or start refusing connections,
+   * for weeks while the catalogue itself is fine (a mirror's `.gd` zone has done
+   * exactly that). That is an outage of one host, not of the service, so the next
+   * mirror is tried before the reader is told the search failed. The list stays
+   * closed: the account key travels with every request, and an unlisted or
+   * re-registered domain must never receive it.
+   */
+  function mirrorCandidates(tld) {
+    const first = resolveBaseUrl(tld);
+    return [first, ...MIRRORS.map((m) => `https://${m.host}`).filter((base) => base !== first)];
+  }
+
+  /**
+   * Errors meaning "this host is unreachable", as opposed to "this request was
+   * refused". Only the former may move on to another mirror: an auth rejection,
+   * a rate limit or a 5xx is a statement about the request, and repeating it
+   * against three hosts is how a client turns rate limiting into a ban.
+   */
+  const UNREACHABLE_CODES = new Set(['network', 'timeout']);
+
+  /**
+   * Does this failure mean "ask someone else"? A refused request is not one: a
+   * rejected key or a bad record would be refused identically by every mirror.
+   * A rate limit is the exception — that is about this connection, not about the
+   * request, so the next mirror may well answer.
+   */
+  function shouldFailOver(error) {
+    if (UNREACHABLE_CODES.has(error.code)) return true;
+    return error.code === 'upstream' && error.status === 429;
+  }
+
+  /** One sentence for a page that no mirror would serve. */
+  function allMirrorsFailed(tried, seen, subject = 'Anna\u2019s Archive') {
+    const rateLimited = seen.length > 0 && seen.every((error) => error.status === 429);
+    if (rateLimited) {
+      return new AnnasError(
+        `${subject} is refusing requests on every mirror (${tried.join(', ')}) — it is rate limiting this connection. ` +
+          'Wait a few minutes and try again.',
+        { code: 'rate', status: 429 }
+      );
+    }
+    const timeout = seen.some((error) => error.code === 'timeout');
+    return new AnnasError(
+      `${subject} could not be reached on any mirror (${tried.join(', ')}). Check your connection and try again.`,
+      { code: timeout ? 'timeout' : 'network', cause: seen[0] }
+    );
+  }
+
+  /** One search page from one mirror. `page` is 1-based, omitted for page 1. */
+  async function searchOnMirror(base, { query, page = 1, key = null }) {
     const host = new URL(base).hostname;
     const url = new URL(`${base}/search`);
     url.searchParams.set('q', String(query));
@@ -323,24 +389,17 @@ function createAnnasClient({
       const error = asAnnasError(err, 'network');
       // An expired session looks exactly like being signed out. One silent
       // re-login is worth trying before asking the reader to do anything.
-      if (error.code !== 'auth') {
-        lastError = error.message;
-        counters.errors += 1;
-        throw error;
-      }
+      if (error.code !== 'auth') throw error;
       response = await attemptFetch(true);
     }
 
     if (!response.ok) {
-      const error = new AnnasError(
+      throw new AnnasError(
         response.status === 401 || response.status === 403
           ? "Anna's Archive refused the request. Your key may have been reset."
           : `Anna's Archive returned HTTP ${response.status}.`,
         { code: response.status === 401 || response.status === 403 ? 'auth' : 'upstream', status: response.status }
       );
-      lastError = error.message;
-      counters.errors += 1;
-      throw error;
     }
 
     lastError = null;
@@ -348,7 +407,42 @@ function createAnnasClient({
   }
 
   /**
-   * Fetch one record's detail page (`/md5/<hash>`).
+   * Fetch one search page, moving to the next mirror when a host is unreachable.
+   *
+   * Returns the mirror that answered, so the surface and the stored page name the
+   * host that really served it instead of the one that was configured.
+   */
+  async function fetchSearchPage({ query, page = 1, tld = null, key = null }) {
+    const tried = [];
+    const seen = [];
+
+    for (const base of mirrorCandidates(tld)) {
+      const host = new URL(base).hostname;
+      try {
+        const page1 = await searchOnMirror(base, { query, page, key });
+        if (tried.length) log(`mirror failover: ${tried.join(', ')} did not answer, ${host} did`);
+        return page1;
+      } catch (err) {
+        const error = asAnnasError(err, 'network');
+        tried.push(host);
+        if (!shouldFailOver(error)) {
+          lastError = error.message;
+          counters.errors += 1;
+          throw error;
+        }
+        seen.push(error);
+      }
+    }
+
+    const error = allMirrorsFailed(tried, seen);
+    lastError = error.message;
+    counters.errors += 1;
+    throw error;
+  }
+
+  /**
+   * Fetch one record's detail page (`/md5/<hash>`), with the same mirror failover
+   * as the search page.
    *
    * The mirror gates this behind the same sign-in as search, so it takes the
    * key for the same reason and handles an expired session the same way: one
@@ -357,46 +451,61 @@ function createAnnasClient({
   async function detail({ md5, tld = null, key = null } = {}) {
     const hash = safeMd5(md5);
     if (!hash) throw new AnnasError('That is not a valid file identifier.', { code: 'invalid', status: 400 });
-    const base = resolveBaseUrl(tld);
-    const host = new URL(base).hostname;
-    const url = `${base}/md5/${hash}`;
-    const headers = { accept: 'text/html', 'user-agent': USER_AGENT, 'accept-language': 'en-US,en;q=0.9' };
 
-    const attempt = async (force) => {
-      headers.cookie = await session(host, key, force ? { force: true } : undefined);
-      note('detail');
-      await pace();
-      return follow(url, { headers, timeoutMs: TIMEOUTS.search });
-    };
+    const tried = [];
+    const seen = [];
 
-    let response;
-    try {
-      response = await attempt(false);
-    } catch (err) {
-      const error = asAnnasError(err, 'network');
-      if (error.code !== 'auth') {
-        lastError = error.message;
-        counters.errors += 1;
-        throw error;
+    for (const base of mirrorCandidates(tld)) {
+      const host = new URL(base).hostname;
+      const url = `${base}/md5/${hash}`;
+      const headers = { accept: 'text/html', 'user-agent': USER_AGENT, 'accept-language': 'en-US,en;q=0.9' };
+
+      const attempt = async (force) => {
+        headers.cookie = await session(host, key, force ? { force: true } : undefined);
+        note('detail');
+        await pace();
+        return follow(url, { headers, timeoutMs: TIMEOUTS.search });
+      };
+
+      try {
+        let response;
+        try {
+          response = await attempt(false);
+        } catch (err) {
+          const error = asAnnasError(err, 'network');
+          if (error.code !== 'auth') throw error;
+          response = await attempt(true);
+        }
+
+        if (!response.ok) {
+          const code = response.status === 401 || response.status === 403 ? 'auth' : 'upstream';
+          throw new AnnasError(
+            code === 'auth'
+              ? 'The mirror refused that record. Your key may have been reset.'
+              : `The mirror returned HTTP ${response.status} for that record.`,
+            { code, status: response.status }
+          );
+        }
+
+        if (tried.length) log(`mirror failover: ${tried.join(', ')} did not answer, ${host} did`);
+        lastError = null;
+        return { html: await response.text(), base, md5: hash };
+      } catch (err) {
+        const error = asAnnasError(err, 'network');
+        tried.push(host);
+        if (!shouldFailOver(error)) {
+          lastError = error.message;
+          counters.errors += 1;
+          throw error;
+        }
+        seen.push(error);
       }
-      response = await attempt(true);
     }
 
-    if (!response.ok) {
-      const code = response.status === 401 || response.status === 403 ? 'auth' : 'upstream';
-      const error = new AnnasError(
-        code === 'auth'
-          ? 'The mirror refused that record. Your key may have been reset.'
-          : `The mirror returned HTTP ${response.status} for that record.`,
-        { code, status: response.status }
-      );
-      lastError = error.message;
-      counters.errors += 1;
-      throw error;
-    }
-
-    lastError = null;
-    return { html: await response.text(), base, md5: hash };
+    const error = allMirrorsFailed(tried, seen, 'That record');
+    lastError = error.message;
+    counters.errors += 1;
+    throw error;
   }
 
   /** One download-count lookup. Never fatal: a null count is a valid answer. */

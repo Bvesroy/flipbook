@@ -42,7 +42,15 @@ function createCoreSource() {
     needs: ['key'],
     home: 'https://core.ac.uk',
     note: 'Open-access repository search. Needs a free CORE API key.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: false,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
 
     async search(ctx, params = {}) {
       const key = ctx.secrets && (ctx.secrets.core || ctx.secrets.coreApiKey);
@@ -55,6 +63,23 @@ function createCoreSource() {
       if (!res.ok) return failed('core', res.reason);
       const results = (res.json.results || []).map(mapRecord).filter(Boolean);
       return ok('core', results);
+    },
+
+    async byIdentifier(ctx, ids = {}) {
+      const id = ids.coreId || ids.doi;
+      if (!id) return null;
+      const key = ctx.secrets && (ctx.secrets.core || ctx.secrets.coreApiKey);
+      if (!key) return { error: 'auth', record: null };
+      const url = `https://api.core.ac.uk/v3/works/${encodeURIComponent(id)}`;
+      const res = await getJson(ctx, url, { headers: { authorization: `Bearer ${key}`, 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 15000 });
+      if (!res.ok) return { error: res.reason, record: null };
+      const record = mapRecord(res.json);
+      return { error: record ? null : 'invalid', record };
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      return record.downloadUrl || record.pdfUrl || null;
     }
   });
 }

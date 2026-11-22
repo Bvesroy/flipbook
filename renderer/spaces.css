@@ -78,7 +78,7 @@
 
 .sp-menu {
   position: fixed;
-  z-index: var(--z-overlay);
+  z-index: 210;
   min-width: 280px;
   max-width: 360px;
   padding: var(--space-2);
@@ -298,9 +298,11 @@
    never hidden behind the panel that is discussing it. */
 .sp-drawer {
   position: absolute;
-  top: 0;
+  /* Below the tab strip and the chrome, above the footer: the drawer shares the
+     window with the reader's own controls instead of covering them. */
+  top: calc(var(--tabbar-height, 38px) + var(--toolbar-height, 52px));
   right: 0;
-  bottom: 0;
+  bottom: var(--toolbar-height, 52px);
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -313,27 +315,15 @@
   overflow: hidden;
 }
 
-#reader.sp-drawer-open .reader__body {
-  padding-right: var(--sp-drawer-w);
-}
-
-#reader.sp-drawer-open .reader__chrome--top,
-#reader.sp-drawer-open .reader__chrome--bottom {
-  padding-right: calc(var(--sp-drawer-w) + var(--space-3));
-}
-
 #reader.sp-drawer-open .reader__nav--next {
   right: calc(var(--sp-drawer-w) + var(--space-3));
 }
 
-#reader.sp-drawer-open .reader__stage {
-  padding-right: calc(var(--space-8) + var(--sp-drawer-w));
-}
-
-@media (max-width: 860px) {
-  #reader.sp-drawer-open .reader__stage {
-    padding-right: calc(var(--space-4) + var(--sp-drawer-w));
-  }
+/* The body is narrowed, not padded: the stages are flex children of it and the
+   flipbook sizes itself from its stage, so narrowing the body is the only way
+   the spread actually gets smaller instead of sliding under the panel. */
+#reader.sp-drawer-open .reader__body {
+  right: var(--sp-drawer-w);
 }
 
 .sp-drawer[hidden] {
@@ -662,6 +652,11 @@
   line-height: var(--leading-snug);
 }
 
+.sp-assist__input::placeholder {
+  color: var(--fg-tertiary);
+  opacity: 1;
+}
+
 .sp-assist__input:focus {
   outline: none;
   border-color: var(--accent);
@@ -676,7 +671,7 @@
 
 .sp-assist__hint {
   font-size: var(--text-2xs);
-  color: var(--fg-tertiary);
+  color: var(--fg-secondary);
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1139,7 +1134,9 @@
 .sp-overlay {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
+  /* The reader owns z-index 100, so a modal that wants to be seen has to be
+     above it rather than below. */
+  z-index: 200;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -1262,8 +1259,34 @@
   outline: none;
 }
 
-.sp-search__scopes {
-  flex: 0 0 auto;
+.sp-search__scopeRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+}
+
+.sp-search__scopeLabel {
+  font-size: var(--text-2xs);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  color: var(--fg-tertiary);
+}
+
+.sp-search__scopes,
+.sp-history__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* `.segmented--sm` is the icon-only variant (24px squares); these two use it
+   for text, so the boxes have to size to their labels or the words overlap. */
+.sp-search__scopes .segmented__btn,
+.sp-history__tabs .segmented__btn {
+  width: auto;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
 }
 
 .sp-search__status {

@@ -134,8 +134,12 @@
       return window.TabManager ? Space.bookIds(window.TabManager.spacesState, this.spaceId) : [];
     },
     get activeBookId() {
-      const tab = window.TabManager && window.TabManager.workspace;
-      return tab ? tab.bookId : null;
+      // A workspace has tabs and an activeTabId; it has no `bookId` of its own.
+      // Reading the active tab is what every panel means by "the open document".
+      const ws = window.TabManager && window.TabManager.workspace;
+      if (!ws) return null;
+      const tab = (ws.tabs || []).find((entry) => entry.id === ws.activeTabId);
+      return tab && tab.bookId != null ? Number(tab.bookId) : null;
     },
     refresh: () => refreshChrome(),
     openBook: (bookId, options) => openBook(bookId, options),
@@ -549,7 +553,9 @@
       btn.type = 'button';
       btn.title = 'Research panel (⌘⇧N)';
       btn.setAttribute('aria-label', 'Research panel');
-      btn.append(icon('note', 15));
+      // A panel of research surfaces, not another notes button: the reader
+      // already carries one of those, and two identical glyphs read as a bug.
+      btn.append(icon('flask', 15));
       btn.addEventListener('click', () => openDrawer(state.drawer ? null : (window.TabManager.getPanel() || 'notes')));
       tools.insertBefore(btn, $('readerSplitBtn'));
     }
@@ -581,6 +587,31 @@
     drawer.style.width = `${width}px`;
     const reader = $('reader');
     if (reader) reader.style.setProperty('--sp-drawer-w', `${width}px`);
+    refitReader();
+  }
+
+  /**
+   * Re-fit the pages after the stage changed width.
+   *
+   * The flipbook sizes itself from its container, so a drawer that appears
+   * without a refit leaves the spread at the old width and the second page
+   * slides under the panel. Two passes because page-flip settles on a frame of
+   * its own after the first.
+   */
+  let refitTimer = null;
+  function refitReader() {
+    clearTimeout(refitTimer);
+    refitTimer = setTimeout(() => {
+      if (!window.Reader || typeof window.Reader.refit !== 'function') return;
+      try {
+        window.Reader.refit();
+      } catch (_) {}
+      setTimeout(() => {
+        try {
+          window.Reader.refit();
+        } catch (_) {}
+      }, 220);
+    }, 60);
   }
 
   function beginDrawerResize(event, drawer) {
@@ -840,6 +871,7 @@
     'history.open': () => openOverlay('history'),
     'organize.open': () => openOverlay('organize'),
     'panel.assistant': () => openDrawer('assistant'),
+    'panel.research': () => openDrawer('research'),
     'panel.notes': () => openDrawer('notes'),
     'panel.related': () => openDrawer('related'),
     'panel.toggle': () => openDrawer(state.drawer ? null : 'notes')
@@ -921,6 +953,11 @@
     if (key === 'a') {
       e.preventDefault();
       runCommand('panel.assistant');
+      return;
+    }
+    if (key === 'd') {
+      e.preventDefault();
+      runCommand('panel.research');
       return;
     }
     if (key === 'r') {

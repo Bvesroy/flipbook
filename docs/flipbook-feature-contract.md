@@ -629,6 +629,44 @@ Interface locks (agreed before any parallel work started):
 3. `StorageView.of(book)` return shape — §3.5.
 4. Error `code` strings — §5.
 
+### 6.1 Text extraction, selection and OCR (Feature 3)
+
+Full design: `docs/flipbook-text.md`. Measured behaviour: `docs/benchmarks/text-engine.md`.
+
+| Concern | Owner | Everyone else |
+| --- | --- | --- |
+| Page text + word geometry | `main/text/native.js` | reads through `main/ai/extract.js` (thin re-export) or the engine |
+| Selection, sentences, quote location | `main/text/geometry.js` | `main/ai/geometry.js` re-exports it |
+| Tokenizer, stemmer, stopwords | `main/text/search.js` | `main/ai/search.js` imports it |
+| Fingerprinting | `main/text/fingerprint.js` | `main/ai/indexer.js` imports it |
+| OCR (Vision, tesseract fallback) | `main/text/ocr/*` | `main/ai/ocr.js` wraps it |
+| Page raster for OCR | `main/text/render.js` | `main/ipc.js`, benchmarks |
+| Orchestration, cache, index, IPC surface | `main/text/engine.js`, `main/ipc.js` (`text:*`), `preload.js` | renderer via `window.flipbook.text` |
+| Reader bridge (find bar, marks, DOM selection → engine) | `renderer/text-layer.js` | `renderer/viewer.js` calls `TextLayer.pageRendered` / `TextSelect.*` |
+
+Invariants:
+
+1. **One extraction pipeline.** No module may parse a PDF for text outside
+   `main/text/native.js`; AI evidence, reader selection, search and highlighting
+   all agree on geometry because they read the same record.
+2. **Normalized page space.** Stored geometry is `x, y, w, h ∈ [0,1]` with the
+   page rotation applied. Screen coordinates, zoom and DPI never appear in a
+   page record.
+3. **OCR is a permission, not a default.** OCR runs only for a page whose
+   classification lacks text and only on a user action (selection, search,
+   explicit request). Prefetch and indexing always pass `ocr: 'never'`.
+4. **No invented geometry.** A quote that is not on the page returns `null`, and
+   an unread page reports `selectable: false` — never an approximated box.
+5. **Bounded memory.** Page records live in an LRU under a byte budget; rasters
+   are unlinked after the OCR request that produced them.
+6. **Honest search.** A first search may answer from a partial index; the result
+   says `partial: true` and the reader polls `text:indexState` for completion.
+
+Error codes (`main/text/contracts.js`): `text_document_unknown`,
+`text_document_unreadable`, `text_document_encrypted`, `text_document_corrupt`,
+`text_page_out_of_range`, `text_empty_selection`, `text_ocr_unavailable`,
+`text_ocr_failed`, `text_ocr_cancelled`, `text_index_cancelled`.
+
 ---
 
 ## 7. Integration instructions

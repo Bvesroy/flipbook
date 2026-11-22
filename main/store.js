@@ -1,5 +1,7 @@
 const path = require('node:path');
+const fs = require('node:fs');
 const Database = require('better-sqlite3');
+const { createCloudRepo } = require('./cloud/repo');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS books (
@@ -23,6 +25,7 @@ CREATE TABLE IF NOT EXISTS books (
   published_at TEXT,
   description TEXT,
   is_favorite INTEGER NOT NULL DEFAULT 0,
+  shelf TEXT,
   genre TEXT,
   source TEXT NOT NULL DEFAULT 'local',
   remote_url TEXT,
@@ -327,6 +330,23 @@ CREATE TABLE IF NOT EXISTS research_notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_research_notifications_status ON research_notifications(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_research_notifications_unique ON research_notifications(canonical_key, kind);
+
+CREATE TABLE IF NOT EXISTS research_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id INTEGER NOT NULL,
+  anchor_key TEXT,
+  depth TEXT,
+  status TEXT DEFAULT 'running',
+  profile TEXT,
+  payload TEXT,
+  dedupe_keys TEXT,
+  papers_count INTEGER DEFAULT 0,
+  sources_count INTEGER DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_research_sessions_book ON research_sessions(book_id, created_at DESC);
 -- Bibliographic metadata resolved by the Quelle integration (main/quelle/).
 -- Kept apart from paper_meta, which is arXiv's own record with its own
 -- required fields: a book from an ISBN has no arXiv id, and a paper resolved by
@@ -510,6 +530,7 @@ CREATE INDEX IF NOT EXISTS idx_history_book ON reading_history(book_id, recorded
 -- one the title ordering actually uses.
 CREATE INDEX IF NOT EXISTS idx_books_title_nocase ON books(title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_books_favorite_title ON books(is_favorite, title COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_books_shelf ON books(shelf, title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_books_created_at ON books(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_books_modified_at ON books(modified_at DESC);
 CREATE INDEX IF NOT EXISTS idx_books_author_nocase ON books(author COLLATE NOCASE);
@@ -525,6 +546,10 @@ CREATE INDEX IF NOT EXISTS idx_reading_history_recorded ON reading_history(recor
 CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
 CREATE INDEX IF NOT EXISTS idx_folders_kind_path ON folders(kind, path);
 `;
+
+// The shelves a reader can put a book on by hand. `favourites` is not one of
+// them: it is the older `is_favorite` flag, which the sidebar already owns.
+const SHELF_MARKS = Object.freeze(['to-read', 'reading', 'finished']);
 
 const COLUMN_MAP = {
   title: 'title',
@@ -545,6 +570,7 @@ const COLUMN_MAP = {
   paginatedAt: 'paginated_at',
   seriesIndex: 'series_index',
   isFavorite: 'is_favorite',
+  shelf: 'shelf',
   source: 'source',
   remoteUrl: 'remote_url',
   remoteId: 'remote_id',
@@ -567,6 +593,10 @@ const COLUMN_MAP = {
   offlineCopyBytes: 'offline_copy_bytes',
   offlineValidator: 'offline_validator',
   offlineState: 'offline_state',
+  cloudItemId: 'cloud_item_id',
+  cloudAccountId: 'cloud_account_id',
+  cloud_item_id: 'cloud_item_id',
+  cloud_account_id: 'cloud_account_id',
   modified_at: 'modified_at',
   modifiedAt: 'modified_at',
   // Why the last offline download stopped (network, disk, integrity). Additive
@@ -845,6 +875,11 @@ function migrate(db) {
   addIfMissing('category', 'TEXT');
   addIfMissing('subcategory', 'TEXT');
   addIfMissing('sub_subcategory', 'TEXT');
+  // Reader shelves: one manual mark per book, 'to-read' | 'reading' | 'finished'
+  // ('' for none). Favourites keep their own flag, and a book that has been
+  // opened also reads as reading whether or not it carries the mark, so the
+  // column only ever adds a list a reader asked for.
+  addIfMissing('shelf', 'TEXT');
   db.exec("UPDATE books SET origin = 'remote' WHERE source = 'remote' AND origin != 'remote'");
   db.exec("UPDATE books SET modified_at = created_at WHERE modified_at IS NULL AND created_at IS NOT NULL");
 
@@ -989,6 +1024,9 @@ function migrate(db) {
 }
 
 function createStore(dbPath) {
+  if (dbPath && dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+  }
   const db = new Database(dbPath);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
@@ -1227,10 +1265,17 @@ function createStore(dbPath) {
     VALUES (@md5, @book_id, @format, @file_path, @bytes, @state, @error, @title, @author, @source_url, @mirror, @started_at, @finished_at)
   `);
 
+  const cloudRepo = createCloudRepo(db);
+  cloudRepo.ensureSchema();
+
   const store = {
     _db: db,
+    cloud: createCloudRepo(db),
     transaction(fn) {
       return db.transaction(fn);
+    },
+    getDb() {
+      return db;
     },
 
     addBook({ title, author = null, path, coverPath = null, pageCount = null, sizeBytes = null, folderId = null, format = 'pdf', seriesIndex = null, paginatedPath = null, paginatedAt = null, subject = null, category = null, subcategory = null, sub_subcategory = null }) {
@@ -1242,6 +1287,14 @@ function createStore(dbPath) {
         store.indexBookMetadata(id);
       }
       return id;
+    },
+
+    /** Ids on one shelf, for callers that only need membership. */
+    listShelfIds(shelf) {
+      if (SHELF_MARKS.indexOf(shelf) < 0) return [];
+      return prepareCached('SELECT id FROM books WHERE shelf = ? ORDER BY title COLLATE NOCASE ASC')
+        .all(shelf)
+        .map((row) => row.id);
     },
 
     listBooks({ folderId, sort, order, limit, offset } = {}) {
@@ -1283,6 +1336,38 @@ function createStore(dbPath) {
       db.prepare('UPDATE books SET is_favorite = ? WHERE id = ?').run(next, id);
       store.indexBookMetadata(id);
       return next === 1;
+    },
+
+    // ---------- reader shelves ----------
+    // A shelf is a reader's own verdict, so it is the one piece of reading
+    // state the app never derives. Anything outside SHELF_MARKS clears the
+    // mark, which makes the same call serve "put it here" and "take it off".
+
+    /** Put a book on a shelf, or take it off every shelf with `null`. */
+    setShelf(id, shelf) {
+      const value = SHELF_MARKS.indexOf(shelf) >= 0 ? shelf : null;
+      const info = db.prepare('UPDATE books SET shelf = ? WHERE id = ?').run(value, id);
+      return { id, shelf: value, changed: info.changes > 0 };
+    },
+
+    /** Every book on one shelf, title-ordered, optionally windowed in SQL. */
+    listByShelf(shelf, { limit, offset } = {}) {
+      if (SHELF_MARKS.indexOf(shelf) < 0) return [];
+      return prepareCached(
+        `SELECT * FROM books WHERE shelf = ? ORDER BY title COLLATE NOCASE ASC ${limitSql(limit, offset)}`
+      ).all(shelf);
+    },
+
+    /** Shelf sizes without materialising the rows, for the chip bar. */
+    shelfCounts() {
+      const counts = { 'to-read': 0, reading: 0, finished: 0 };
+      const rows = prepareCached(
+        'SELECT shelf, COUNT(*) AS n FROM books WHERE shelf IS NOT NULL GROUP BY shelf'
+      ).all();
+      for (const row of rows) {
+        if (Object.prototype.hasOwnProperty.call(counts, row.shelf)) counts[row.shelf] = row.n;
+      }
+      return counts;
     },
 
     removeBook(id) {
@@ -3797,6 +3882,106 @@ function createStore(dbPath) {
         payload: row.payload ? safeJsonParse(row.payload) : null,
         createdAt: row.created_at
       }));
+    },
+
+    clearResearchEvents() {
+      const info = prepareCached('DELETE FROM research_events').run();
+      return info.changes;
+    },
+
+    deleteResearchEvent(id) {
+      const info = prepareCached('DELETE FROM research_events WHERE id = ?').run(Number(id));
+      return info.changes > 0;
+    },
+
+    createResearchSession({ bookId, anchorKey, depth, status, profile }) {
+      const info = prepareCached(`
+        INSERT INTO research_sessions (book_id, anchor_key, depth, status, profile, created_at)
+        VALUES (@book_id, @anchor_key, @depth, @status, @profile, @now)
+      `).run({
+        book_id: Number(bookId),
+        anchor_key: anchorKey || null,
+        depth: depth || 'standard',
+        status: status || 'running',
+        profile: profile ? JSON.stringify(profile) : null,
+        now: new Date().toISOString()
+      });
+      return Number(info.lastInsertRowid);
+    },
+
+    updateResearchSession(sessionId, updates = {}) {
+      const existing = this.getResearchSession(sessionId);
+      if (!existing) return null;
+      const merged = { ...existing, ...updates };
+      prepareCached(`
+        UPDATE research_sessions
+        SET status = @status,
+            payload = @payload,
+            dedupe_keys = @dedupe_keys,
+            papers_count = @papers_count,
+            sources_count = @sources_count,
+            error = @error,
+            completed_at = @completed_at
+        WHERE id = @id
+      `).run({
+        id: Number(sessionId),
+        status: merged.status || 'done',
+        payload: merged.payload ? (typeof merged.payload === 'string' ? merged.payload : JSON.stringify(merged.payload)) : null,
+        dedupe_keys: merged.dedupeKeys ? JSON.stringify(merged.dedupeKeys) : null,
+        papers_count: Number(merged.papersCount || 0),
+        sources_count: Number(merged.sourcesCount || 0),
+        error: merged.error || null,
+        completed_at: merged.completedAt || new Date().toISOString()
+      });
+      return this.getResearchSession(sessionId);
+    },
+
+    getResearchSession(sessionId) {
+      const row = prepareCached('SELECT * FROM research_sessions WHERE id = ?').get(Number(sessionId));
+      if (!row) return null;
+      return {
+        id: Number(row.id),
+        bookId: Number(row.book_id),
+        anchorKey: row.anchor_key,
+        depth: row.depth,
+        status: row.status,
+        profile: row.profile ? safeJsonParse(row.profile) : null,
+        payload: row.payload ? safeJsonParse(row.payload) : null,
+        dedupeKeys: row.dedupe_keys ? safeJsonParse(row.dedupe_keys) : [],
+        papersCount: Number(row.papers_count || 0),
+        sourcesCount: Number(row.sources_count || 0),
+        error: row.error,
+        createdAt: row.created_at,
+        completedAt: row.completed_at
+      };
+    },
+
+    latestResearchSession({ bookId, completedOnly = false }) {
+      const sql = completedOnly
+        ? "SELECT * FROM research_sessions WHERE book_id = ? AND status = 'done' ORDER BY id DESC LIMIT 1"
+        : "SELECT * FROM research_sessions WHERE book_id = ? ORDER BY id DESC LIMIT 1";
+      const row = prepareCached(sql).get(Number(bookId));
+      if (!row) return null;
+      return {
+        id: Number(row.id),
+        bookId: Number(row.book_id),
+        anchorKey: row.anchor_key,
+        depth: row.depth,
+        status: row.status,
+        profile: row.profile ? safeJsonParse(row.profile) : null,
+        payload: row.payload ? safeJsonParse(row.payload) : null,
+        dedupeKeys: row.dedupe_keys ? safeJsonParse(row.dedupe_keys) : [],
+        papersCount: Number(row.papers_count || 0),
+        sourcesCount: Number(row.sources_count || 0),
+        error: row.error,
+        createdAt: row.created_at,
+        completedAt: row.completed_at
+      };
+    },
+
+    countResearchSessions(bookId) {
+      const row = prepareCached('SELECT COUNT(*) AS count FROM research_sessions WHERE book_id = ?').get(Number(bookId));
+      return row ? Number(row.count) : 0;
     },
 
     /**

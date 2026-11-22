@@ -62,7 +62,21 @@ function createSemanticScholarSource() {
     needs: [],
     home: 'https://www.semanticscholar.org',
     note: 'Semantic paper search with citation counts, influential references and an open-access PDF lookup.',
-    capabilities: { search: true, byIdentifier: true, references: true, citations: true, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: true,
+      citations: true,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      if (record.pdfUrl) return record.pdfUrl;
+      return (record.openAccessPdf && record.openAccessPdf.url) || null;
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);

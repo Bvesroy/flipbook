@@ -108,6 +108,10 @@
         const progress = pageCount ? Math.max(0, Math.min(1, lastPage / pageCount)) : null;
         return {
           ...row,
+          // A tab can be opened before the library row is read, which leaves it
+          // without a title. The book is the authority for the document's name;
+          // the tab is only the authority for its reading position.
+          title: (book.title && (!row.title || row.title === 'Untitled')) ? book.title : row.title,
           author: book.author || '',
           pageCount,
           lastPage,
@@ -216,6 +220,31 @@
           await load();
         }
       });
+      // Group membership is edited here too: a document is often "in the
+      // right workspace but the wrong group", and that is a two-click fix when
+      // the overview offers it, and a drag hunt when it does not.
+      const groups = groupsOf(row.workspaceId);
+      let groupSelect = null;
+      if (groups.length) {
+        groupSelect = node('select', 'sp-input sp-input--tiny');
+        groupSelect.title = 'Move into a group';
+        const none = node('option', null, 'No group');
+        none.value = '';
+        groupSelect.append(none);
+        for (const group of groups) {
+          const option = node('option', null, group.name);
+          option.value = group.id;
+          groupSelect.append(option);
+        }
+        groupSelect.value = row.groupId || '';
+        groupSelect.addEventListener('click', (e) => e.stopPropagation());
+        groupSelect.addEventListener('change', async () => {
+          if (row.workspaceId !== ctx.spaceId) await window.TabManager.activateSpace(row.workspaceId);
+          window.TabManager.assignGroup([row.tabId], groupSelect.value || null);
+          await load();
+        });
+      }
+
       const closeTab = node('button', 'iconbtn iconbtn--sm');
       closeTab.type = 'button';
       closeTab.title = 'Close this document';
@@ -228,11 +257,19 @@
         await window.TabManager.closeTab(row.tabId);
         await load();
       });
-      actions.append(move, closeTab);
+      actions.append(move, ...(groupSelect ? [groupSelect] : []), closeTab);
       body.append(actions);
 
       el.append(cover, body);
       return el;
+    }
+
+    function groupsOf(workspaceId) {
+      const spaces = window.TabManager && window.TabManager.spacesState;
+      const space = spaces && Array.isArray(spaces.workspaces)
+        ? spaces.workspaces.find((s) => s.id === workspaceId)
+        : null;
+      return space && space.tabState && Array.isArray(space.tabState.groups) ? space.tabState.groups : [];
     }
 
     async function open(row) {

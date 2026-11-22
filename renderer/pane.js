@@ -95,6 +95,7 @@
     };
 
     let PDF = null;
+    let highlighter = null;
     let pages = [];
     let pageAspect = 1 / 1.4;
     let observer = null;
@@ -352,6 +353,21 @@
       entry.textLayer.style.setProperty('--scale-factor', String(cssScale));
       try {
         const textContent = await pg.getTextContent({ includeMarkedContent: false });
+        // The highlight engine builds the layer itself so every span carries the
+        // page character offset its text starts at. Without that mapping a
+        // selection cannot be turned back into glyph geometry.
+        if (window.HighlightTextLayer) {
+          const result = window.HighlightTextLayer.build({
+            container: entry.textLayer,
+            textContent,
+            viewport: vp,
+            pageNumber: entry.index + 1
+          });
+          entry.textDivs = result.spans;
+          entry.hlText = result;
+          if (highlighter) highlighter.attachPage(entry, result);
+          return;
+        }
         if (!window.pdfjsLib || typeof window.pdfjsLib.renderTextLayer !== 'function') return;
         const textDivs = [];
         const task = window.pdfjsLib.renderTextLayer({
@@ -381,6 +397,9 @@
         entry.textDivs = [];
         entry.searchLayer.replaceChildren();
         entry.annoLayer.replaceChildren();
+        if (highlighter) highlighter.detachPage(entry);
+        entry.hlIndex = null;
+        entry.hlText = null;
       }
     }
 
@@ -634,6 +653,7 @@
         if (restore.query) void runSearch(restore.query);
 
         void loadAnnotations(bookId);
+        void loadHighlights(bookId);
         await renderVisible();
         updateFromScroll();
         emit('loaded', snapshot());
@@ -954,113 +974,48 @@
 
     async function addHighlightFromSelection() {
       const sel = state.selection;
-      if (!sel || !state.bookId) return false;
-      const entry = pages[(sel.page || 1) - 1];
-      if (!entry) return false;
-      const hostRect = entry.textLayer.getBoundingClientRect();
-      if (!hostRect.width) return false;
-      const rects = sel.rects.map((r) => ({
-        x: clamp((r.left - hostRect.left) / hostRect.width, 0, 1),
-        y: clamp((r.top - hostRect.top) / hostRect.height, 0, 1),
-        w: clamp(r.width / hostRect.width, 0, 1),
-        h: clamp(r.height / hostRect.height, 0, 1)
-      }));
-      const anno = {
-        id: `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-        page: sel.page,
-        type: 'highlight',
-        data: { rects, color: '#ffd60a' },
-        note: sel.text.slice(0, 280),
-        createdAt: new Date().toISOString()
-      };
-      state.annotations.push(anno);
-      paintAnnotations(entry);
-      try {
-        await window.flipbook.annotations.save(state.bookId, state.annotations);
-        return true;
-      } catch (err) {
-        return false;
-      }
+      if (!sel || !state.bookId || !highlighter) return false;
+      const saved = highlighter.add({
+        text: sel.text,
+        segments: sel.segments || [],
+        style: 'highlighter'
+      });
+      return !!saved;
+    }
+
+    async function loadHighlights(bookId) {
+      if (!highlighter) return;
+      await highlighter.load(bookId);
+      for (const entry of pages) highlighter.paintPage(entry);
     }
 
     // ------------------------------ selection ------------------------------
-
-    function describeSelection() {
-      const sel = window.getSelection ? window.getSelection() : null;
-      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-      const text = String(sel.toString() || '').replace(/\s+/g, ' ').trim();
-      if (text.length < 2) return null;
-      const range = sel.getRangeAt(0);
-      if (!host.contains(range.commonAncestorContainer)) return null;
-
-      // Page = the page shell that holds the start of the selection.
-      let n = range.startContainer;
-      while (n && n !== host) {
-        if (n.nodeType === 1 && n.classList && n.classList.contains('wspage')) {
-          const page = Number(n.dataset.page);
-          const rects = Array.from(range.getClientRects())
-            .filter((r) => r.width > 1 && r.height > 1)
-            .slice(0, 60)
-            .map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height }));
-          return { text, page: Number.isFinite(page) ? page : 1, rects };
-        }
-        n = n.parentNode;
-      }
-      return null;
+    //
+    // Selection is resolved to page character offsets and glyph rectangles by
+    // renderer/highlight/textlayer.js. This pane forwards the events and
+    // publishes the result, so the AI panel and the workspace see the same
+    // passage the highlight menu is acting on.
+    function selectionChanged() {
+      if (!highlighter) return;
+      setTimeout(() => highlighter.selectionChanged(), 0);
     }
 
-    function showSelectionBar(sel) {
-      state.selection = sel;
-      if (!sel) {
-        selBar.hidden = true;
-        emit('selection', { id, selection: null });
+    host.addEventListener('mouseup', selectionChanged);
+    host.addEventListener('keyup', (e) => {
+      if (e.shiftKey || e.key === 'Shift' || (e.key && e.key.startsWith('Arrow'))) selectionChanged();
+    });
+    host.addEventListener('dblclick', (e) => {
+      if (!highlighter) return;
+      if (highlighter.unitSelect(e, 'word')) e.preventDefault();
+    });
+    host.addEventListener('click', (e) => {
+      if (!highlighter) return;
+      if (e.detail >= 3) {
+        highlighter.unitSelect(e, 'paragraph');
         return;
       }
-      selBar.replaceChildren();
-      const label = node('span', 'pane__selbar-label', `p. ${sel.page}`);
-      const copy = node('button', 'pane__selbtn', 'Copy');
-      copy.type = 'button';
-      copy.addEventListener('click', async () => {
-        const ok = await copyText(sel.text);
-        if (window.FB && window.FB.toast) window.FB.toast(ok ? 'Copied selection' : 'Could not copy');
-      });
-      const save = node('button', 'pane__selbtn', 'Save passage');
-      save.type = 'button';
-      save.addEventListener('click', () => emit('selection', { id, selection: sel, action: 'save' }));
-      const compare = node('button', 'pane__selbtn', 'Compare');
-      compare.type = 'button';
-      compare.addEventListener('click', () => emit('selection', { id, selection: sel, action: 'compare' }));
-      const highlight = node('button', 'pane__selbtn', 'Highlight');
-      highlight.type = 'button';
-      highlight.addEventListener('click', async () => {
-        const ok = await addHighlightFromSelection();
-        if (window.FB && window.FB.toast) window.FB.toast(ok ? 'Highlight saved' : 'Could not save highlight');
-      });
-      selBar.append(label, copy, save, compare, highlight);
-      selBar.hidden = false;
-      // Place the bar above the first selection rect, clamped to the pane.
-      const first = sel.rects[0];
-      if (first) {
-        const hostRect = host.getBoundingClientRect();
-        const maxTop = Math.max(8, hostRect.height - 46);
-        const top = clamp(first.top - hostRect.top - 42, 8, maxTop);
-        const left = clamp(first.left - hostRect.left, 8, Math.max(8, hostRect.width - 330));
-        selBar.style.top = `${top}px`;
-        selBar.style.left = `${left}px`;
-      }
-      emit('selection', { id, selection: sel });
-    }
-
-    host.addEventListener('mouseup', () => {
-      // Wait for the browser to finalise the selection.
-      setTimeout(() => showSelectionBar(describeSelection()), 0);
+      highlighter.clickAt(e);
     });
-    host.addEventListener('keyup', (e) => {
-      if (e.shiftKey || e.key === 'Shift') setTimeout(() => showSelectionBar(describeSelection()), 0);
-    });
-    scroller.addEventListener('scroll', () => {
-      if (!selBar.hidden) selBar.hidden = true;
-    }, { passive: true });
 
     // ------------------------------ wiring ---------------------------------
 
@@ -1153,6 +1108,8 @@
       clearTimeout(resizeTimer);
       clearTimeout(rerenderTimer);
       if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      if (highlighter) highlighter.destroy();
+      highlighter = null;
       teardownDocument().catch(() => {});
       if (selBar.parentNode) selBar.parentNode.removeChild(selBar);
       host.replaceChildren();
@@ -1190,6 +1147,42 @@
       setTimeout(() => host.classList.remove('is-flash'), 700);
     }
 
+    // The highlight controller owns selection → menu → ink → storage. It is
+    // built here, after the page element and the bar exist, and receives only
+    // lookups: no PDF access, no rendering, no direct DOM ownership of a page.
+    if (window.HighlightEngine) {
+      highlighter = window.HighlightEngine.create({
+        host,
+        bar: selBar,
+        toast: (msg) => {
+          if (window.FB && window.FB.toast) window.FB.toast(msg);
+        },
+        entries: () => pages,
+        goToPage,
+        askAI: (payload) => {
+          if (window.AIAssistant && window.AIAssistant.askSelection) {
+            window.AIAssistant.askSelection(payload.text, payload.page, 'selection');
+          }
+        },
+        onSelection: (sel) => {
+          state.selection = sel;
+          emit('selection', { id, selection: sel });
+        },
+        extraActions: [
+          {
+            label: 'Save passage',
+            title: 'Save this passage to the research workspace',
+            run: (sel) => emit('selection', { id, selection: sel, action: 'save' })
+          },
+          {
+            label: 'Compare',
+            title: 'Compare documents around this passage',
+            run: (sel) => emit('selection', { id, selection: sel, action: 'compare' })
+          }
+        ]
+      });
+    }
+
     showEmpty();
     syncChrome();
 
@@ -1205,6 +1198,7 @@
         state.title = '';
         state.total = 0;
         state.status = 'empty';
+        if (highlighter) await highlighter.load(null);
         showEmpty();
         syncChrome();
         emitState();
@@ -1225,6 +1219,8 @@
       reveal,
       selection: () => state.selection,
       addHighlightFromSelection,
+      highlights: () => highlighter,
+      exportHighlights: () => (highlighter ? highlighter.exportPdf() : Promise.resolve({ ok: false })),
       annotations: () => state.annotations.slice(),
       setActive,
       focus: () => scroller.focus(),

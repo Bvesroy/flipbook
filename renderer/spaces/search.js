@@ -123,10 +123,15 @@
     const scopeSeg = node('div', 'segmented segmented--sm sp-search__scopes');
     scopeSeg.setAttribute('role', 'group');
     scopeSeg.setAttribute('aria-label', 'Search scope');
-    seek.append(icon('search', 15), input, scopeSeg);
+    seek.append(icon('search', 15), input);
+    // The scopes get their own line: four labels pushed into the end of the
+    // field collide as soon as the window is not very wide.
+    const scopeRow = node('div', 'sp-search__scopeRow');
+    const scopeLabel = node('span', 'sp-search__scopeLabel', 'in');
+    scopeRow.append(scopeLabel, scopeSeg);
     const status = node('div', 'sp-search__status');
     const results = node('div', 'sp-search__results');
-    host.append(seek, status, results);
+    host.append(seek, scopeRow, status, results);
 
     function scopeBookIds() {
       const openIds = (ctx.bookIds || []).map(Number);

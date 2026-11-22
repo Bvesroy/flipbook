@@ -47,7 +47,15 @@ function createCrossrefSource() {
     needs: [],
     home: 'https://search.crossref.org',
     note: 'DOI metadata authority and bibliographic search.',
-    capabilities: { search: true, byIdentifier: true, references: false, citations: false, openAccess: false },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: false,
+      openAccess: false,
+      downloadUrl: false,
+      fullText: true
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);

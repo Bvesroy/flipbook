@@ -36,8 +36,6 @@ const SELECT = [
   'type', 'language', 'ids', 'referenced_works', 'license'
 ].join(',');
 
-const FROM = '2020-01-01';
-const SAMPLE_RATE = 0.1;
 
 /** Turn a `suggested` OpenAlex "search as concepts" request into a query string. */
 function conceptsQuery(params = {}) {
@@ -65,6 +63,7 @@ function mapWork(work) {
     venue: source && source.display_name ? source.display_name : null,
     publisher: source && source.host_organization_name ? source.host_organization_name : null,
     authors: (work.authorships || []).map((entry) => ({ name: entry.author && entry.author.display_name })),
+    institutions: [...new Set((work.authorships || []).flatMap((entry) => (entry.institutions || []).map((institution) => institution && institution.display_name)).filter(Boolean))],
     primary_location: work.primary_location,
     best_oa_location: best,
     open_access: work.open_access,
@@ -85,16 +84,38 @@ function createOpenAlexSource() {
     needs: [],
     home: 'https://openalex.org',
     note: 'A broad open index of scholarly works with a citation graph and open-access locations.',
-    capabilities: { search: true, byIdentifier: true, references: true, citations: true, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: true,
+      citations: true,
+      openAccess: true,
+      downloadUrl: true,
+      fullText: true
+    },
+
+    resolveDownloadUrl(record) {
+      if (!record) return null;
+      if (record.pdfUrl) return record.pdfUrl;
+      const best = record.best_oa_location || record.primary_location;
+      return (best && best.pdf_url) || null;
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);
       const query = queryText(params, 'query');
       if (!query) return failed('openalex', 'invalid', 'no query');
-      // `sample=true` lets OpenAlex use its best-match ranking across the whole
-      // corpus rather than returning a date-ordered slice.
+      // `search` is already ranked by relevance. `sample` would return a random
+      // slice of the corpus instead, and a hardcoded `from_publication_date`
+      // would make foundational work unreachable. Both are omitted; year
+      // windows come from the caller's params. `mailto` puts this client in
+      // OpenAlex's polite pool instead of the shared rate-limited one.
+      const filters = [];
+      if (Number.isFinite(Number(params.yearFrom))) filters.push(`from_publication_date:${Number(params.yearFrom)}-01-01`);
+      if (Number.isFinite(Number(params.yearTo))) filters.push(`to_publication_date:${Number(params.yearTo)}-12-31`);
+      const filter = filters.length ? `&filter=${filters.join(',')}` : '';
       const url = `${API}?search=${encodeURIComponent(query)}`
-        + `&per-page=${limit}&select=${SELECT}&sample=${SAMPLE_RATE}&from_publication_date=${FROM}`;
+        + `&per-page=${limit}&select=${SELECT}&mailto=flipbook%40example.com${filter}`;
       const res = await getJson(ctx, withKey(ctx, url), { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 20000 });
       if (!res.ok) return failed('openalex', res.reason);
       return ok('openalex', (res.json.results || []).map(mapWork).filter(Boolean));

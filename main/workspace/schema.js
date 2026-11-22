@@ -48,6 +48,15 @@ CREATE TABLE IF NOT EXISTS research_collections (
   name TEXT NOT NULL,
   description TEXT,
   color TEXT,
+  cover_path TEXT,
+  folder_id TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS collection_folders (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -149,6 +158,8 @@ CREATE INDEX IF NOT EXISTS idx_workspace_events_kind ON workspace_events(kind, c
 /** Additive migration. Safe to call on every start. */
 function ensureWorkspaceSchema(db) {
   db.exec(DDL);
+  try { db.exec('ALTER TABLE research_collections ADD COLUMN cover_path TEXT'); } catch (_) {}
+  try { db.exec('ALTER TABLE research_collections ADD COLUMN folder_id TEXT'); } catch (_) {}
   const row = db.prepare("SELECT value FROM library_state WHERE key = 'workspace.schema'").get();
   if (!row) {
     db.prepare("INSERT OR REPLACE INTO library_state (key, value) VALUES ('workspace.schema', ?)")

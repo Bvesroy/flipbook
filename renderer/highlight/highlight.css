@@ -1,0 +1,333 @@
+/* ============================================================================
+   Text highlighting — ink layer and contextual menu.
+
+   The ink layer is painted *under* the text layer and blended with multiply, so
+   the glyphs it covers stay as dark as they were: a yellow marker on 11px body
+   text must not reduce contrast. Everything is positioned from normalised
+   geometry (percent of the page box), which is why zoom, resize and reopening a
+   document never move a highlight.
+   ========================================================================== */
+
+.wspage__marks {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  mix-blend-mode: multiply;
+}
+
+.hl-mark {
+  position: absolute;
+  transform-origin: 50% 50%;
+  background: var(--hl-color, #f6e58d);
+  opacity: var(--hl-opacity, 0.42);
+  border-radius: 2px;
+  will-change: transform;
+}
+
+.hl-mark--marker {
+  border-radius: 4px 3px 5px 2px;
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--hl-color, #f6e58d) 72%, white) 0%,
+      var(--hl-color, #f6e58d) 42%,
+      color-mix(in srgb, var(--hl-color, #f6e58d) 88%, black) 100%);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.045);
+}
+
+.hl-mark--underline,
+.hl-mark--strikethrough,
+.hl-mark--wavy {
+  background: transparent;
+  opacity: 1;
+  border-radius: 0;
+}
+
+.hl-mark__line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2%;
+  height: max(1px, 8%);
+  background: var(--hl-color, #f6e58d);
+  opacity: var(--hl-opacity, 0.85);
+  border-radius: 999px;
+}
+
+.hl-mark__line--strike {
+  bottom: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  height: max(1px, 6%);
+}
+
+.hl-mark--wavy .hl-mark__line {
+  height: 4px;
+  bottom: -1px;
+  border-radius: 0;
+  background-color: transparent;
+  background-repeat: repeat-x;
+  background-position: left bottom;
+  background-size: 8px 4px;
+  opacity: 1;
+}
+
+.hl-mark.is-focused {
+  outline: 1px solid color-mix(in srgb, var(--hl-color, #f6e58d) 55%, #1c1a18);
+  outline-offset: 1px;
+}
+
+.hl-mark.has-note::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #1c1a18;
+  box-shadow: 0 0 0 1.5px #fff;
+}
+
+.hl-mark--preview {
+  opacity: calc(var(--hl-opacity, 0.42) * 0.8);
+  animation: hl-preview-in 120ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.hl-mark.is-new {
+  animation: hl-ink-in 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@keyframes hl-preview-in {
+  from { opacity: 0; }
+}
+
+@keyframes hl-ink-in {
+  from { opacity: 0; filter: saturate(1.4); }
+}
+
+/* ---------------------------------------------------------- menu ------- */
+
+.pane__selbar--highlight {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 0;
+}
+
+.hl-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 11px;
+  background: rgba(28, 26, 24, 0.96);
+  color: #fff;
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.18),
+    0 8px 28px rgba(0, 0, 0, 0.26),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px) saturate(1.2);
+  font-size: var(--text-xs, 11px);
+  transform-origin: 50% 100%;
+}
+
+.hl-menu[hidden] {
+  display: none;
+}
+
+.hl-menu.is-in {
+  animation: hl-menu-in 130ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@keyframes hl-menu-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.97); }
+}
+
+.hl-menu__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.94);
+  font: inherit;
+  padding: 5px 7px;
+  border-radius: 6px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.hl-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.hl-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
+  outline-offset: -1px;
+}
+
+.hl-btn--glyph {
+  min-width: 24px;
+  justify-content: center;
+  font-weight: var(--weight-medium, 500);
+}
+
+.hl-btn--primary {
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: var(--weight-medium, 500);
+}
+
+.hl-btn__dot,
+.hl-swatch {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--sw, #f6e58d);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+}
+
+.hl-btn__caret {
+  font-size: 9px;
+  opacity: 0.7;
+}
+
+.hl-btn--danger:hover {
+  background: rgba(255, 69, 58, 0.9);
+}
+
+.hl-menu__row--palette {
+  gap: 4px;
+  padding: 4px 2px 1px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+.hl-swatch {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  cursor: default;
+  position: relative;
+}
+
+.hl-swatch.is-active::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+}
+
+.hl-swatch.is-favorite::before {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.hl-menu__row--tools {
+  gap: 6px;
+  padding: 0 2px 2px;
+}
+
+.hl-slider {
+  flex: 1 1 60px;
+  min-width: 48px;
+  max-width: 92px;
+  accent-color: #fff;
+  height: 16px;
+}
+
+.hl-menu__row--comment {
+  gap: 4px;
+}
+
+.hl-input {
+  flex: 1 1 180px;
+  min-width: 120px;
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 7px;
+  font: inherit;
+  color: #1c1a18;
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.hl-input:focus {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-menu.is-in,
+  .hl-mark--preview,
+  .hl-mark.is-new {
+    animation: none;
+  }
+}
+
+/* Dark reading theme keeps the ink multiply, but the menu already reads as ink. */
+[data-theme='dark'] .hl-menu,
+.theme-dark .hl-menu {
+  background: rgba(38, 36, 33, 0.97);
+}
+/* ------------------------------------------------- flip reader (page-flip) -- */
+
+/* In the flip reader the page itself is scaled by page-flip, so the marks and
+   the text layer are laid out in the page's own CSS pixels and inherit that
+   transform. Nothing here may depend on zoom, which is exactly the point. */
+.reader .page .wspage__marks {
+  z-index: 2;
+}
+
+.hl-textlayer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  line-height: 1;
+  transform-origin: 0 0;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.hl-textlayer .hl-span,
+.hl-textlayer span,
+.hl-textlayer br {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  transform-origin: 0% 0%;
+  cursor: text;
+  pointer-events: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.hl-textlayer ::selection {
+  background: color-mix(in srgb, var(--accent, #0a84ff) 30%, transparent);
+}
+
+.hl-textlayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: -1;
+  cursor: default;
+  user-select: none;
+}
+
+/* Firefox needs a selectable, non-empty box for a drag that starts in whitespace. */
+.hl-textlayer { -moz-user-select: text; }

@@ -33,3 +33,8 @@ __pycache__/
 .gitsy/
 _icon_tmp/
 build/swarm/
+
+# Google Drive and probe scratches that must never be packed into the app
+.tmp.driveupload/
+.tmp.drivedownload/
+*.tmp.js

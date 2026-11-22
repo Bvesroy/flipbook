@@ -48,7 +48,15 @@ function createOpenaireSource() {
     needs: [],
     home: 'https://explore.openaire.eu',
     note: 'European research publications and repositories, open access by design.',
-    capabilities: { search: true, byIdentifier: false, references: false, citations: false, openAccess: true },
+    capabilities: {
+      search: true,
+      byIdentifier: true,
+      references: false,
+      citations: false,
+      openAccess: true,
+      downloadUrl: false,
+      fullText: true
+    },
 
     async search(ctx, params = {}) {
       const limit = clampLimit(params.limit);
@@ -61,6 +69,16 @@ function createOpenaireSource() {
       if (!res.ok) return failed('openaire', res.reason);
       const results = (res.json.results || []).map(mapResult).filter((entry) => entry && entry.title);
       return ok('openaire', results);
+    },
+
+    async byIdentifier(ctx, ids = {}) {
+      const doi = ids.doi;
+      if (!doi) return null;
+      const url = `${API}?pid=${encodeURIComponent(doi)}&type=publication&pageSize=1`;
+      const res = await getJson(ctx, url, { headers: { 'user-agent': 'Flipbook/1.0 (research discovery)' }, timeoutMs: 12000 });
+      if (!res.ok) return { error: res.reason, record: null };
+      const results = (res.json.results || []).map(mapResult).filter((entry) => entry && entry.title);
+      return { error: results.length ? null : 'invalid', record: results[0] || null };
     }
   });
 }

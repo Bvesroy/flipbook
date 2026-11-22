@@ -13,6 +13,13 @@
 const HOME_SECTION_LIMIT = 12;
 
 /**
+ * How many books a shelf chip's section carries onto the front page. Larger
+ * than a section because picking a shelf is a request to read *that list*, not
+ * a preview of it: twelve would truncate most shelves on a real library.
+ */
+const HOME_SHELF_LIMIT = 200;
+
+/**
  * Build the home screen payload.
  *
  * `opts.limit` is the per-section cap. Favourites are fetched bounded; the
@@ -28,6 +35,11 @@ function homeSnapshot(store, opts = {}) {
   const recent = store.getRecent(limit);
   const favorites = store.listFavorites({ sort, order, limit });
   const added = store.listAll({ sort, order, limit });
+  // The reader's own shelves. Bounded like every other section: a chip needs a
+  // count and the front page needs a row, not the entire membership.
+  const toRead = store.listByShelf('to-read', { limit: HOME_SHELF_LIMIT });
+  const finished = store.listByShelf('finished', { limit: HOME_SHELF_LIMIT });
+  const onReading = store.listByShelf('reading', { limit: HOME_SHELF_LIMIT });
 
   return {
     inProgress,
@@ -37,6 +49,10 @@ function homeSnapshot(store, opts = {}) {
       ? store.countFavorites()
       : store.listFavorites({ sort, order }).length,
     added,
+    toRead,
+    finished,
+    onReading,
+    shelfCounts: typeof store.shelfCounts === 'function' ? store.shelfCounts() : {},
     collections: store.listFoldersWithCounts(),
     totals: store.totals()
   };

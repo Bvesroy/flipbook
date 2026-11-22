@@ -35,22 +35,89 @@
       this.resignaling = false;
       this.lastDirection = 1;
       this.streamed = false;
+      this.anchorPage = 1;
+      // Set by a page-number jump, consumed by the engine's next 'flip' event.
+      this.pendingAnchor = null;
+
+      // A journal is a document type, not a second reader: the pane draws it
+      // through the same page-flip engine and the same page elements a PDF
+      // uses. `docKind` labels the document for the chrome; it never branches
+      // how a page is drawn.
+      this.docKind = 'pdf';
+      this.journal = null;
+      this.viewMode = 'book'; // book | single | double | scroll | grid
+      this.flipSpeed = 'normal'; // slow | normal | quick | instant
+      this.pageW = 0;
+      this.pageH = 0;
+      this.altPage = 1;
+      this.surface = null;
+      this.onViewModeChange = hooks.onViewModeChange || null;
+
+      // Highlighting is per pane: two panes can show the same book at different
+      // pages, so the controller keeps its own marks and its own text layers,
+      // while storage stays keyed by book id and shared.
+      this.highlights = null;
+      this.bar = null;
+      this.entries = [];
+      this.textBuilds = [];
+      this.selection = null;
+      this.layerObserver = null;
+      this.textRebuildTimer = 0;
 
       this.el = document.createElement('div');
       this.el.className = 'reader__book';
       this.el.dataset.pane = 'primary';
       this.host.appendChild(this.el);
+
+      this.bar = document.createElement('div');
+      this.bar.className = 'pane__selbar';
+      this.bar.hidden = true;
+      this.host.appendChild(this.bar);
+
+      // Selection is read once, in the capture phase, so page-flip never sees a
+      // drag that belonged to the text layer.
+      this.el.addEventListener('mouseup', () => {
+        if (this.highlights) this.highlights.selectionChanged();
+      }, true);
+      this.el.addEventListener('keyup', () => {
+        if (this.highlights) this.highlights.selectionChanged();
+      }, true);
+      this.el.addEventListener('dblclick', (e) => {
+        if (this.highlights && this.highlights.unitSelect(e, 'word')) e.preventDefault();
+      }, true);
+      this.el.addEventListener('click', (e) => {
+        if (!this.highlights) return;
+        if (e.detail >= 3) {
+          if (this.highlights.unitSelect(e, 'paragraph')) e.preventDefault();
+          return;
+        }
+        this.highlights.clickAt(e);
+      }, true);
     }
 
     get isOpen() {
       return Boolean(this.pdf && this.flip);
     }
 
+    /**
+     * The page the reader is on.
+     *
+     * In a spread the engine can only report the left leaf, so asking for page 5
+     * and being told 4 is the kind of off-by-one that makes bookmarks and reading
+     * progress wrong. `anchorPage` remembers the page the reader actually asked
+     * for while it is inside the current spread; a gesture past the spine
+     * replaces it.
+     */
     get page() {
-      return this.flip ? this.flip.getCurrentPageIndex() + 1 : 1;
+      if (!this.flip) return 1;
+      const spreadLeft = this.flip.getCurrentPageIndex();
+      const anchor = this.anchorPage || spreadLeft + 1;
+      const last = Math.min(this.total, spreadLeft + this.modeCols);
+      return anchor >= spreadLeft + 1 && anchor <= last ? anchor : spreadLeft + 1;
     }
 
     get pageIndex() {
+      if (this.viewMode === 'scroll' || this.viewMode === 'grid') return Math.max(0, this.altPage - 1);
       return this.flip ? this.flip.getCurrentPageIndex() : 0;
     }
 
@@ -64,18 +131,25 @@
       if (this.el.parentElement !== this.host) this.host.appendChild(this.el);
     }
 
-    async open({ book, pdf, page, zoom, scrollTop = 0, scrollLeft = 0, streamed = false }) {
+    async open({ book, pdf, page, zoom, scrollTop = 0, scrollLeft = 0, streamed = false, journal = null, viewMode = null, flipSpeed = null }) {
       this.close();
       this.reattach();
       this.book = book || null;
       this.pdf = pdf;
       this.streamed = Boolean(streamed);
+      this.journal = journal || (pdf && pdf.kind === 'journal' ? pdf.journal : null);
+      this.docKind = this.journal ? 'journal' : 'pdf';
+      if (viewMode && DocumentPane.VIEW_MODES.includes(viewMode)) this.viewMode = viewMode;
+      if (flipSpeed) this.flipSpeed = flipSpeed;
       this.total = pdf.numPages;
       if (zoom) this.zoomPct = Math.max(60, Math.min(200, Math.round(Number(zoom) || 100)));
 
       this.el.innerHTML = '';
       this.pageEls = [];
       this.pageCanvases = [];
+      this.entries = [];
+      this.textBuilds = [];
+      this.ensureHighlighter();
 
       const initialPage = Math.max(1, Math.min(Math.round(Number(page) || 1), this.total));
       const initialZeroIdx = initialPage - 1;
@@ -102,13 +176,50 @@
         placeholder.className = 'page__placeholder';
         placeholder.innerHTML = `<span class="page__number">${i + 1}</span>`;
 
+        // Marks paint under the text; the text layer stays transparent and only
+        // exists to give the reader something selectable to drag across.
+        const marks = document.createElement('div');
+        marks.className = 'wspage__marks reader__marks';
+        const textLayer = document.createElement('div');
+        textLayer.className = 'textLayer hl-textlayer';
+        textLayer.dataset.page = String(i + 1);
+        // A press inside selectable text belongs to the reader, not to the
+        // page-turn gesture.
+        const claim = (e) => e.stopPropagation();
+        textLayer.addEventListener('pointerdown', claim);
+        textLayer.addEventListener('mousedown', claim);
+
         div.appendChild(canvas);
         div.appendChild(placeholder);
+        div.appendChild(marks);
+        div.appendChild(textLayer);
         fragment.appendChild(div);
         this.pageEls.push(div);
+        this.entries.push({ index: i, paper: div, textLayer, hlLayer: marks });
         this.pageCanvases.push({ canvas, scale: renderScale, rendered: false, rendering: false });
       }
       this.el.appendChild(fragment);
+
+      // page-flip resizes pages asynchronously (zoom, spread change, window
+      // resize), and text spans are laid out in pixels, so the layer has to be
+      // rebuilt once the page box actually settles. One observer for all pages
+      // catches every one of those paths.
+      if (this.layerObserver) this.layerObserver.disconnect();
+      if (typeof ResizeObserver === 'function') {
+        this.layerObserver = new ResizeObserver((records) => {
+          for (const rec of records) {
+            const n = Number(rec.target.dataset.page);
+            const entry = this.entries[n - 1];
+            if (!entry || !entry.hlText) continue;
+            const width = Math.round(rec.contentRect.width || 0);
+            if (width < 24 || entry.textLayer.dataset.builtWidth === String(width)) continue;
+            clearTimeout(this.textRebuildTimer);
+            this.textRebuildTimer = setTimeout(() => this.refreshTextLayers(), 40);
+            break;
+          }
+        });
+        for (const pageEl of this.pageEls) this.layerObserver.observe(pageEl);
+      }
 
       this.renderPageAtIndex = async (idx, scale = this.renderedScale) => {
         if (idx < 0 || idx >= this.total) return;
@@ -143,6 +254,7 @@
           entry.scale = scale;
           const pageDiv = this.pageEls[idx];
           if (pageDiv) pageDiv.classList.add('is-rendered');
+          await this.buildTextLayer(idx);
           if (this.hooks.onPageRendered) this.hooks.onPageRendered(idx + 1);
         } catch (_) {
           /* a page that fails to render keeps its placeholder */
@@ -177,26 +289,171 @@
       await Promise.all(initialRenders);
 
       this.measureBase();
+      this.createFlip(initialZeroIdx);
+      // page-flip reads startPage as a page, and reports its own index once it
+      // has laid out a spread; asking for the page again after construction is
+      // what makes a restored position exact in both portrait and landscape.
+      if (initialZeroIdx > 0 && this.flip && typeof this.flip.turnToPage === 'function') {
+        this.flip.turnToPage(initialZeroIdx);
+      }
+
+      // Marks and text layers were built before page-flip claimed the pages; the
+      // engine only needs the entry list, so wire it once the book is on screen.
+      if (this.highlights && this.book && this.book.id) {
+        void this.highlights.load(this.book.id);
+      }
+      this.wireFlipEvents();
+
+      this.refit();
+      if (scrollTop || scrollLeft) this.applyScroll(scrollTop, scrollLeft);
+      this.scheduleNearbyPages(initialZeroIdx);
+      this.refreshTextLayers();
+      if (this.viewMode === 'scroll' || this.viewMode === 'grid') this.setViewMode(this.viewMode, { silent: true });
+      return this;
+    }
+
+    // ---------------------------- page turning -----------------------------
+
+    static get VIEW_MODES() {
+      return ['book', 'single', 'double', 'scroll', 'grid'];
+    }
+
+    get modeCols() {
+      return this.viewMode === 'single' ? 1 : 2;
+    }
+
+    /** The flip time a named speed stands for, so the chrome's speed control and
+     *  the engine cannot disagree about what "quick" means. 500 ms is the
+     *  reader's original turn: the speed control changes it, it does not set it. */
+    get flippingTime() {
+      const Model = window.JournalModel;
+      if (Model && Model.flipTime) return Model.flipTime(this.flipSpeed);
+      return { slow: 900, normal: 500, quick: 360, instant: 160 }[this.flipSpeed] || 500;
+    }
+
+    /**
+     * Build the page-flip engine around the page elements this pane already
+     * rendered. Rebuilding is how a view mode or a speed takes effect:
+     * page-flip reads flippingTime, showCover and minWidth at construction, so a
+     * fresh instance is the honest way to change them.
+     */
+    createFlip(startIndex) {
+      const detached = document.createDocumentFragment();
+      for (const pageEl of this.pageEls) detached.appendChild(pageEl);
+      this.el.innerHTML = '';
+      this.el.appendChild(detached);
+      this.reattach();
+
+      const cols = this.modeCols;
+      const spread = this.viewMode !== 'single';
+      // page-flip's settings describe ONE page: it derives the page box from
+      // `width / height` and the block width, and a spread is two of those boxes
+      // side by side. Handing it the block width instead halves the page height
+      // and squeezes every spread document vertically, so the aspect here is the
+      // page's, not the block's.
+      //
+      // These are the reader's original settings, kept because they are what the
+      // turn is made of: `showCover: false` turns a spread from the first leaf
+      // instead of rotating a lone hard cover, `usePortrait: false` never lets
+      // the engine swap a spread for a one-page layout mid-session, and
+      // `maxShadowOpacity: 0.7` is the shadow strength the soft-page renderer
+      // was tuned against. Single mode is the one page layout, so it is the one
+      // mode that asks for portrait.
       this.flip = new St.PageFlip(this.el, {
-        width: Math.max(200, this.baseW),
-        height: Math.max(200, this.baseH),
+        width: Math.max(200, this.pageW),
+        height: Math.max(200, this.pageH),
         size: 'stretch',
         drawShadow: true,
-        flippingTime: 400,
-        startPage: initialZeroIdx,
+        flippingTime: this.flippingTime,
+        startPage: Math.max(0, Math.round(startIndex || 0)),
         showCover: false,
         swipeDistance: 20,
         clickEvent: true,
         disableFlipByClick: false,
         mobileScrollSupport: true,
-        usePortrait: false,
+        usePortrait: !spread,
         maxShadowOpacity: 0.7,
-        minFlipWidth: 40
+        minFlipWidth: 40,
+        minWidth: Math.max(120, this.pageW),
+        maxWidth: Math.max(2000, this.pageW * 4),
+        minHeight: 120,
+        maxHeight: Math.max(2000, this.pageH * 4)
       });
+      this.flip.loadFromHTML(this.pageEls);
+      return this.flip;
+    }
 
-      this.flip.loadFromHTML(this.el.querySelectorAll('.page'));
+    /**
+     * Switch presentation. Book, single and double all turn pages with the same
+     * engine; scroll and grid are static surfaces beside it, because a scrolling
+     * column is not a page turn and pretending otherwise would be a second
+     * engine.
+     */
+    setViewMode(mode, options = {}) {
+      const next = DocumentPane.VIEW_MODES.includes(mode) ? mode : 'book';
+      const previousPage = Math.max(0, this.pageIndex - 1 + (this.pageIndex === 0 ? 0 : 0));
+      const wasAlt = this.viewMode === 'scroll' || this.viewMode === 'grid';
+      const keepIndex = wasAlt ? Math.max(0, this.altPage - 1) : previousPage;
+      this.viewMode = next;
+      this.el.hidden = next === 'scroll' || next === 'grid';
+      this.host.dataset.viewMode = next;
 
+      if (next === 'scroll' || next === 'grid') {
+        const surface = this.ensureSurface();
+        if (!surface) return next;
+        surface.setOnPick((index) => {
+          this.setViewMode('book');
+          this.goToPage(index);
+        });
+        surface.setOnPosition((pageNumber) => {
+          this.altPage = pageNumber;
+          if (this.hooks.onFlip) this.hooks.onFlip(pageNumber);
+        });
+        surface.show(next);
+        if (next === 'scroll') surface.scrollToPage(this.page + 1, false);
+      } else {
+        if (this.surface) this.surface.hide();
+        // Rebuild whenever the spread shape or cover handling changed; a silent
+        // open in a book mode keeps the engine it was just given.
+        if (!options.silent || wasAlt) {
+          this.destroyFlip();
+          this.measureBase();
+          this.createFlip(keepIndex);
+          this.wireFlipEvents();
+          this.refit();
+          this.scheduleNearbyPages?.(keepIndex);
+          this.refreshTextLayers();
+          this.goToPage(keepIndex);
+        }
+      }
+      if (!options.silent && this.onViewModeChange) this.onViewModeChange(next);
+      return next;
+    }
+
+    setFlipSpeed(speed) {
+      const next = ['slow', 'normal', 'quick', 'instant'].includes(speed) ? speed : 'normal';
+      if (next === this.flipSpeed) return next;
+      this.flipSpeed = next;
+      if (this.flip && this.viewMode !== 'scroll' && this.viewMode !== 'grid') {
+        const index = this.pageIndex;
+        this.destroyFlip();
+        this.createFlip(index);
+        this.wireFlipEvents();
+        this.refit();
+      }
+      return next;
+    }
+
+    wireFlipEvents() {
+      if (!this.flip) return;
       this.flip.on('flip', () => {
+        // A gesture moved the page: from here on the anchor follows the engine.
+        // A page-number jump is the exception — the engine reports the leaf it
+        // landed on, which in a spread is the left page, so honouring that would
+        // silently drop a reader who asked for the right-hand page back one.
+        const asked = this.pendingAnchor;
+        this.pendingAnchor = null;
+        this.anchorPage = asked || this.flip.getCurrentPageIndex() + 1;
         this.syncNearby();
         if (this.hooks.onFlip) this.hooks.onFlip(this.page);
       });
@@ -204,11 +461,181 @@
         this.syncNearby();
         if (this.hooks.onState) this.hooks.onState(this.page);
       });
+    }
 
-      this.refit();
-      if (scrollTop || scrollLeft) this.applyScroll(scrollTop, scrollLeft);
-      this.scheduleNearbyPages(initialZeroIdx);
-      return this;
+    destroyFlip() {
+      if (!this.flip) return;
+      try {
+        this.flip.destroy();
+      } catch (_) {
+        /* already gone */
+      }
+      this.flip = null;
+      this.reattach();
+    }
+
+    ensureSurface() {
+      if (this.surface) return this.surface;
+      const Surface = window.JournalViewModes && window.JournalViewModes.PageSurface;
+      if (!Surface) return null;
+      this.surface = new Surface({ host: this.host, pane: this });
+      return this.surface;
+    }
+
+    /**
+     * Paint one page into any canvas at any size. The page elements, the
+     * scrolling column, the grid overview and the thumbnail strip all come
+     * through here, so a page cannot look different depending on where it is
+     * shown.
+     */
+    async paintPageInto(canvas, index, cssWidth) {
+      if (!canvas || !this.pdf || index < 0 || index >= this.total) return false;
+      const entry = this.pageCanvases[index];
+      if (!entry) return false;
+      if (!entry.rendered && this.renderPageAtIndex) {
+        await this.renderPageAtIndex(index, this.renderedScale);
+      }
+      const src = entry.canvas;
+      if (!src || !src.width) return false;
+      const width = Math.max(40, Math.round(cssWidth));
+      const height = Math.round(width * this.aspect);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+      return true;
+    }
+
+    /** Table of contents for the open document. A journal authors one and falls
+     *  back to its headings; a PDF has none until one is built. */
+    tableOfContents() {
+      if (this.journal) return window.JournalModel ? window.JournalModel.tocOf(this.journal) : [];
+      return [];
+    }
+
+    /** Search inside the open document. The adapter answers for a journal and
+     *  pdf.js for a PDF, so the find bar has one implementation. */
+    async searchWithin(query, options = {}) {
+      if (!query) return [];
+      if (this.journal) {
+        const adapter = this.pdf;
+        if (adapter && typeof adapter.search === 'function') return adapter.search(query, options);
+        return [];
+      }
+      const hits = [];
+      const limit = Number(options.limit) || 200;
+      const needle = String(query).toLowerCase();
+      for (let i = 0; i < this.total && hits.length < limit; i += 1) {
+        const text = (await this.pageText(i + 1)) || '';
+        const haystack = text.toLowerCase();
+        let from = 0;
+        while (hits.length < limit) {
+          const at = haystack.indexOf(needle, from);
+          if (at === -1) break;
+          const start = Math.max(0, at - 40);
+          hits.push({ page: i + 1, index: at, excerpt: text.slice(start, at + needle.length + 40), at: at - start });
+          from = at + Math.max(1, needle.length);
+        }
+      }
+      return hits;
+    }
+
+    // ----------------------------- highlighting ---------------------------
+
+    ensureHighlighter() {
+      if (this.highlights) return this.highlights;
+      const engine = typeof window !== 'undefined' ? window.HighlightEngine : null;
+      if (!engine || typeof engine.create !== 'function') return null;
+      this.highlights = engine.create({
+        host: this.host,
+        bar: this.bar,
+        pageSelector: '.page',
+        toast: (msg) => {
+          if (window.FB && window.FB.toast) window.FB.toast(msg);
+        },
+        entries: () => this.entries,
+        goToPage: (page) => this.goToPageNumber(page),
+        askAI: (payload) => {
+          if (window.AIAssistant && window.AIAssistant.askSelection) {
+            window.AIAssistant.askSelection(payload.text, payload.page, 'selection');
+          }
+        },
+        onSelection: (sel) => {
+          this.selection = sel;
+          if (this.hooks.onSelection) this.hooks.onSelection(sel);
+        },
+        extraActions: [
+          {
+            label: 'Export PDF',
+            title: 'Save a copy of this book with its highlights drawn into the pages',
+            run: () => this.exportHighlightedPdf()
+          }
+        ]
+      });
+      return this.highlights;
+    }
+
+    /** Export this book plus its highlights to a new PDF. The original is never
+     *  touched: the main process writes a copy and refuses to overwrite it. */
+    async exportHighlightedPdf() {
+      if (!this.highlights) return { ok: false, error: 'no document' };
+      const result = await this.highlights.exportPdf();
+      const say = (msg) => {
+        if (window.FB && window.FB.toast) window.FB.toast(msg);
+      };
+      if (result && result.ok) say('Exported a highlighted copy');
+      else if (result && result.error) say(result.error);
+      return result;
+    }
+
+    /** Build the selectable layer for a rendered page at its current CSS size. */
+    async buildTextLayer(idx) {
+      const entry = this.entries[idx];
+      if (!entry || !this.pdf || !entry.textLayer) return null;
+      const width = Math.round(entry.paper.clientWidth || 0);
+      if (width < 24) return null;
+      if (entry.textLayer.dataset.builtWidth === String(width) && entry.hlText) return entry.hlText;
+      const token = (this.textBuilds[idx] = (this.textBuilds[idx] || 0) + 1);
+      try {
+        const pg = await this.pdf.getPage(idx + 1);
+        const base = pg.getViewport({ scale: 1 });
+        const viewport = pg.getViewport({ scale: width / Math.max(1, base.width) });
+        const textContent = await pg.getTextContent({ includeMarkedContent: false });
+        if (token !== this.textBuilds[idx] || !entry.textLayer) return null;
+        const result = window.HighlightTextLayer.build({
+          container: entry.textLayer,
+          textContent,
+          viewport,
+          pageNumber: idx + 1
+        });
+        entry.textLayer.dataset.builtWidth = String(width);
+        entry.textLayer.style.width = '100%';
+        entry.textLayer.style.height = '100%';
+        entry.hlText = result;
+        this.highlights?.attachPage(entry, result);
+        return result;
+      } catch (_) {
+        // A page whose text cannot be laid out is still readable as an image;
+        // it simply has no selectable layer.
+        return null;
+      }
+    }
+
+    /** Rebuild layers whose page box changed (zoom, resize, split view). */
+    refreshTextLayers() {
+      for (let i = 0; i < this.entries.length; i++) {
+        const entry = this.entries[i];
+        if (!entry || !entry.hlText) continue;
+        const width = Math.round(entry.paper.clientWidth || 0);
+        if (width >= 24 && entry.textLayer.dataset.builtWidth !== String(width)) {
+          void this.buildTextLayer(i);
+        }
+      }
     }
 
     syncNearby() {
@@ -221,6 +648,10 @@
     async goToPage(zeroBased) {
       if (!this.flip) return;
       const idx = Math.max(0, Math.min(Math.round(zeroBased), this.total - 1));
+      this.anchorPage = idx + 1;
+      // Held until the engine's own 'flip' event lands, so the requested page
+      // survives a spread's left-leaf index.
+      this.pendingAnchor = idx + 1;
       const previous = this.flip.getCurrentPageIndex ? this.flip.getCurrentPageIndex() : 0;
       this.lastDirection = idx < previous ? -1 : 1;
       if (this.streamed && this.book && window.flipbook.setStreamDirection) {
@@ -233,9 +664,13 @@
         if (rightIdx < this.total) renders.push(this.renderPageAtIndex(rightIdx, this.renderedScale));
         await Promise.all(renders);
       }
-      if (typeof this.flip.flipToPage === 'function') this.flip.flipToPage(idx);
+      // flipToPage animates a single sheet, which is right for a neighbouring
+      // page and wrong for the fortieth: a page-number jump is an instruction to
+      // *be* there. turnToPage places the spread directly, and the page change
+      // is reported to the chrome by the caller.
+      if (typeof this.flip.turnToPage === 'function') this.flip.turnToPage(idx);
+      else if (typeof this.flip.flipToPage === 'function') this.flip.flipToPage(idx);
       else if (typeof this.flip.flip === 'function') this.flip.flip(idx);
-      else if (typeof this.flip.turnToPage === 'function') this.flip.turnToPage(idx);
       this.syncNearby();
       return this.page;
     }
@@ -263,33 +698,53 @@
     }
 
     measureBase() {
-      const rect = this.el.getBoundingClientRect();
-      let bw = rect.width - 16;
-      let bh = rect.height;
-      if (bh / this.aspect > bw) bh = bw * this.aspect;
-      else bw = bh / this.aspect;
-      if (bw <= 0 || bh <= 0) {
-        bw = Math.max(200, this.host.getBoundingClientRect().width / 2);
-        bh = bw * this.aspect;
+      const rect = this.host.getBoundingClientRect();
+      const availW = Math.max(220, (rect.width || window.innerWidth * 0.5) - 36);
+      const availH = Math.max(220, (rect.height || window.innerHeight) - 56);
+      const cols = this.modeCols;
+      let pageW = availW / cols;
+      let pageH = pageW * this.aspect;
+      if (pageH > availH) {
+        pageH = availH;
+        pageW = pageH / this.aspect;
       }
-      this.baseW = bw;
-      this.baseH = bh;
+      this.pageW = Math.max(120, pageW);
+      this.pageH = Math.max(120, this.pageW * this.aspect);
+      this.baseW = this.pageW * cols;
+      this.baseH = this.pageH;
     }
 
     refit() {
-      if (!this.flip || !this.baseW || !this.baseH) return;
+      if (!this.flip || !this.pageW || !this.pageH) return;
       const zoom = this.zoomPct / 100;
-      const bw = this.baseW * zoom;
-      const bh = this.baseH * zoom;
-      if (bw <= 0 || bh <= 0) return;
+      const cols = this.modeCols;
+      const pageW = Math.max(120, this.pageW * zoom);
+      const pageH = Math.max(120, this.pageH * zoom);
       const zoomed = zoom > 1.001;
       this.host.classList.toggle('is-zoomed', zoomed);
-      this.el.style.width = zoomed ? `${Math.round(bw * 2 + 16)}px` : '100%';
-      this.el.style.height = zoomed ? `${Math.round(bh)}px` : '100%';
-      this.el.style.flex = zoomed ? 'none' : '';
+      // The element is the flip *block*: page-flip derives the page box from it,
+      // so it must be exactly `cols` pages wide. In single mode that makes the
+      // block narrower than 2×minWidth, which is the engine's portrait
+      // condition — the one-page layout then falls out of geometry.
+      this.el.style.width = `${Math.round(pageW * cols)}px`;
+      this.el.style.height = `${Math.round(pageH)}px`;
+      this.el.style.flex = 'none';
       this.resignaling = true;
-      this.flip.update({ width: bw, height: bh });
+      const settings = this.flip.getSettings ? this.flip.getSettings() : null;
+      if (settings) {
+        // Per page, for the same reason the constructor is: the block is `cols`
+        // pages wide, the page box is one page wide.
+        settings.width = pageW;
+        settings.height = pageH;
+        settings.minWidth = pageW;
+        settings.maxWidth = Math.max(2000, pageW * 4);
+        settings.minHeight = 120;
+        settings.maxHeight = Math.max(2000, pageH * 4);
+      }
+      this.flip.update();
       if (!zoomed) this.resignaling = false;
+      this.refreshTextLayers();
+      if (this.surface && this.surface.active) this.surface.repaint();
     }
 
     setZoomPct(pct) {
@@ -343,6 +798,7 @@
       this.host.classList.remove('is-zoomed');
       this.measureBase();
       this.refit();
+      if (this.surface && this.surface.active) this.surface.repaint();
     }
 
     // -------------------------------- state --------------------------------
@@ -352,7 +808,9 @@
         page: this.page,
         zoom: this.zoomPct,
         scrollTop: Math.round(this.host.scrollTop || 0),
-        scrollLeft: Math.round(this.host.scrollLeft || 0)
+        scrollLeft: Math.round(this.host.scrollLeft || 0),
+        viewMode: this.viewMode,
+        flipSpeed: this.flipSpeed
       };
     }
 
@@ -391,6 +849,10 @@
     close() {
       clearTimeout(this.scheduleTimer);
       this.scheduleTimer = null;
+      if (this.surface) {
+        this.surface.destroy();
+        this.surface = null;
+      }
       if (this.flip) {
         try {
           this.flip.destroy();
@@ -399,10 +861,19 @@
         }
         this.flip = null;
       }
+      if (this.layerObserver) {
+        this.layerObserver.disconnect();
+        this.layerObserver = null;
+      }
+      clearTimeout(this.textRebuildTimer);
+      this.textRebuildTimer = 0;
       // The pdf.js document is *not* destroyed here: DocumentRegistry owns its
       // lifetime, and another tab may still be reading it.
       this.pdf = null;
       this.book = null;
+      this.journal = null;
+      this.docKind = 'pdf';
+      this.altPage = 1;
       this.total = 0;
       this.pageEls = [];
       this.pageCanvases = [];
@@ -413,6 +884,10 @@
       this.baseH = 0;
       this.host.classList.remove('is-zoomed');
       this.el.innerHTML = '';
+      this.entries = [];
+      this.textBuilds = [];
+      this.selection = null;
+      if (this.highlights) void this.highlights.load(null);
       this.el.style.width = '';
       this.el.style.height = '';
       this.el.style.flex = '';

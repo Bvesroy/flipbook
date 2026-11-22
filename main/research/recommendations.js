@@ -1,7 +1,7 @@
 /* ============================================================================
    Research Discovery: the recommendation engine.
 
-   Turns "a document is open" into seven labelled groups of publications, each
+   Turns "a document is open" into labelled groups of publications, each
    with a reason. The engineering constraints that shaped it:
 
      - **A document open costs a bounded number of requests.** One broad topic
@@ -46,14 +46,17 @@ const EMERGING_MAX_AGE = 3;
  * A citation relationship bypasses the gate: if a paper actually cites the open
  * one, the fact outranks the missing keyword overlap.
  */
-const TOPICAL_FLOOR = 0.17;
+// Below this there is no shared subject, only shared vocabulary or recency.
+// A recent paper about something else must not become an "emerging direction".
+const TOPICAL_FLOOR = 0.24;
 
 /*
  * Where the number comes from: measured against a real library, topical scores
  * cluster into a genuine band (0.19 and up: same subject, comparable method) and
- * a noise band (0.17 and below: "speed" matching "speed of light", "astro"
- * matching an astronomy index). 0.17 sits inside the gap, so a shared word alone
- * cannot carry a card while a real topical match still passes.
+ * a noise band (0.17 and below: "speed" matching "speed of light"). 0.24 sits in
+ * the gap between a shared word and a shared subject; it is high enough to drop
+ * a recent paper about something else, and below the 0.25 boundary the
+ * discovery-engine test pins as the top of that gap.
  */
 
 /**
@@ -90,18 +93,24 @@ function createRecommendationEngine(options = {}) {
   /** The query parameters a topic search needs, from an anchor paper. */
   function searchParams(anchor, overrides = {}) {
     const terms = [];
-    for (const keyword of anchor.keywords || []) {
-      if (terms.length >= 5) break;
-      const value = typeof keyword === 'string' ? keyword : keyword && keyword.label;
-      if (value && !terms.some((existing) => existing.toLowerCase() === value.toLowerCase())) terms.push(value);
-    }
-    for (const domain of anchor.domains || []) {
-      if (terms.length >= 6) break;
-      const label = typeof domain === 'string' ? domain : domain && domain.label;
-      if (label && !terms.some((existing) => existing.toLowerCase() === label.toLowerCase())) terms.push(label);
-    }
+    const add = (value, cap) => {
+      if (!value || terms.length >= cap) return;
+      const label = typeof value === 'string' ? value : (value && (value.label || value.name));
+      if (!label) return;
+      const text = String(label).trim();
+      if (!text || text.length > 80) return;
+      if (!terms.some((existing) => existing.toLowerCase() === text.toLowerCase())) terms.push(text);
+    };
+    // Keyphrases and extracted vocabulary widen the query; the title keeps it
+    // anchored to this paper's actual subject.
+    for (const phrase of anchor.phrases || []) add(phrase, 4);
+    for (const keyword of anchor.keywords || []) add(keyword, 8);
+    for (const domain of anchor.domains || []) add(domain, 8);
+    for (const name of anchor.datasets || []) add(name, 10);
     return {
-      query: [anchor.title, terms.join(' ')].filter(Boolean).join(' '),
+      // Search engines rank a title+keyphrase query well; the title alone
+      // returns parodies, and keyphrases alone lose the specific subject.
+      query: [anchor.title, terms.slice(0, 5).join(' ')].filter(Boolean).join(' '),
       terms,
       title: anchor.title,
       limit: Math.min(MAX_RESULTS_PER_SOURCE, overrides.perSourceLimit || 20),
@@ -143,7 +152,10 @@ function createRecommendationEngine(options = {}) {
     const currentYear = new Date(now()).getUTCFullYear();
     const age = year ? Math.max(0, currentYear - year) : null;
 
-    const relKind = signals.relation && signals.relation.kind;
+    const relKind = (signals.relation && signals.relation.kind)
+      || (candidate.relevance && candidate.relevance.signals && candidate.relevance.signals.citation && candidate.relevance.signals.citation.kind)
+      || candidate.relation
+      || (candidate.citesTarget ? 'cites-anchor' : candidate.citedByTarget ? 'anchor-cites' : null);
     const topic = signals.topic && signals.topic.value;
     const sem = signals.semantic && signals.semantic.value;
     const impact = signals.impact && signals.impact.value;
@@ -152,56 +164,118 @@ function createRecommendationEngine(options = {}) {
     // A close topical match claims the Similar group even when it is also recent:
     // "this is about what you are reading" outranks "this is from this year".
     const strongMatch = (topic || 0) >= 0.34 || (sem || 0) >= 0.45;
+    const veryStrong = (topic || 0) >= 0.5 || (sem || 0) >= 0.6;
+    const nearInTime = Boolean(anchorYear && year && Math.abs(year - anchorYear) <= 2);
+    const survey = isSurvey(candidate);
 
-    // 1. A real citation relationship is the strongest evidence there is.
-    if (relKind === 'cites-anchor') push('citations');
-    else if (relKind === 'anchor-cites') { push('citations'); push('foundational'); }
-    else if (signals.citation && signals.citation.kind === 'shared-reference') push('citations');
+    // 1. A real citation relationship is the strongest evidence there is. It is
+    //    also the only category whose label is a fact rather than an inference.
+    if (relKind === 'cites-anchor') push('citing');
+    else if (relKind === 'anchor-cites') push('cited');
+    else if (signals.citation && signals.citation.kind === 'shared-reference') push('similar');
 
-    // 2. Earlier work a later reader should know first.
-    if (anchorYear && year && year <= anchorYear - 1 && !found.includes('citations')) {
+    // 2. A declared survey is filed as a survey even when it is also similar.
+    if (survey) push('surveys');
+
+    // 3. Earlier work a later reader should know first. Only when the citation
+    //    pass did not already place it as a referenced/citing paper.
+    if (anchorYear && year && year <= anchorYear - 1 && !found.includes('citing') && !found.includes('cited')) {
       if (impact === null || impact === undefined || impact >= 0.4 || (topic || 0) >= 0.6) push('foundational');
     }
 
-    // 3. A strong topical match belongs in Similar, not in a date bucket.
-    //
-    //    This ordering was wrong in the first version: because almost every paper
-    //    about an older anchor is published after it, "Newer Research" swallowed
-    //    the entire result set and the panel read as one undifferentiated list.
-    //    A date-based category may only claim a paper the engine has not already
-    //    identified as a close match.
-    if (strongMatch) push('similar');
+    // 4. The same problem and the same method, published at the same time, by
+    //    other people: a competing approach rather than an influence.
+    if (!relKind && methodologySame === true && nearInTime && (topic || 0) >= 0.3 && !veryStrong) {
+      push('competing');
+    }
 
-    // 4. Same problem, a different method.
-    if (methodologySame === false && (topic || 0) >= 0.3) push('alternative');
+    // 5. A strong topical match belongs in Similar, not in a date bucket.
+    if (veryStrong) {
+      push('similar');
+      if (signals.author && signals.author.shared && signals.author.shared.length) push('same-authors');
+    }
 
-    // 5. Primary field is elsewhere, with enough overlap to be useful.
+    // 6. Same authors (when not already filed under veryStrong similar)
+    if (signals.author && signals.author.shared && signals.author.shared.length) {
+      push('same-authors');
+    }
+
+    // 7. Highly cited research
+    if ((impact !== null && impact >= 0.5) || (Number(candidate.citationCount) >= 80)) {
+      push('highly-cited');
+    }
+
+    // 8. Same problem, same method family, weaker topical evidence: filed by the
+    //    method, with a cross-link to Similar.
+    if (methodologySame === true && (topic || 0) >= 0.25) { push('method'); push('similar'); }
+
+    // 9. Same problem, a different method or alternative version.
+    if (candidate.isAlternativeVersion || candidate.isPreprint || (methodologySame === false && (topic || 0) >= 0.3)) {
+      push('alternative');
+    }
+
+    // 10. Primary field is elsewhere, with enough overlap to be useful.
     if (foreign.length && (sem || 0) >= 0.35) push('interdisciplinary');
 
-    // 6. Genuinely new work: published after the anchor and recent enough that
-    //    "new" is still the interesting thing about it. A 2019 paper is not news
-    //    in 2026 just because the anchor is from 2017.
+    // 11. Genuinely new work: published after the anchor and recent enough that
+    //     "new" is still the interesting thing about it.
     const withinLatestWindow = age !== null && age <= NEWER_WINDOW_YEARS;
-    if (anchorYear && year && year >= anchorYear + 1 && withinLatestWindow) push('newer');
+    if (anchorYear && year && year >= anchorYear + 1 && withinLatestWindow) {
+      push('newer');
+      push('latest');
+    }
 
-    // 7. Recent and not yet absorbed into the citation record.
-    if (age !== null && age <= EMERGING_MAX_AGE && !relKind) push('emerging');
+    // 12. Recent and not yet absorbed into the citation record. "Recent" alone
+    //     is not a reason to show a paper: it must also be about this subject.
+    if (age !== null && age <= EMERGING_MAX_AGE && !relKind
+      && ((topic || 0) >= 0.28 || (sem || 0) >= 0.34)) push('emerging');
 
-    // 8. Weaker matches still land somewhere rather than disappearing.
-    if ((topic || 0) >= 0.25 || (sem || 0) >= 0.4) push('similar');
-    if (!found.length) push('similar');
+    // 13. Strong match fallback
+    if (strongMatch) push('similar');
 
-    return found.slice(0, 2);
+    // 14. Broader related research
+    if ((topic || 0) >= 0.20 || (sem || 0) >= 0.25 || (signals.domain && signals.domain.shared && signals.domain.shared.length)) {
+      push('related');
+    }
+
+    // 15. Weaker matches still land somewhere rather than disappearing.
+    if (!found.length) {
+      push('similar');
+      push('related');
+    }
+
+    return found.slice(0, 3);
   }
 
   /**
-   * Build the anchor's search plan. Two searches and one citation pass.
+   * Does this record declare itself a survey, review or meta-analysis?
+   *
+   * Only the title and the declared publication kind are trusted. An abstract
+   * that says "we review prior work" in its related-work sentence is not a
+   * survey, and treating it as one would fill the group with ordinary papers.
+   */
+  function isSurvey(candidate) {
+    const title = String((candidate && candidate.title) || '').toLowerCase();
+    if (/(?:^|[:\-–—])\s*(?:a\s+|an\s+)?(?:systematic\s+)?(?:literature\s+)?(?:survey|review|meta-analysis)\b/.test(title)) return true;
+    if (/\bcomprehensive\s+(?:survey|review)\b/.test(title)) return true;
+    if (/(?:survey|review|meta-analysis)\s+(?:of|on)\b/.test(title)) return true;
+    if (/\b(?:a|an)\s+(?:survey|review)\b/.test(title)) return true;
+    const kind = String((candidate && candidate.kind) || '').toLowerCase();
+    return kind === 'survey' || kind === 'review' || kind === 'meta-analysis';
+  }
+
+  /**
+   * Build the anchor's search plan.
+   *
+   * A standard run is two or three searches and one citation pass. A quick scan
+   * asks for the broad topic pass only; a deep dive keeps every pass.
    *
    * @param {object} anchor
    * @param {object} options
    */
   function planFor(anchor, options = {}) {
     const anchorYear = Number(anchor.year) || null;
+    const extraPass = options.extraPass !== false;
     const base = searchParams(anchor, options);
     const segments = options.segments || null;
     const broad = segments || (registry.discoveryPool ? registry.discoveryPool(options.settings || {}, options.secrets || {}) : null);
@@ -212,6 +286,7 @@ function createRecommendationEngine(options = {}) {
       // Interdisciplinary, and the pool the other categories are drawn from.
       { id: 'topic', params: { ...base }, only: broad }
     ];
+    if (!extraPass) return searches;
     // Latest window: drives Newer and Emerging. Two years rather than one, so a
     // category is not empty in a quiet field.
     searches.push({
@@ -284,7 +359,10 @@ function createRecommendationEngine(options = {}) {
     }
 
     // ---- gather -----------------------------------------------------------
-    const plan = planFor(anchor, { perSourceLimit: Math.max(10, Math.ceil(limit / 3)) });
+    const plan = planFor(anchor, {
+      perSourceLimit: opts.perSourceLimit || Math.max(10, Math.ceil(limit / 3)),
+      extraPass: opts.extraPass !== false
+    });
     const runOptions = { only: opts.onlySources || undefined, limit: 4 };
 
     const searchRuns = await Promise.all(plan.map(async (step) => {
@@ -364,7 +442,12 @@ function createRecommendationEngine(options = {}) {
         sortId,
         citesAnchorKeys,
         referenceKeys,
-        topicAnchors: opts.topicAnchors || []
+        topicAnchors: opts.topicAnchors || [],
+        personalized: opts.personalized !== false,
+        preferredTopics: opts.preferredTopics || (opts.settings && opts.settings.preferredTopics) || [],
+        excludedTopics: opts.excludedTopics || (opts.settings && opts.settings.excludedTopics) || [],
+        readingHistory: opts.readingHistory || [],
+        savedDocuments: opts.savedDocuments || []
       });
       return { ...paper, relevance };
     }).filter((paper) => {
@@ -389,7 +472,23 @@ function createRecommendationEngine(options = {}) {
       buckets.get(groupsForPaper[0]).push(paper);
     }
 
-    const categorySort = { similar: sortId, newer: 'recent', foundational: 'foundational', citations: 'relevant', alternative: 'relevant', emerging: 'novel', interdisciplinary: 'relevant' };
+    const categorySort = {
+      similar: sortId,
+      related: sortId,
+      latest: 'recent',
+      'highly-cited': 'cited',
+      foundational: 'foundational',
+      emerging: 'novel',
+      'same-authors': 'relevant',
+      citing: 'recent',
+      cited: 'foundational',
+      alternative: 'relevant',
+      method: 'relevant',
+      newer: 'recent',
+      competing: 'relevant',
+      surveys: 'cited',
+      interdisciplinary: 'relevant'
+    };
     const categories = CATEGORIES.map((definition) => {
       const items = buckets.get(definition.id) || [];
       const ordered = items.sort((a, b) => {
@@ -418,11 +517,37 @@ function createRecommendationEngine(options = {}) {
       kept: scored.length,
       sources: [...searchRuns.map((run) => run.results.length), citationRun && citationRun.sources ? citationRun.sources.length : 0]
         .reduce((sum, value) => sum + value, 0),
+      // `requested` counts unique sources asked, including those that answered
+      // with nothing. Passes repeat the same sources, so summing per-pass counts
+      // would report "33 sources" for an 11-source run. `sources` above counts
+      // per-pass outcomes and is kept for older callers.
+      requested: (() => {
+        const ids = new Set();
+        for (const run of searchRuns) for (const result of run.results || []) if (result && result.source) ids.add(result.source);
+        for (const result of (citationRun && citationRun.sources) || []) if (result && result.source) ids.add(result.source);
+        return ids.size;
+      })(),
+      answered: (() => {
+        const ids = new Set();
+        for (const run of searchRuns) for (const result of run.results || []) if (result && result.source && result.ok && !result.skipped) ids.add(result.source);
+        for (const result of (citationRun && citationRun.sources) || []) if (result && result.source && result.ok !== false) ids.add(result.source);
+        return ids.size;
+      })(),
       sourceResults: [
         ...searchRuns.map((run) => ({ step: run.step, results: run.results })),
         ...(citationRun && citationRun.sources ? [{ step: 'citations', results: citationRun.sources }] : [])
       ],
-      failed: [...searchRuns.flatMap((run) => run.failed), ...((citationRun && citationRun.failed) || [])],
+      // One entry per source, not one per pass: "Crossref did not answer" is a
+      // fact about Crossref, and repeating it for each query would overstate how
+      // much of the field is missing.
+      failed: (() => {
+        const unique = new Map();
+        for (const entry of [...searchRuns.flatMap((run) => run.failed), ...((citationRun && citationRun.failed) || [])]) {
+          if (!entry || !entry.source || unique.has(entry.source)) continue;
+          unique.set(entry.source, entry);
+        }
+        return [...unique.values()];
+      })(),
       ms: Date.now() - started
     };
 

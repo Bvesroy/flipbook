@@ -56,40 +56,115 @@ function ok(source, records) {
   return { ok: true, reason: 'ok', source, records: Array.isArray(records) ? records : [] };
 }
 
+function sleep(ms, signal) {
+  if (!(ms > 0)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      const err = new Error('Cancelled');
+      err.name = 'AbortError';
+      reject(err);
+    }
+    if (signal) {
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
 /**
- * GET + parse JSON, with the timeout, signal and header defaults every connector
- * shares. Returns `{ ok, json, reason }` and never throws.
+ * GET + parse JSON, with timeout, signal, headers, and exponential backoff retry.
+ * Returns `{ ok, json, reason }` and never throws.
  *
  * @param {object} ctx
  * @param {string} url
- * @param {{ headers?: object, timeoutMs?: number }} [options]
+ * @param {{ headers?: object, timeoutMs?: number, maxRetries?: number }} [options]
  */
 async function getJson(ctx, url, options = {}) {
   const timeoutMs = Number(options.timeoutMs) || Number(ctx.settings && ctx.settings.requestTimeoutMs) || 15000;
   const headers = { accept: 'application/json', ...(options.headers || {}) };
-  let res;
-  try {
-    res = await ctx.http.getJson(url, { headers, timeoutMs, signal: ctx.signal });
-  } catch (err) {
-    return { ok: false, reason: 'network', error: err && err.message ? err.message : 'request failed' };
+  const maxRetries = Number.isFinite(options.maxRetries) ? options.maxRetries : 2;
+
+  let attempt = 0;
+  while (true) {
+    let res;
+    try {
+      res = await ctx.http.getJson(url, { headers, timeoutMs, signal: ctx.signal });
+    } catch (err) {
+      if (ctx.signal && ctx.signal.aborted) {
+        return { ok: false, reason: 'timeout', error: 'cancelled' };
+      }
+      if (attempt < maxRetries) {
+        attempt += 1;
+        const delay = Math.min(300 * Math.pow(2, attempt - 1) + Math.random() * 100, 3000);
+        await sleep(delay, ctx.signal);
+        continue;
+      }
+      return { ok: false, reason: 'network', error: err && err.message ? err.message : 'request failed' };
+    }
+
+    if (!res || !res.ok) {
+      const reason = reasonFor(res);
+      // Transient failures (5xx or temporary network glitch)
+      const isTransient = res && (res.status >= 500 || res.reason === 'network');
+      if (isTransient && attempt < maxRetries) {
+        attempt += 1;
+        const delay = Math.min(300 * Math.pow(2, attempt - 1) + Math.random() * 100, 3000);
+        await sleep(delay, ctx.signal);
+        continue;
+      }
+      return { ok: false, reason, status: res && res.status, headers: (res && res.headers) || {} };
+    }
+
+    if (!res.json || typeof res.json !== 'object') {
+      return { ok: false, reason: 'invalid', status: res && res.status };
+    }
+
+    return { ok: true, json: res.json, status: res.status, headers: res.headers || {} };
   }
-  if (!res || !res.ok) return { ok: false, reason: reasonFor(res), status: res && res.status };
-  if (!res.json || typeof res.json !== 'object') return { ok: false, reason: 'invalid', status: res && res.status };
-  return { ok: true, json: res.json, status: res.status, headers: res.headers || {} };
 }
 
-/** GET + parse text (Atom, XML, plain text). */
+/** GET + parse text (Atom, XML, plain text) with exponential backoff retry. */
 async function getText(ctx, url, options = {}) {
   const timeoutMs = Number(options.timeoutMs) || Number(ctx.settings && ctx.settings.requestTimeoutMs) || 15000;
   const headers = { ...(options.headers || {}) };
-  let res;
-  try {
-    res = await ctx.http.getText(url, { headers, timeoutMs, signal: ctx.signal });
-  } catch (err) {
-    return { ok: false, reason: 'network', error: err && err.message ? err.message : 'request failed' };
+  const maxRetries = Number.isFinite(options.maxRetries) ? options.maxRetries : 2;
+
+  let attempt = 0;
+  while (true) {
+    let res;
+    try {
+      res = await ctx.http.getText(url, { headers, timeoutMs, signal: ctx.signal });
+    } catch (err) {
+      if (ctx.signal && ctx.signal.aborted) {
+        return { ok: false, reason: 'timeout', error: 'cancelled' };
+      }
+      if (attempt < maxRetries) {
+        attempt += 1;
+        const delay = Math.min(300 * Math.pow(2, attempt - 1) + Math.random() * 100, 3000);
+        await sleep(delay, ctx.signal);
+        continue;
+      }
+      return { ok: false, reason: 'network', error: err && err.message ? err.message : 'request failed' };
+    }
+
+    if (!res || !res.ok) {
+      const isTransient = res && (res.status >= 500 || res.reason === 'network');
+      if (isTransient && attempt < maxRetries) {
+        attempt += 1;
+        const delay = Math.min(300 * Math.pow(2, attempt - 1) + Math.random() * 100, 3000);
+        await sleep(delay, ctx.signal);
+        continue;
+      }
+      return { ok: false, reason: reasonFor(res), status: res && res.status };
+    }
+
+    return { ok: true, text: res.text || '', status: res.status, headers: res.headers || {} };
   }
-  if (!res || !res.ok) return { ok: false, reason: reasonFor(res), status: res && res.status };
-  return { ok: true, text: res.text || '', status: res.status };
 }
 
 /** Clamp a per-source limit into the range the APIs accept. */
@@ -203,7 +278,15 @@ function bestIdentifier(ids = {}) {
 
 /** Empty capability set; a connector overrides only what it supports. */
 function noCapabilities() {
-  return { search: false, byIdentifier: false, references: false, citations: false, openAccess: false };
+  return {
+    search: false,
+    byIdentifier: false,
+    references: false,
+    citations: false,
+    openAccess: false,
+    downloadUrl: false,
+    fullText: false
+  };
 }
 
 /**
@@ -224,10 +307,46 @@ function makeSource(definition) {
     byIdentifier: capabilities.byIdentifier && typeof definition.byIdentifier === 'function' ? definition.byIdentifier : null,
     references: capabilities.references && typeof definition.references === 'function' ? definition.references : null,
     citations: capabilities.citations && typeof definition.citations === 'function' ? definition.citations : null,
+    resolveDownloadUrl: typeof definition.resolveDownloadUrl === 'function'
+      ? (first, second) => {
+          if (second !== undefined) {
+            const record = second;
+            const ctx = first;
+            if (definition.resolveDownloadUrl.length <= 1) {
+              return definition.resolveDownloadUrl(record);
+            }
+            return definition.resolveDownloadUrl(ctx, record);
+          }
+          return definition.resolveDownloadUrl(first);
+        }
+      : null,
+    testConnection: typeof definition.testConnection === 'function'
+      ? definition.testConnection
+      : async (ctx) => {
+          const started = Date.now();
+          try {
+            if (capabilities.search && typeof definition.search === 'function') {
+              const res = await definition.search(ctx, { query: 'test', limit: 1 });
+              return {
+                ok: Boolean(res && res.ok),
+                source: definition.id,
+                reason: res && res.reason ? res.reason : (res && res.ok ? 'ok' : 'network'),
+                detail: (res && res.detail) || null,
+                latencyMs: Date.now() - started
+              };
+            }
+            return { ok: true, source: definition.id, reason: 'ok', detail: null, latencyMs: Date.now() - started };
+          } catch (err) {
+            return { ok: false, source: definition.id, reason: 'network', detail: err && err.message, latencyMs: Date.now() - started };
+          }
+        },
     /** True when the connector has everything it needs to run. */
     ready(settings = {}, secrets = {}) {
+      if (typeof definition.ready === 'function') {
+        return definition.ready(settings, secrets);
+      }
       for (const need of source.needs) {
-        if (need === 'key' && !(secrets && secrets[definition.id])) return false;
+        if (need === 'key' && !(secrets && (secrets[definition.id] || secrets[`${definition.id}ApiKey`]))) return false;
         if (need === 'email' && !(settings && settings.unpaywallEmail) && !(secrets && secrets.email)) return false;
       }
       return true;

@@ -1,8 +1,9 @@
 // Registers every IPC handler Flipbook exposes to the renderer.
 // Extracted from main.js so the visual-QA harness (tools/shoot.js) can drive the
 // real UI through the same code path instead of stubbing anything.
-const { app, ipcMain, dialog, shell } = require('electron');
+const { app, ipcMain, dialog, shell, powerMonitor } = require('electron');
 const fs = require('fs');
+const fsp = require('node:fs/promises');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
@@ -14,6 +15,8 @@ const {
   restoreBackup
 } = require('./backup-service');
 const { BACKUP_FILE_EXTENSION } = require('./backup-format');
+const { createSettings } = require('./settings');
+const { registerSettingsIpc } = require('./settings/ipc');
 const {
   importPdf,
   removePdf,
@@ -38,7 +41,11 @@ const {
 const { rotatePdf, deletePdfPages, reorderPdf, extractPdf, mergePdfs, listPages, extractTextPdf } = require('./editor');
 const { createRemoteCache } = require('./remote-cache');
 const { createStreamMetrics } = require('./remote-metrics');
-const { loadAnnotations, saveAnnotations } = require('./annotations');
+const { loadAnnotations, saveAnnotations, loadLayerState, saveLayerState, removeAnnotationFiles } = require('./annotations');
+const { loadHighlights, saveHighlights, exportHighlightsToPdf } = require('./highlights');
+const { createReadingService, registerReadingIpc } = require('./reading');
+const { createJournalService, registerJournalIpc } = require('./journal');
+const { exportAnnotatedPdf, readCatalog: readHandwritingCatalog } = require('./export-pdf');
 const {
   detectAgents,
   verifyAgent,
@@ -49,6 +56,7 @@ const {
 } = require('./agent-runner');
 const { createAutoOrganizer } = require('./auto-organize');
 const { createThumbnailManager } = require('./thumbnails');
+const { createDiagnostics } = require('./diagnostics');
 const { createScheduler } = require('./scheduler');
 const { createMemoryBudget } = require('./memory-budget');
 const { createMetrics } = require('./perf');
@@ -56,6 +64,8 @@ const { createWorkspaceStore, registerSessionIpc } = require('./session');
 const { createWorkspaceStore: createResearchWorkspaceStore } = require('./workspace/store');
 const { createRelationshipEngine } = require('./workspace/relationships');
 const { registerWorkspaceIpc } = require('./workspace/ipc');
+const { createExplorerService } = require('./explorer/service');
+const { registerExplorerIpc } = require('./explorer/ipc');
 const { openRemote, revalidate, normalizeShareUrl, probe, pdfSource, listDriveFolder, FULL_OPEN_WINDOW } = require('./stream');
 const { resolveFolder, resolveChildFolder, listLocalFolder, encodeBookmark, isReadable } = require('./folders');
 const {
@@ -72,15 +82,40 @@ const { ArxivError } = require('./arxiv/client');
 const { createAnnasService } = require('./annas/service');
 const { createZlibService } = require('./zlib/service');
 const { registerZlibIpc } = require('./zlib/ipc');
+const { createPaperService, registerPaperIpc } = require('./paper');
+const { createDiscoveryService, registerDiscoveryIpc } = require('./discovery');
 const { createFinderService } = require('./finder');
 const { createResearchService } = require('./research/service');
 const { registerResearchIpc } = require('./research/ipc');
+const { createGraphService } = require('./graph');
+const { registerGraphIpc } = require('./graph/ipc');
 const { FinderError } = require('./finder/errors');
 const { AnnasError, asAnnasError } = require('./annas/client');
 const { createQuelleService } = require('./quelle/service');
 const { registerQuelleIpc } = require('./quelle/ipc');
 const { createAiService } = require('./ai/service');
-const { createCanvasFactory } = require('./thumb/transport');
+const { createLibrarianService } = require('./librarian/service');
+const { registerLibrarianIpc } = require('./librarian/ipc');
+// `main/knowledge/*` is required lazily, inside the try/catch that constructs
+// the service (see the Knowledge Evolution block below). A module-level require
+// of a feature that is still being written throws at load time, which takes the
+// whole window with it — the catch never gets a chance to degrade. The same
+// reasoning already governs `createIngestService` and the intelligence service;
+// this is the one place where the require itself was the hazard.
+const { createTextEngine } = require('./text/engine');
+const { TEXT_ERROR, textError, PAGE_KIND } = require('./text/contracts');
+const { createPngRenderer } = require('./text/render');
+// Research Ingest: locate a paper's sources, import the PDFs, order them into a
+// reading sequence. It was written as a complete feature — schema, service,
+// session store, IPC surface — but nothing ever required the bridge, so the
+// renderer's `flipbook.ingest` was `undefined`. Wired here, the same way the
+// other services are.
+const { createIngestService } = require('./ingest/service');
+const { registerIngestIpc } = require('./ingest/ipc');
+// Personal Knowledge Intelligence dashboard. Its own schema and IPC namespace;
+// it reads library/reading tables and writes only intelligence_* rows.
+const { createIntelligenceService } = require('./intelligence/service');
+const { registerIntelligenceIpc } = require('./intelligence/ipc');
 
 function walkPdfs(dir, { recursive = true, all = false } = {}) {
   const out = [];
@@ -151,6 +186,47 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
   // Tab workspace persistence lives in its own module: it is the only state
   // Flipbook writes outside the library database, and it has to be atomic.
   const workspaceStore = registerSessionIpc({ store: createWorkspaceStore({ dir: userData }) });
+
+  // Reading intelligence: sessions, page activity, durable progress and the
+  // aggregates every dashboard reads. Its schema is additive and versioned in
+  // library_state, so an existing library upgrades in place. A session left
+  // open by the last run is closed at its final heartbeat, and suspend, lock
+  // and quit all close the live ones.
+  const broadcastReading = (channel, payload) => {
+    for (const win of require('electron').BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  };
+  const readingService = createReadingService({
+    db: store.getDb(),
+    booksDir,
+    loadHighlights,
+    loadAnnotations,
+    app,
+    powerMonitor,
+    broadcast: broadcastReading
+  });
+
+  // Journals: a document type the reader owns. Files, not rows, so a save
+  // while drawing never queues behind the library indexer and the document is
+  // portable by copy. Created before the window opens so a first launch can
+  // offer one instead of an empty list.
+  const journalsDir = path.join(userData, 'journals');
+  const journalService = createJournalService({
+    userData,
+    log: quiet ? () => {} : (msg) => console.log('[journal]', msg)
+  });
+  const broadcastJournal = (channel, payload) => {
+    for (const win of require('electron').BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  };
+  registerJournalIpc({ ipcMain, journal: journalService, broadcast: broadcastJournal });
+  try {
+    journalService.ensureWelcomeJournal();
+  } catch (err) {
+    if (!quiet) console.error('[journal] could not seed a first journal:', err.message);
+  }
 
   const thumbCache = new Map();
 
@@ -227,6 +303,141 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     }
   };
 
+  // Settings: the single writer for every preference in the app. Built here
+  // because it needs both the library store (its backing table) and the window
+  // channel (its change broadcast); every other domain consumes it rather than
+  // keeping a store of its own.
+  const settingsService = createSettings({
+    store,
+    log: quiet ? () => {} : (msg) => console.log('[settings]', msg)
+  });
+  registerSettingsIpc({ ipcMain, settings: settingsService, broadcast });
+
+  // Diagnostics. Every figure is measured at the moment it is asked for; the
+  // probes below are the subsystems that can answer honestly, and a subsystem
+  // with no probe reports `available: false` with a reason instead of a zero.
+  const diagnostics = createDiagnostics({
+    userDataPath: userData,
+    libraryPath: path.join(userData, 'flipbook.db'),
+    offlineDir,
+    cacheDirs: [path.join(userData, 'thumbnails'), path.join(userData, 'cloud')],
+    appInfo: () => ({
+      name: 'Flipbook',
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      packaged: app.isPackaged,
+      userData
+    }),
+    providers: {
+      scheduler: () => ({
+        label: 'Background scheduler',
+        queueDepth: processScheduler.queueDepth,
+        active: processScheduler.activeCount,
+        paused: !!processScheduler.paused
+      }),
+      thumbnails: () => {
+        try {
+          const stats = thumbnailManager.stats();
+          return { label: 'Thumbnails', ...stats };
+        } catch (err) {
+          return null;
+        }
+      },
+      ai: () => {
+        try {
+          const settings = aiService.publicSettings();
+          return {
+            label: 'Flipbook AI',
+            provider: settings.activeProviderId,
+            streaming: !!settings.streaming,
+            indexedBooks: typeof aiService.documents === 'function' ? undefined : undefined
+          };
+        } catch (_) {
+          return null;
+        }
+      },
+      pdf: () => ({
+        label: 'PDF rendering',
+        renderer: 'pdfjs-dist',
+        cacheEntries: typeof thumbCache !== 'undefined' && thumbCache && thumbCache.size ? thumbCache.size : 0
+      })
+    }
+  });
+
+  // About: the version this process is actually running, and the changelog that
+  // ships beside it. Both are read from disk so the About page cannot drift from
+  // the release it belongs to.
+  ipcMain.handle('app:info', () => ({
+    ok: true,
+    info: {
+      name: 'Flipbook',
+      version: app.getVersion(),
+      packaged: app.isPackaged,
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      platform: process.platform,
+      arch: process.arch
+    }
+  }));
+
+  ipcMain.handle('app:changelog', async () => {
+    try {
+      const candidates = [
+        path.join(app.getAppPath(), 'CHANGELOG.md'),
+        path.join(__dirname, '..', 'CHANGELOG.md')
+      ];
+      for (const file of candidates) {
+        try {
+          const text = await fsp.readFile(file, 'utf8');
+          return { ok: true, path: file, text: text.slice(0, 40000) };
+        } catch (_) {
+          /* try the next location */
+        }
+      }
+      return { ok: false, message: 'No CHANGELOG.md ships with this build.' };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('diagnostics:sample', async (e, options) => {
+    try {
+      const sample = await diagnostics.sample(options || {});
+      return { ok: true, sample };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('diagnostics:export', async (e, payload) => {
+    try {
+      const sample = (payload && payload.sample) || (await diagnostics.sample({ deepScan: true }));
+      const { BrowserWindow } = require('electron');
+      const win = BrowserWindow.fromWebContents(e.sender);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const res = await dialog.showSaveDialog(win, {
+        title: 'Export diagnostic report',
+        defaultPath: path.join(app.getPath('documents'), `flipbook-diagnostics-${stamp}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      });
+      if (res.canceled || !res.filePath) return { ok: false, cancelled: true };
+      const document = {
+        format: 'flipbook-diagnostics',
+        schemaVersion: 1,
+        redacted: payload && payload.redacted !== false,
+        exportedAt: new Date().toISOString(),
+        sample
+      };
+      await fsp.writeFile(res.filePath, JSON.stringify(document, null, 2), 'utf8');
+      return { ok: true, path: res.filePath };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   // Automatic organization. It is created here — after the store and the
   // window channel exist — so an import anywhere in this file can schedule one
   // run without knowing anything about agents.
@@ -273,6 +484,24 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       }
     },
     log: quiet ? () => {} : (msg) => console.log('[arxiv]', msg)
+  });
+
+  // The paper texture library. It needs the same store (its tables live in the
+  // library database), the same userData directory (textures are files, not
+  // blobs in SQLite) and the same broadcast channel, because applying a paper
+  // has to repaint every open reader window, not just the one that asked.
+  const paperService = createPaperService({
+    store,
+    userData,
+    broadcast,
+    log: quiet ? () => {} : (msg) => console.log('[paper]', msg)
+  });
+  registerPaperIpc({
+    ipcMain,
+    service: paperService,
+    dialog,
+    shell,
+    log: quiet ? () => {} : (msg) => console.log('[paper]', msg)
   });
 
   // Anna's Archive. Same shape as the arXiv service: it owns the only code that
@@ -378,6 +607,13 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
         configured: () => zlib.isConfigured(),
         search: (params) => zlib.discoverySearch(params)
       },
+      // The finder's real resolve → download → register path. Importing a
+      // recommendation is the same operation as attaching a found PDF to a book,
+      // so discovery calls the working implementation instead of growing a
+      // second downloader.
+      library: {
+        importDiscovered: (paper, opts) => finder.importDiscovered(paper, opts || {})
+      },
       log: quiet ? () => {} : (msg) => console.log('[research]', msg)
     });
   } catch (err) {
@@ -394,6 +630,56 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       shell,
       log: quiet ? () => {} : (msg) => console.log('[research]', msg)
     });
+  }
+
+  // Knowledge graph. Its tables are created by main/graph/schema.js against the
+  // same database handle, and it owns no document rows: every node is a
+  // projection of the library, the catalogue and the reader's annotations. The
+  // service is constructed here so a rebuild is scheduled by the same library
+  // change notification the rest of the window listens to.
+  let graph = null;
+  try {
+    graph = createGraphService({
+      db: store.getDb(),
+      broadcast,
+      log: quiet ? () => {} : (msg) => console.log('[graph]', msg)
+    });
+    registerGraphIpc({
+      ipcMain,
+      service: graph,
+      log: quiet ? () => {} : (msg) => console.log('[graph]', msg)
+    });
+  } catch (err) {
+    // The graph is additive: a failure to construct it must not stop the reader
+    // opening a PDF. The surface reports "graph unavailable" instead of blank.
+    graph = null;
+    if (!quiet) console.error('knowledge graph unavailable:', err.message);
+  }
+
+  // Knowledge Evolution (Feature 07). One graph over the documents, subjects,
+  // notes, highlights and catalogue papers the app already stores, with the
+  // history, clusters, gap analysis, pathways and profile built on top of it.
+  // It owns `knowledge_*` tables only; every other table is read-only here. A
+  // construction failure is additive and must never stop a document opening.
+  let knowledge = null;
+  try {
+    const { createKnowledgeService } = require('./knowledge/service');
+    const { registerKnowledgeIpc } = require('./knowledge/ipc');
+    knowledge = createKnowledgeService({
+      store,
+      booksDir,
+      research: discovery,
+      log: quiet ? () => {} : (msg) => console.log('[knowledge]', msg)
+    });
+    registerKnowledgeIpc({
+      ipcMain,
+      service: knowledge,
+      shell,
+      log: quiet ? () => {} : (msg) => console.log('[knowledge]', msg)
+    });
+  } catch (err) {
+    knowledge = null;
+    if (!quiet) console.error('knowledge evolution unavailable:', err.message);
   }
 
   // Reconcile at startup: a copy deleted in Finder, a file that changed size,
@@ -504,6 +790,17 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
 
   /** Tell the window the library changed underneath it. */
   const notifyLibraryChanged = () => {
+    // The graph projects the library, so a library change is a graph change. It
+    // is marked stale here, synchronously, and rebuilt in the background only if
+    // a graph has been opened before; the next open would otherwise pay for a
+    // rebuild the reader never asked to see.
+    if (graph) {
+      try {
+        graph.markStale('library');
+      } catch (err) {
+        if (!quiet) console.error('graph invalidation failed:', err.message);
+      }
+    }
     for (const win of require('electron').BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('library:changed');
     }
@@ -541,20 +838,17 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       return { book: null, reason: `${path.basename(filePath)} is no longer at that location.` };
     }
     try {
-      if (process.env.FLIPBOOK_IMPORT_DEBUG) {
-        try { console.log('IMPORT', filePath, 'size', fs.statSync(filePath).size, 'rows', store.listBooks ? store.listBooks({}).length : '?'); } catch (_) {}
-      }
       const existing = store.resolveBookForFile({
         path: filePath,
         title: path.basename(filePath, path.extname(filePath)),
         sizeBytes: fs.statSync(filePath).size
       });
-      if (existing) { if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT reuse resolve', existing.id, existing.title); return { book: existing, reused: true, reason: null }; }
+      if (existing) return { book: existing, reused: true, reason: null };
       // Copying the file into the library gives it a new path, so a second
       // import of the same PDF would look new and shelve a duplicate. Size and
       // content answer it properly.
       const same = await findSameFile(store, filePath);
-      if (same) { if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT reuse same', same.id, same.title); return { book: same, reused: true, reason: null }; }
+      if (same) return { book: same, reused: true, reason: null };
       return { book: await importPdf(store, filePath, booksDir), reason: null };
     } catch (err) {
       const message = err && err.message ? err.message : String(err || 'unknown error');
@@ -569,7 +863,25 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
   }
 
   /** The shape every import surface answers with. */
+  /** Queue one imported book for background analysis, if the librarian exists. */
+  function notifyLibrarianImport(bookId) {
+    if (!librarian) return;
+    try {
+      librarian.notifyImport(bookId);
+    } catch (err) {
+      if (!quiet) console.error('librarian import hook failed:', err && err.message);
+    }
+  }
+
   function importReport(imported, errors) {
+    // A new book is the librarian's normal trigger. Queueing here covers every
+    // import surface that answers with this report; the periodic scan catches
+    // the paths that add books without going through it.
+    if (Array.isArray(imported) && imported.length) {
+      for (const book of imported) {
+        if (book && book.id) notifyLibrarianImport(book.id);
+      }
+    }
     return { imported, failed: errors.length, errors };
   }
 
@@ -624,7 +936,6 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
         continue;
       }
       const result = await importOne(p);
-      if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT result', p && path.basename(String(p)).slice(0, 40), '=>', result.book ? [result.book.id, result.book.title, result.reused] : result.reason);
       if (result.book) imported.push(result.book);
       else errors.push({ path: typeof p === 'string' ? p : null, message: result.reason });
     }
@@ -780,7 +1091,7 @@ function withThumbUrls(rows, variant, limit = 160) {
 
 function withThumbUrlsInSnapshot(snapshot, variant) {
   if (!snapshot || typeof snapshot !== 'object') return snapshot;
-  for (const key of ['inProgress', 'recent', 'favorites', 'added']) {
+  for (const key of ['inProgress', 'recent', 'favorites', 'added', 'toRead', 'finished', 'onReading']) {
     if (Array.isArray(snapshot[key])) withThumbUrls(snapshot[key], variant);
   }
   return snapshot;
@@ -824,6 +1135,10 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     return bookId ? store.getSearchIndexStatus(bookId) : store.listPendingIndexBooks();
   });
   ipcMain.handle('library:favorites', (e, opts) => store.listFavorites(opts || {}));
+  ipcMain.handle('library:shelf', (e, shelf, opts) => withThumbUrls(
+    store.listByShelf(String(shelf || ''), opts || {}),
+    (opts && opts.variant) || 'grid'
+  ));
   ipcMain.handle('library:inProgress', (e, limit) => store.listInProgress(limit || 50));
   ipcMain.handle('library:progress', (e, id) => {
     const row = store.getBook(id);
@@ -834,6 +1149,14 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   ipcMain.handle('books:toggleFavorite', (e, id) => {
     assertBook(id);
     return store.toggleFavorite(id);
+  });
+
+  // A shelf is a manual mark, so it has one write path and one shape: the book
+  // and the shelf it should carry (`null` takes it off every shelf).
+  ipcMain.handle('books:shelf', (e, request = {}) => {
+    const id = Number(request.id);
+    assertBook(id);
+    return store.setShelf(id, request.shelf == null ? null : String(request.shelf));
   });
 
   ipcMain.handle('folders:create', (e, name) => {
@@ -885,21 +1208,89 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   // One service for the whole feature. It reaches the network only through the
   // provider the reader configured, reads only books that have local bytes, and
   // writes only into its own index cache under userData — never next to a PDF.
-  const aiCanvasFactory = createCanvasFactory();
-  const aiCanvasLib = (() => {
-    try { return require('canvas'); } catch (err) { return null; }
-  })();
-  const renderPageToPng = aiCanvasLib && aiCanvasFactory
-    ? async (page, scale) => {
-        const vp = page.getViewport({ scale });
-        const c = aiCanvasLib.createCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, c.width, c.height);
-        await page.render({ canvasContext: ctx, viewport: vp, canvasFactory: aiCanvasFactory }).promise;
-        return c.toBuffer('image/png');
-      }
-    : null;
+  // OCR's page raster. The renderer builds its canvases with pdf.js's own
+  // `NodeCanvasFactory`, because pdf.js carries its own copy of node-canvas and
+  // refuses a canvas from another copy as soon as a page contains an inline
+  // image — the exact pages OCR exists for.
+  const renderPageToPng = createPngRenderer();
+
+  // ---------- Feature 3: the text engine ----------
+  //
+  // One engine per process. It owns native text extraction, page
+  // classification, the on-demand OCR fallback and the findable-text index, and
+  // it is the only place a PDF is parsed for words. The AI service above shares
+  // its extractor, OCR engine, tokenizer and geometry, so the two features cannot
+  // disagree about what a page says or where a sentence sits on it.
+  const textLogger = quiet ? () => {} : (msg) => console.log('[text]', msg);
+  const textEngine = createTextEngine({
+    userDataPath: userData,
+    renderPageToPng,
+    logger: textLogger,
+    broadcast,
+    languages: ['en']
+  });
+
+  const textCall = async (fn) => {
+    try {
+      return { ok: true, data: await fn() };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && err.code) || 'text_error',
+        message: (err && err.message) || 'The text engine could not complete that.'
+      };
+    }
+  };
+
+  /** Resolve a library id to readable bytes, refusing a streamed book honestly. */
+  const openTextDocument = (bookId) => {
+    const row = assertBook(bookId);
+    const read = resolveReadPath(row);
+    if (!read) {
+      throw textError(TEXT_ERROR.DOCUMENT_UNREADABLE,
+        'There is no local copy of this book, so its text cannot be read yet.');
+    }
+    if (read.via === 'stream') {
+      throw textError(TEXT_ERROR.DOCUMENT_UNREADABLE,
+        'This book streams from the cloud. Download it to select or search its text.');
+    }
+    return textEngine.openBook({
+      bookId,
+      filePath: read.path,
+      pageCount: row.page_count,
+      title: row.title
+    });
+  };
+
+  ipcMain.handle('text:open', (e, bookId) => textCall(() => openTextDocument(bookId)));
+  ipcMain.handle('text:close', (e, bookId) => textCall(() => textEngine.closeBook(bookId)));
+  ipcMain.handle('text:page', (e, bookId, n, opts = {}) => textCall(() => textEngine.page(bookId, n, {
+    ocr: opts.ocr === true ? 'auto' : opts.ocr === 'force' ? 'force' : 'never',
+    quality: opts.quality || null
+  })));
+  ipcMain.handle('text:prefetch', (e, bookId, pages, opts = {}) =>
+    textCall(() => textEngine.prefetch(bookId, pages, { current: opts.current || null })));
+  ipcMain.handle('text:analyze', (e, bookId, opts = {}) =>
+    textCall(() => textEngine.analyze(bookId, { limit: opts.limit || 12 })));
+  ipcMain.handle('text:summary', (e, bookId) => textCall(() => textEngine.summary(bookId)));
+  ipcMain.handle('text:select', (e, bookId, payload = {}) => textCall(() => textEngine.select(bookId, payload)));
+  ipcMain.handle('text:selectAt', (e, bookId, payload = {}) => textCall(() => textEngine.selectAt(bookId, payload)));
+  ipcMain.handle('text:selectUnit', (e, bookId, payload = {}) => textCall(() => textEngine.selectUnit(bookId, payload)));
+  ipcMain.handle('text:quote', (e, bookId, payload = {}) => textCall(() => textEngine.selectQuote(bookId, payload)));
+  ipcMain.handle('text:context', (e, bookId, payload = {}) => textCall(() => textEngine.context(bookId, payload)));
+  ipcMain.handle('text:search', (e, bookId, query, opts = {}) => textCall(() => textEngine.search(bookId, query, {
+    limit: Math.max(1, Math.min(200, Number(opts.limit) || 50)),
+    page: Number.isFinite(opts.page) ? Number(opts.page) : null
+  })));
+  ipcMain.handle('text:indexPages', (e, bookId, pages, opts = {}) =>
+    textCall(() => textEngine.indexPages(bookId, pages, { quality: opts.quality || null })));
+  ipcMain.handle('text:buildIndex', (e, bookId) => textCall(() => textEngine.buildIndex(bookId)));
+  ipcMain.handle('text:indexState', (e, bookId) => textCall(() => textEngine.indexState(bookId)));
+  ipcMain.handle('text:ocrStatus', () => textCall(() => textEngine.ocrStatus()));
+  ipcMain.handle('text:cancel', (e, bookId) => textCall(() => textEngine.cancel(bookId)));
+  ipcMain.handle('text:setQuality', (e, name) => textCall(() => textEngine.setQuality(name)));
+  ipcMain.handle('text:stats', () => textCall(() => textEngine.stats()));
+  ipcMain.handle('text:clearCache', (e, bookId) => textCall(() => textEngine.clearCache(bookId)));
 
   const aiService = createAiService({
     userDataPath: userData,
@@ -915,6 +1306,57 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     }
   });
   aiServiceRef = aiService;
+
+  // Research Librarian.
+  //
+  // A background feature with its own IPC namespace (`librarian:*`). It reuses
+  // the same provider manager configuration and credential store as Flipbook AI
+  // through its own gateway, so there is no second place to configure a model.
+  // A failure to construct it degrades the librarian surfaces to "unavailable";
+  // it must never stop a document opening.
+  let librarian = null;
+  try {
+    librarian = createLibrarianService({
+      store,
+      userData,
+      broadcast,
+      logger: quiet ? () => {} : (message) => console.log('[librarian]', message),
+      platform: process.platform
+    });
+    registerLibrarianIpc({ ipcMain, service: librarian });
+  } catch (err) {
+    if (!quiet) console.error('research librarian unavailable:', err && err.message);
+    librarian = null;
+  }
+
+  // Deep Research agents.
+  //
+  // A separate orchestrator with its own IPC namespace (`agents:*`). It reuses
+  // the discovery service's source registry and the provider manager above, so
+  // there is no second network stack, no second key store and no way for the
+  // renderer to reach either. A failure to construct it degrades the Deep
+  // Research button to "unavailable"; it must never stop the app opening a PDF.
+  let deepResearch = null;
+  if (discovery) {
+    try {
+      const { createDeepResearch } = require('./research/agents');
+      deepResearch = createDeepResearch({
+        research: discovery,
+        ai: {
+          get providers() {
+            return aiServiceRef ? aiServiceRef.providers : null;
+          }
+        },
+        userData,
+        broadcast,
+        log: quiet ? () => {} : (msg) => console.log('[agents]', msg)
+      });
+      deepResearch.registerIpc({ ipcMain });
+    } catch (err) {
+      if (!quiet) console.error('deep research unavailable:', err.message);
+      deepResearch = null;
+    }
+  }
 
   // Every AI handler answers with an envelope. A rejected promise loses the
   // error code by the time it reaches the renderer, and the panel has to tell
@@ -1248,6 +1690,9 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
 
   /** Native macOS confirmation dialog for destructive actions. */
   ipcMain.handle('dialog:confirmDelete', async (e, { title, path: itemPath, isFolder = false }) => {
+    // "Ask before deleting" is a real preference: with it off the caller has
+    // already established intent and the dialog is skipped.
+    if (settingsService.get('general.confirmDelete') === false) return true;
     const { BrowserWindow } = require('electron');
     const win = BrowserWindow.fromWebContents(e.sender);
     const itemType = isFolder ? 'folder' : 'file';
@@ -1315,7 +1760,6 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     const errors = [];
     for (const p of pdfs) {
       const result = await importOne(p);
-      if (process.env.FLIPBOOK_IMPORT_DEBUG) console.log('IMPORT result', p && path.basename(String(p)).slice(0, 40), '=>', result.book ? [result.book.id, result.book.title, result.reused] : result.reason);
       if (result.book) imported.push(result.book);
       else errors.push({ path: p, message: result.reason });
     }
@@ -1786,8 +2230,89 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   ipcMain.handle('notes:remove', (e, id) => store.removeNote(id));
   ipcMain.handle('annotations:load', (e, bookId) => loadAnnotations(bookId, booksDir));
   ipcMain.handle('annotations:save', (e, bookId, list) => {
-    saveAnnotations(bookId, Array.isArray(list) ? list : [], booksDir);
+    // The renderer sends an envelope so annotation objects and layer state are
+    // written in one call; older callers still send a bare array.
+    saveAnnotations(bookId, Array.isArray(list) ? list : list || [], booksDir);
+    // Observation, not duplication: the reading log keeps the annotation's
+    // identity and page; its text stays in this sidecar.
+    try {
+      const records = Array.isArray(list) ? list : (list && Array.isArray(list.annotations) ? list.annotations : []);
+      readingService.store.observeAnnotations(bookId, 'annotation', records);
+    } catch (err) {
+      console.error('[reading] could not observe annotations:', err.message);
+    }
     return { ok: true };
+  });
+  ipcMain.handle('annotations:loadLayers', (e, bookId) => loadLayerState(bookId, booksDir));
+  ipcMain.handle('annotations:saveLayers', (e, bookId, state) => {
+    saveLayerState(bookId, state, booksDir);
+    return { ok: true };
+  });
+  ipcMain.handle('annotations:removeAll', (e, bookId) => {
+    removeAnnotationFiles(bookId, booksDir);
+    return { ok: true };
+  });
+
+  // ---------- text highlights ----------
+  // Highlights are a separate sidecar from CAP annotation objects: they are
+  // text-range records with their own lifecycle, and mixing them into the
+  // annotation array would make every drawing operation touch them.
+  ipcMain.handle('highlights:load', (e, bookId) => loadHighlights(bookId, booksDir));
+  ipcMain.handle('highlights:save', (e, bookId, list) => {
+    saveHighlights(bookId, Array.isArray(list) ? list : [], booksDir);
+    try {
+      readingService.store.observeAnnotations(bookId, 'highlight', Array.isArray(list) ? list : []);
+    } catch (err) {
+      console.error('[reading] could not observe highlights:', err.message);
+    }
+    return { ok: true };
+  });
+  ipcMain.handle('highlights:exportPdf', async (e, bookId, payload) => {
+    const row = assertBook(bookId);
+    const readPath = resolveReadPath(row);
+    if (!readPath) return { ok: false, error: 'This book has no readable file to export from.' };
+    if (readPath.via === 'stream') {
+      return { ok: false, error: 'Make this book available offline before exporting highlights.' };
+    }
+    const { BrowserWindow } = require('electron');
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const safe = String(row.title || 'document').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Export highlighted copy',
+      defaultPath: path.join(app.getPath('documents'), `${safe} (highlighted).pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false, cancelled: true };
+    return exportHighlightsToPdf(readPath.path, res.filePath, Array.isArray(payload) ? payload : []);
+  });
+
+  // Flatten every CAP object — drawings, shapes, arrows, text and handwriting —
+  // onto a copy of the book, embedding the handwriting faces as subset TTF.
+  ipcMain.handle('annotations:exportPdf', async (e, bookId, payload) => {
+    const row = assertBook(bookId);
+    const readPath = resolveReadPath(row);
+    if (!readPath) return { ok: false, error: 'This book has no readable file to export from.' };
+    if (readPath.via === 'stream') {
+      return { ok: false, error: 'Make this book available offline before exporting annotations.' };
+    }
+    const { BrowserWindow } = require('electron');
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const safe = String(row.title || 'document').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Export annotated copy',
+      defaultPath: path.join(app.getPath('documents'), `${safe} (annotated).pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false, cancelled: true };
+
+    const list = Array.isArray(payload) ? payload : (payload && payload.annotations) || [];
+    const result = await exportAnnotatedPdf({
+      srcPath: readPath.path,
+      destPath: res.filePath,
+      annotations: list,
+      catalog: readHandwritingCatalog()
+    });
+    return result.ok ? { ...result, path: res.filePath } : result;
   });
 
   // ---------- page editor ----------
@@ -2033,6 +2558,8 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         store,
         booksDir,
         offlineDir,
+        journalsDir,
+        paper: paperService,
         outputPath: targetPath,
         options,
         onProgress: (p) => {
@@ -2080,6 +2607,8 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         store,
         booksDir,
         offlineDir,
+        journalsDir,
+        paper: paperService,
         archivePath,
         options,
         onProgress: (p) => {
@@ -2151,6 +2680,13 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   const closeAllStreams = () => {
     try {
       thumbnailEngine.close();
+    } catch (_) {}
+    // Feature 3: close every text document so page caches are flushed and the
+    // pdf.js handles are released before the process exits.
+    try {
+      for (const doc of textEngine.stats().documents) {
+        try { textEngine.closeBook(doc.bookId); } catch (_) { /* already closed */ }
+      }
     } catch (_) {}
     for (const [, entry] of remoteDocs) {
       try {
@@ -2884,6 +3420,37 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     }
   });
 
+  // Reading intelligence: one namespace and one source of truth for active
+  // time, page activity, progress, goals and milestones. Every feature that
+  // shows reading analytics calls these channels instead of querying tables.
+  registerReadingIpc({ ipcMain, reading: readingService.store, broadcast: broadcastReading });
+
+  // Library Explorer: one indexing service, one query surface and one organize
+  // service over the same `books` rows every other screen uses. The Trash
+  // implementation is Electron's, so a deleted file is recoverable from Finder
+  // as well as from the Explorer's own Recently Deleted list.
+  let explorerService = null;
+  try {
+    explorerService = createExplorerService({
+      store,
+      booksDir,
+      trash: (target) => shell.trashItem(target),
+      onChanged: notifyLibraryChanged
+    });
+    registerExplorerIpc({
+      ipcMain,
+      service: explorerService,
+      shell,
+      store,
+      notify: notifyLibraryChanged
+    });
+  } catch (err) {
+    // A schema failure must not stop the library from opening. The Explorer
+    // reports that it is unavailable rather than taking the window with it.
+    if (!quiet) console.error('explorer service unavailable:', err.message);
+    explorerService = null;
+  }
+
   registerWorkspaceIpc({
     ipcMain,
     workspaceStore: researchWorkspace,
@@ -2894,7 +3461,83 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     fs
   });
 
-  return { store, booksDir, userData, closeAllStreams, thumbnailEngine, metrics, memoryBudget, scheduler: processScheduler, research, acquisition, publications, finder, ai: aiService, workspace: researchWorkspace, relationships };
+  // Analytics reads the library and the reading tracker; it never writes either.
+  // A construction failure must not stop the app from opening a PDF, so the
+  // dashboard degrades to an error state instead of taking the window with it.
+  let intelligence = null;
+  try {
+    intelligence = createIntelligenceService({
+      store,
+      booksDir,
+      log: quiet ? () => {} : (msg) => console.log('[intelligence]', msg)
+    });
+    registerIntelligenceIpc({
+      ipcMain,
+      service: intelligence,
+      log: quiet ? () => {} : (msg) => console.log('[intelligence]', msg)
+    });
+  } catch (err) {
+    if (!quiet) console.error('intelligence service unavailable:', err.message);
+    intelligence = null;
+  }
+
+  // Research Ingest: locate → retrieve → import → order. It shares the finder's
+  // download path rather than growing a second one. Registration is wrapped so a
+  // construction failure leaves the feature unavailable instead of preventing the
+  // window from opening — the same trade the dashboard above makes.
+  let ingest = null;
+  try {
+    ingest = createIngestService({
+      store,
+      workspaceStore: researchWorkspace,
+      finder,
+      userData,
+      broadcast,
+      log: quiet ? () => {} : (msg) => console.log('[ingest]', msg)
+    });
+    registerIngestIpc({
+      ipcMain,
+      service: ingest,
+      shell,
+      dialog,
+      downloadsDir: app.getPath('downloads'),
+      log: quiet ? () => {} : (msg) => console.log('[ingest]', msg)
+    });
+  } catch (err) {
+    if (!quiet) console.error('ingest service unavailable:', err.message);
+    ingest = null;
+  }
+
+  // Discovery hub: the single surface that searches arXiv and Anna's Archive,
+  // browses the web and drives the parallel download queue. It is built last
+  // because it composes the other services rather than replacing them: papers
+  // go through the finder, books through Anna's Archive, answers through the AI
+  // provider manager. A construction failure leaves the pane unavailable and
+  // still lets a document open, the same trade the dashboard and ingest make.
+  let discoveryHub = null;
+  try {
+    discoveryHub = createDiscoveryService({
+      store,
+      research,
+      annas: acquisition,
+      finder,
+      ai: aiService,
+      researchService: discovery,
+      broadcast,
+      getWindow: () => require('electron').BrowserWindow.getAllWindows()[0] || null,
+      log: quiet ? () => {} : (msg) => console.log('[discovery]', msg)
+    });
+    registerDiscoveryIpc({
+      ipcMain,
+      service: discoveryHub,
+      log: quiet ? () => {} : (msg) => console.log('[discovery]', msg)
+    });
+  } catch (err) {
+    if (!quiet) console.error('discovery hub unavailable:', err.message);
+    discoveryHub = null;
+  }
+
+  return { store, booksDir, userData, closeAllStreams, thumbnailEngine, metrics, memoryBudget, scheduler: processScheduler, research, acquisition, publications, finder, ai: aiService, workspace: researchWorkspace, relationships, deepResearch, graph, intelligence, ingest, knowledge, explorer: explorerService, reading: readingService, journal: journalService, paper: paperService, discovery: discoveryHub };
 }
 
 module.exports = { registerIpc, walkPdfs, supportsScopedBookmarks };

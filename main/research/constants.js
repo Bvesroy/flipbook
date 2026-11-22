@@ -47,52 +47,108 @@ const TTL_MS = {
 };
 
 /**
- * The seven recommendation categories from the specification. `id` is what the
- * IPC and the renderer pass around; `label` is what a reader sees; `hint` is the
- * one-line description shown under a group heading.
+ * The recommendation groups. `id` is what the IPC and the renderer pass around;
+ * `label` is what a reader sees; `hint` is the one-line description shown under
+ * a group heading.
+ *
+ * The first two are facts and the rest are inferences:
+ *   citing / cited   - a real citation edge in the graph
+ *   surveys          - a declared review in the title or publication type
+ *   foundational ... - derived from year, impact and topical evidence
+ *
+ * A paper is drawn once, in its primary group. Secondary groups carry its key
+ * so the UI can cross-link without repeating the card.
  */
 const CATEGORIES = [
   {
     id: 'similar',
-    label: 'Highly Similar Papers',
-    hint: 'Closely related research questions, methods or models.',
+    label: 'Similar Papers',
+    hint: 'Closely related research questions, models or problems.',
     order: 1
   },
   {
-    id: 'newer',
-    label: 'Newer Research',
-    hint: 'Publications that build on, improve or challenge this paper.',
+    id: 'related',
+    label: 'Related Research',
+    hint: 'Broader research questions and surrounding literature in this field.',
     order: 2
   },
   {
-    id: 'foundational',
-    label: 'Foundational Research',
-    hint: 'Earlier work that established the methods and theories in play.',
+    id: 'latest',
+    label: 'Latest Publications',
+    hint: 'Recent publications and newer developments building on this work.',
     order: 3
   },
   {
-    id: 'citations',
-    label: 'Citation Network',
-    hint: 'What this paper references, and what references it.',
+    id: 'highly-cited',
+    label: 'Highly Cited Research',
+    hint: 'Widely recognized and highly cited research in this problem space.',
     order: 4
   },
   {
-    id: 'alternative',
-    label: 'Alternative Approaches',
-    hint: 'The same problem, attacked a different way.',
+    id: 'foundational',
+    label: 'Foundational Papers',
+    hint: 'Earlier landmark work that established the methods and theories in play.',
     order: 5
   },
   {
     id: 'emerging',
     label: 'Emerging Research',
-    hint: 'Recent work in the same area that may not cite this paper yet.',
+    hint: 'Recent work in the same area that has not accumulated citations yet.',
     order: 6
+  },
+  {
+    id: 'same-authors',
+    label: 'Research from the Same Authors',
+    hint: 'Other publications and preprints authored by the contributors of this paper.',
+    order: 7
+  },
+  {
+    id: 'citing',
+    label: 'Papers Citing This Paper',
+    hint: 'Later work that references the open paper directly.',
+    order: 8
+  },
+  {
+    id: 'cited',
+    label: 'Papers Cited by This Paper',
+    hint: 'Work the open paper references directly.',
+    order: 9
+  },
+  {
+    id: 'alternative',
+    label: 'Alternative Versions',
+    hint: 'Alternative versions, preprints, competing or contrasting methodologies.',
+    order: 10
+  },
+  {
+    id: 'method',
+    label: 'Similar Methodology',
+    hint: 'Different questions approached with the same experimental or computational method.',
+    order: 11
+  },
+  {
+    id: 'newer',
+    label: 'Newer Developments',
+    hint: 'Publications that build on, improve or challenge this paper.',
+    order: 12
+  },
+  {
+    id: 'competing',
+    label: 'Competing Approaches',
+    hint: 'The same problem and comparable method, published around the same time.',
+    order: 13
+  },
+  {
+    id: 'surveys',
+    label: 'Surveys & Literature Reviews',
+    hint: 'Reviews that map the field rather than report one experiment.',
+    order: 14
   },
   {
     id: 'interdisciplinary',
     label: 'Research Beyond the Current Domain',
     hint: 'Useful work from neighbouring fields.',
-    order: 7
+    order: 15
   }
 ];
 
@@ -117,7 +173,7 @@ const SORTS = [
   {
     id: 'cited',
     label: 'Most cited',
-    weights: { semantic: 0.5, topic: 0.5, methodology: 0.4, citation: 0.6, recency: 0.2, author: 0.6, impact: 4, domain: 0.5, novelty: 0.3, oa: 0.3, relation: 0.4 }
+    weights: { semantic: 0.3, topic: 0.3, titleSimilarity: 0.2, abstractSimilarity: 0.2, keywords: 0.2, methodology: 0.4, citation: 0.6, recency: 0.2, author: 0.6, impact: 8, domain: 0.5, novelty: 0.3, oa: 0.3, relation: 0.4 }
   },
   {
     id: 'foundational',
@@ -139,13 +195,57 @@ const SORTS = [
 const SORT_IDS = SORTS.map((entry) => entry.id);
 
 /**
- * Base weights for the eleven signals. A sort multiplies these; it never
+ * Search-depth presets for the Discover panel.
+ *
+ * Depth is not a cosmetic toggle: it decides how many candidates each source is
+ * asked for, how many passes run, whether the citation graph is queried, and how
+ * strict the relevance floor is. A quick scan is meant to finish before the
+ * reader loses interest; a deep dive is allowed to take longer and return more
+ * marginal material.
+ */
+const DEPTHS = [
+  {
+    id: 'quick',
+    label: 'Quick scan',
+    hint: 'A fast pass. One search per source, no citation walk.',
+    limit: 12,
+    perSourceLimit: 8,
+    minRelevance: 0.34,
+    includeCitations: false,
+    extraPass: false
+  },
+  {
+    id: 'standard',
+    label: 'Standard',
+    hint: 'Topic, recent and foundational passes, plus the citation graph.',
+    limit: 24,
+    perSourceLimit: 14,
+    minRelevance: 0.28,
+    includeCitations: true,
+    extraPass: true
+  },
+  {
+    id: 'deep',
+    label: 'Deep dive',
+    hint: 'More results per source, every pass, and the full citation neighbourhood.',
+    limit: 40,
+    perSourceLimit: 24,
+    minRelevance: 0.22,
+    includeCitations: true,
+    extraPass: true
+  }
+];
+
+const DEPTH_IDS = DEPTHS.map((entry) => entry.id);
+
+/**
+ * Base weights for the thirteen signals. A sort multiplies these; it never
  * replaces them, so "Most recent" is still a relevance-ranked recent list
  * rather than a raw date sort wearing a relevance label.
  */
 const BASE_WEIGHTS = {
-  semantic: 0.26,
-  topic: 0.18,
+  semantic: 0.24,
+  topic: 0.17,
   methodology: 0.09,
   citation: 0.12,
   recency: 0.07,
@@ -154,7 +254,19 @@ const BASE_WEIGHTS = {
   domain: 0.06,
   novelty: 0.04,
   oa: 0.03,
-  relation: 0.02
+  relation: 0.02,
+  // Two signals that only count when both papers declare the thing. They are
+  // small on purpose: a shared dataset is corroborating evidence, not proof of
+  // a shared research programme.
+  dataset: 0.05,
+  institution: 0.03,
+  // Explicit discovery signals
+  titleSimilarity: 0.08,
+  abstractSimilarity: 0.08,
+  keywords: 0.06,
+  readingHistory: 0.05,
+  savedDocuments: 0.05,
+  userTopics: 0.07
 };
 
 /**
@@ -233,6 +345,9 @@ const DEFAULTS = {
   // is looking at it. 'manual' is offered for readers who want only on demand,
   // and 'daily' / 'weekly' for a background sweep.
   discoveryFrequency: 'on-open',            // 'on-open' | 'manual' | 'daily' | 'weekly'
+  personalized: true,                       // personalize recommendations based on reading history & saved docs
+  preferredTopics: [],                      // reader's selected topics of interest
+  excludedTopics: [],                       // reader's excluded topics
   // Notifications are in-app only and off until the operator turns them on.
   notifications: {
     enabled: false,
@@ -269,6 +384,8 @@ module.exports = {
   CATEGORY_IDS,
   SORTS,
   SORT_IDS,
+  DEPTHS,
+  DEPTH_IDS,
   BASE_WEIGHTS,
   QUEUE_STATUSES,
   QUEUE_STATUS_IDS,
