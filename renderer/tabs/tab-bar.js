@@ -75,8 +75,30 @@
 
     // ------------------------------- rendering -----------------------------
 
+    animateCloseTab(node, tabId) {
+      if (!node) {
+        this.manager.closeTab(tabId);
+        return;
+      }
+      const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduce) {
+        this.manager.closeTab(tabId);
+        return;
+      }
+      node.classList.add('is-closing');
+      setTimeout(() => {
+        this.manager.closeTab(tabId);
+      }, 200);
+    }
+
     render(ws) {
       this.ws = ws;
+      // Capture First positions for FLIP layout animation
+      const firstPositions = new Map();
+      this.scroller.querySelectorAll('.tab').forEach((el) => {
+        if (el.dataset.tab) firstPositions.set(el.dataset.tab, el.getBoundingClientRect().left);
+      });
+
       const nodes = Model.layout(ws);
       const scrollLeft = this.scroller.scrollLeft;
       const fragment = document.createDocumentFragment();
@@ -87,6 +109,27 @@
       }
 
       this.scroller.replaceChildren(fragment);
+
+      // Play Invert and Play for FLIP layout transition
+      const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduce && firstPositions.size > 0) {
+        this.scroller.querySelectorAll('.tab').forEach((el) => {
+          const tabId = el.dataset.tab;
+          if (firstPositions.has(tabId)) {
+            const firstLeft = firstPositions.get(tabId);
+            const lastLeft = el.getBoundingClientRect().left;
+            const deltaX = firstLeft - lastLeft;
+            if (Math.abs(deltaX) > 1) {
+              el.style.transform = `translate3d(${deltaX}px, 0, 0)`;
+              el.style.transition = 'none';
+              requestAnimationFrame(() => {
+                el.style.transition = 'transform 260ms cubic-bezier(0.2, 0.85, 0.3, 1)';
+                el.style.transform = '';
+              });
+            }
+          }
+        });
+      }
 
       // A strip with room to spare should hand it to the tabs, not to a gap.
       this.scroller.classList.toggle('is-sparse', ws.tabs.filter((t) => !this.isHidden(t)).length < 5);
@@ -138,7 +181,19 @@
       const title = Model.displayTitle(tab, info.bookTitle);
 
       // Status slot: a spinner while the document is being read, a dot when it
-      // failed. Nothing at all for a healthy document.
+      // failed. Audio/AI wave badge when reading aloud or indexing.
+      if (info.isSpeaking || info.isIndexing || tab.isProcessing) {
+        const wave = el('span', 'tab__wave');
+        wave.title = info.isSpeaking ? 'Reading aloud…' : 'AI processing…';
+        wave.innerHTML = `
+          <span class="tab__wave-bar"></span>
+          <span class="tab__wave-bar"></span>
+          <span class="tab__wave-bar"></span>
+          <span class="tab__wave-bar"></span>
+        `;
+        button.appendChild(wave);
+      }
+
       const status = el('span', 'tab__status');
       if (tab.status === 'loading') {
         status.classList.add('is-spinner');
@@ -177,7 +232,7 @@
       else close.textContent = '×';
       close.addEventListener('click', (e) => {
         e.stopPropagation();
-        this.manager.closeTab(tab.id);
+        this.animateCloseTab(button, tab.id);
       });
       button.appendChild(close);
 

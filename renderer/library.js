@@ -441,8 +441,12 @@
         return list;
       }
       const grid = document.createElement('div');
-      grid.className = 'bookgrid' + (layout === 'compact' ? ' bookgrid--compact' : '');
-      for (const b of slice) grid.appendChild(bookCard(b, { compact: layout === 'compact' }));
+      grid.className = 'bookgrid is-entering' + (layout === 'compact' ? ' bookgrid--compact' : '');
+      slice.forEach((b, i) => {
+        const card = bookCard(b, { compact: layout === 'compact' });
+        card.style.animationDelay = `${Math.min(300, i * 20)}ms`;
+        grid.appendChild(card);
+      });
       return grid;
     }
 
@@ -971,8 +975,12 @@
       return wrap;
     }
     const grid = document.createElement('div');
-    grid.className = 'bookgrid' + (layout === 'compact' ? ' bookgrid--compact' : '');
-    for (const b of books) grid.appendChild(bookCard(b, { compact: layout === 'compact' }));
+    grid.className = 'bookgrid is-entering' + (layout === 'compact' ? ' bookgrid--compact' : '');
+    books.forEach((b, i) => {
+      const card = bookCard(b, { compact: layout === 'compact' });
+      card.style.animationDelay = `${Math.min(300, i * 20)}ms`;
+      grid.appendChild(card);
+    });
     wrap.appendChild(grid);
     return wrap;
   }

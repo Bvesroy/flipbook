@@ -194,14 +194,14 @@
     }
 
     return new Promise((resolve) => {
-      el.classList.add('is-removing');
+      el.classList.add('is-tossing');
       const done = () => {
         el.remove();
         resolve();
       };
       el.addEventListener('animationend', done, { once: true });
       // A safety net: the promise must settle even if the animation is skipped.
-      setTimeout(done, 320);
+      setTimeout(done, 500);
     });
   }
 

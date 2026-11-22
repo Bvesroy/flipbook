@@ -272,7 +272,16 @@
     // =========================================================================
     // CATEGORY SELECTION & PANEL RENDERING
     // =========================================================================
+    let previousCategoryIndex = -1;
+
     function selectCategory(categoryId, focusSettingId = null) {
+      const catList = registry && registry.allCategories ? registry.allCategories : [];
+      const currentIdx = catList.findIndex(c => c.id === categoryId);
+      const slideDir = (previousCategoryIndex !== -1 && currentIdx !== -1)
+        ? (currentIdx > previousCategoryIndex ? 'slide-left' : 'slide-right')
+        : '';
+      previousCategoryIndex = currentIdx;
+
       activeCategoryId = categoryId;
       if (store && store.pushRecent) store.pushRecent(categoryId);
 
@@ -285,7 +294,7 @@
         });
       }
 
-      drawCategoryPanel(categoryId, focusSettingId);
+      drawCategoryPanel(categoryId, focusSettingId, slideDir);
 
       // Render contextual preview if useful
       if (previewManager && previewEl) {
@@ -293,13 +302,13 @@
       }
     }
 
-    function drawCategoryPanel(categoryId, focusSettingId) {
+    function drawCategoryPanel(categoryId, focusSettingId, slideDir = '') {
       if (!mainEl || !registry) return;
       const cat = registry.categoryById.get(categoryId) || { title: categoryId, description: '', icon: 'gear' };
       const groups = registry.groupsFor(categoryId);
 
       mainEl.innerHTML = `
-        <div class="set-category-view">
+        <div class="set-category-view ${slideDir}">
           <!-- Category Header -->
           <header class="set-panel-header">
             <div class="set-panel-header__left">

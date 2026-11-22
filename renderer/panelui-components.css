@@ -732,6 +732,306 @@
 }
 
 /* =========================================================================
+   12. DOCUMENT TABS & STRIP ANIMATIONS
+   Fluid FLIP tab sliding, collapse exit, and live wave badge
+   ========================================================================= */
+
+.tab {
+  will-change: transform, opacity, max-width, min-width, padding;
+  transition: transform 260ms cubic-bezier(0.2, 0.85, 0.3, 1),
+              opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              max-width 240ms cubic-bezier(0.2, 0.85, 0.3, 1),
+              min-width 240ms cubic-bezier(0.2, 0.85, 0.3, 1),
+              padding 240ms cubic-bezier(0.2, 0.85, 0.3, 1),
+              background 180ms ease;
+}
+
+.tab.is-closing {
+  max-width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  opacity: 0 !important;
+  transform: scaleX(0.4) scaleY(0.7) !important;
+  pointer-events: none !important;
+}
+
+/* Audio / AI Processing Wave Badge */
+.tab__wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+  height: 12px;
+  padding: 0 2px;
+  margin-right: 2px;
+}
+
+.tab__wave-bar {
+  width: 2px;
+  height: 100%;
+  background: var(--accent, #0a84ff);
+  border-radius: 999px;
+  animation: tab-wave-pulse 1s ease-in-out infinite alternate;
+}
+
+.tab__wave-bar:nth-child(1) { height: 40%; animation-delay: 0ms; }
+.tab__wave-bar:nth-child(2) { height: 90%; animation-delay: 180ms; }
+.tab__wave-bar:nth-child(3) { height: 65%; animation-delay: 360ms; }
+.tab__wave-bar:nth-child(4) { height: 100%; animation-delay: 540ms; }
+
+@keyframes tab-wave-pulse {
+  0% { transform: scaleY(0.3); }
+  100% { transform: scaleY(1); }
+}
+
+/* =========================================================================
+   13. LIBRARY GRID & BOOK SHELVES ANIMATIONS
+   Staggered cascade entrance, cover tilt reflection, trash paper-toss
+   ========================================================================= */
+
+.bookgrid.is-entering .book,
+.booklist.is-entering .bookrow,
+.continue.is-entering .continuecard {
+  animation: book-cascade-in 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes book-cascade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.book {
+  perspective: 600px;
+}
+
+.book .book__cover {
+  transform-style: preserve-3d;
+  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+              box-shadow 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform, box-shadow;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .book:hover .book__cover {
+    transform: translateY(-8px) scale(1.025)
+               rotateX(var(--tilt-y, 0deg))
+               rotateY(var(--tilt-x, 0deg));
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.38), 0 4px 12px rgba(0, 0, 0, 0.18);
+  }
+
+  .book:hover .book__cover::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    background: radial-gradient(
+      circle at var(--sheen-x, 50%) var(--sheen-y, 50%),
+      rgba(255, 255, 255, 0.32) 0%,
+      rgba(255, 255, 255, 0.08) 45%,
+      transparent 70%
+    );
+    border-radius: inherit;
+    mix-blend-mode: overlay;
+    opacity: 0.9;
+    transition: opacity 220ms ease;
+  }
+}
+
+/* Paper-toss arc and scale-down disposal into trash bin */
+.book.is-tossing,
+.bookrow.is-tossing,
+.foldercard.is-tossing {
+  pointer-events: none !important;
+  animation: paper-toss-arc 480ms cubic-bezier(0.25, 0.1, 0.25, 1) forwards !important;
+}
+
+@keyframes paper-toss-arc {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  35% {
+    opacity: 0.9;
+    transform: translate3d(12px, -36px, 30px) rotate(8deg) scale(1.04);
+  }
+  70% {
+    opacity: 0.6;
+    transform: translate3d(40px, 48px, -40px) rotate(-18deg) scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(60px, 110px, -100px) rotate(-35deg) scale(0.1);
+  }
+}
+
+/* =========================================================================
+   14. AI & RESEARCH DRAWER / INSPECTOR ANIMATIONS
+   Smooth drawer edge push, shimmering highlight sweep, accordion interpolation
+   ========================================================================= */
+
+.reader.has-drawer-open .reader__stage {
+  padding-right: 400px;
+  transition: padding-right 340ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reader__stage {
+  transition: padding-right 340ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* AI streaming text shimmering highlight sweep */
+.ai-text--shimmer,
+.ai-hl--shimmer {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 220, 40, 0.28) 0%,
+    rgba(255, 240, 100, 0.8) 50%,
+    rgba(255, 220, 40, 0.28) 100%
+  );
+  background-size: 200% 100%;
+  animation: ai-glow-sweep 1.6s infinite linear;
+  border-radius: 2px;
+}
+
+@keyframes ai-glow-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Search result accordion with 0fr -> 1fr grid interpolation */
+.research-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+.research-accordion.is-expanded {
+  grid-template-rows: 1fr;
+}
+
+.research-accordion__content {
+  min-height: 0;
+}
+
+/* =========================================================================
+   15. SETTINGS, CONTROLS & MODALS ANIMATIONS
+   Slider scrub expansion & elastic fill, directional sliding, sliding pill
+   ========================================================================= */
+
+.set-slider {
+  -webkit-appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.2);
+  outline: none;
+  cursor: pointer;
+  transition: height 160ms ease, background 160ms ease;
+}
+
+.set-slider:hover {
+  height: 8px;
+  background: rgba(120, 120, 128, 0.32);
+}
+
+.set-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1),
+              box-shadow 180ms ease;
+}
+
+.set-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.set-slider:active::-webkit-slider-thumb {
+  transform: scale(1.35);
+  box-shadow: 0 0 0 4px var(--accent-subtle, rgba(10, 132, 255, 0.25));
+}
+
+/* Settings directional category sliding */
+.set-category-view {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: both;
+}
+
+.set-category-view.slide-left {
+  animation-name: set-slide-from-right;
+}
+
+.set-category-view.slide-right {
+  animation-name: set-slide-from-left;
+}
+
+@keyframes set-slide-from-right {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes set-slide-from-left {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Sliding Highlight Pill for Segmented Controls */
+.segmented,
+.set-segmented {
+  position: relative;
+  isolation: isolate;
+}
+
+.segmented__pill,
+.set-segmented__pill {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  height: calc(100% - 4px);
+  border-radius: inherit;
+  background: var(--bg-elevated, #ffffff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+  z-index: 0;
+  transition: transform 240ms cubic-bezier(0.2, 0.85, 0.3, 1),
+              width 240ms cubic-bezier(0.2, 0.85, 0.3, 1),
+              opacity 160ms ease;
+  will-change: transform, width;
+}
+
+:root[data-theme='dark'] .segmented__pill,
+:root[data-theme='dark'] .set-segmented__pill {
+  background: #3a3a3c;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.segmented__btn,
+.set-seg-btn {
+  position: relative;
+  z-index: 1;
+}
+
+.segmented__btn.is-active,
+.set-seg-btn.is-active {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* =========================================================================
    11. ACCESSIBILITY: REDUCED MOTION OVERRIDES (WCAG 2.2 AA)
    ========================================================================= */
 
@@ -759,7 +1059,15 @@
   .reader__book.reader-slide-out-left,
   .reader__book.reader-slide-out-right,
   .reader__book.reader-slide-in-right,
-  .reader__book.reader-slide-in-left {
+  .reader__book.reader-slide-in-left,
+  .bookgrid.is-entering .book,
+  .booklist.is-entering .bookrow,
+  .book.is-tossing,
+  .ai-text--shimmer,
+  .ai-hl--shimmer,
+  .set-category-view,
+  .segmented__pill,
+  .set-segmented__pill {
     animation: none !important;
     transition: none !important;
     transform: none !important;

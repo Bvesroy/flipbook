@@ -49,6 +49,43 @@
 
     // Patch or enhance global toast if present
     enhanceToastSystem();
+
+    // Auto-update sliding pills on segmented controls
+    initSegmentedPillTracking();
+  }
+
+  function initSegmentedPillTracking() {
+    function updatePills() {
+      document.querySelectorAll('.segmented, .set-segmented').forEach((group) => {
+        let pill = group.querySelector(':scope > .segmented__pill, :scope > .set-segmented__pill');
+        if (!pill) {
+          pill = document.createElement('div');
+          pill.className = group.classList.contains('set-segmented') ? 'set-segmented__pill' : 'segmented__pill';
+          pill.setAttribute('aria-hidden', 'true');
+          group.prepend(pill);
+        }
+
+        const activeBtn = group.querySelector('.segmented__btn.is-active, .set-seg-btn.is-active');
+        if (activeBtn) {
+          const groupRect = group.getBoundingClientRect();
+          const btnRect = activeBtn.getBoundingClientRect();
+          if (btnRect.width > 0) {
+            const left = btnRect.left - groupRect.left;
+            pill.style.transform = `translate3d(${left}px, 0, 0)`;
+            pill.style.width = `${btnRect.width}px`;
+            pill.style.opacity = '1';
+          }
+        } else {
+          pill.style.opacity = '0';
+        }
+      });
+    }
+
+    updatePills();
+    const observer = new MutationObserver(updatePills);
+    observer.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', updatePills, { passive: true });
+    window.addEventListener('pointerup', () => requestAnimationFrame(updatePills), { passive: true });
   }
 
   function handlePointerDown(e) {

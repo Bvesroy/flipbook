@@ -159,3 +159,63 @@ test('9. Horizontal Sliding Page Transition Engine: Fluid Slide Navigation & Spr
   assert.ok(pane.includes('reader-slide-out-left'), 'document-pane.js must toggle slide-out classes');
   assert.ok(pane.includes('reader-slide-in-right'), 'document-pane.js must toggle slide-in classes');
 });
+
+test('10. Document Tabs & Strip: FLIP reordering, collapse exit & audio/AI wave badge', () => {
+  const cssPath = path.join(ROOT, 'renderer', 'panelui-components.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.ok(css.includes('.tab.is-closing'), 'Must define .tab.is-closing for collapse exit');
+  assert.ok(css.includes('.tab__wave'), 'Must define .tab__wave');
+  assert.ok(css.includes('tab-wave-pulse'), 'Must define tab-wave-pulse keyframes');
+
+  const tabBarPath = path.join(ROOT, 'renderer', 'tabs', 'tab-bar.js');
+  const tabBar = fs.readFileSync(tabBarPath, 'utf8');
+  assert.ok(tabBar.includes('animateCloseTab'), 'tab-bar.js must implement animateCloseTab');
+  assert.ok(tabBar.includes('firstPositions'), 'tab-bar.js must calculate FLIP firstPositions');
+  assert.ok(tabBar.includes('tab__wave'), 'tab-bar.js must mount tab__wave for live processing');
+});
+
+test('11. Library Grid & Book Shelves: Stagger entrance, 3D tilt sheen & trash paper-toss', () => {
+  const cssPath = path.join(ROOT, 'renderer', 'panelui-components.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.ok(css.includes('book-cascade-in'), 'Must define book-cascade-in animation');
+  assert.ok(css.includes('paper-toss-arc'), 'Must define paper-toss-arc disposal animation');
+
+  const libPath = path.join(ROOT, 'renderer', 'library.js');
+  const lib = fs.readFileSync(libPath, 'utf8');
+  assert.ok(lib.includes('animationDelay'), 'library.js must assign staggered animationDelay to book cards');
+
+  const removeSheetPath = path.join(ROOT, 'renderer', 'remove-sheet.js');
+  const removeSheet = fs.readFileSync(removeSheetPath, 'utf8');
+  assert.ok(removeSheet.includes('is-tossing'), 'remove-sheet.js must apply is-tossing during removal');
+});
+
+test('12. AI Drawer & Research Inspector: Edge push, streaming shimmer & accordion grid interpolation', () => {
+  const cssPath = path.join(ROOT, 'renderer', 'panelui-components.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.ok(css.includes('.reader.has-drawer-open .reader__stage'), 'Must define edge push padding on drawer open');
+  assert.ok(css.includes('ai-glow-sweep'), 'Must define ai-glow-sweep shimmer');
+  assert.ok(css.includes('grid-template-rows: 0fr'), 'Must define 0fr accordion collapsed state');
+  assert.ok(css.includes('grid-template-rows: 1fr'), 'Must define 1fr accordion expanded state');
+
+  const aiPath = path.join(ROOT, 'renderer', 'ai.js');
+  const ai = fs.readFileSync(aiPath, 'utf8');
+  assert.ok(ai.includes('has-drawer-open'), 'ai.js must toggle has-drawer-open class');
+  assert.ok(ai.includes('ai-text--shimmer'), 'ai.js must apply ai-text--shimmer during streaming');
+});
+
+test('13. Settings, Controls & Modals: Slider expansion, category slide & segmented sliding pill', () => {
+  const cssPath = path.join(ROOT, 'renderer', 'panelui-components.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.ok(css.includes('.set-slider::-webkit-slider-thumb'), 'Must define set-slider thumb');
+  assert.ok(css.includes('slide-left'), 'Must define slide-left directional category switch');
+  assert.ok(css.includes('slide-right'), 'Must define slide-right directional category switch');
+  assert.ok(css.includes('.segmented__pill'), 'Must define .segmented__pill');
+
+  const setUiPath = path.join(ROOT, 'renderer', 'settings', 'ui.js');
+  const setUi = fs.readFileSync(setUiPath, 'utf8');
+  assert.ok(setUi.includes('previousCategoryIndex'), 'ui.js must compute directional index difference');
+
+  const panelUiPath = path.join(ROOT, 'renderer', 'panelui.js');
+  const panelUi = fs.readFileSync(panelUiPath, 'utf8');
+  assert.ok(panelUi.includes('initSegmentedPillTracking'), 'panelui.js must track and position segmented pill');
+});
