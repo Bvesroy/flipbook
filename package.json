@@ -6,7 +6,10 @@
   "scripts": {
     "start": "electron .",
     "test": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test-force-exit --test test/*.test.js",
+    "test:leon-vasari": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/leon-vasari-effects.test.js",
+    "test:panelui": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/panelui-animations.test.js",
     "test:electron": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test-concurrency=1 --test test/*.test.js",
+    "test:settings": "ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/settings-ecosystem.test.js",
     "test:ui": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/reader-ui.test.js",
     "test:shelf": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/shelf-ui.test.js",
     "test:highlight": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/highlight-ui.test.js",

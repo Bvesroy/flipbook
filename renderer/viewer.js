@@ -724,8 +724,18 @@
 
   /** Back to the library, keeping the tabs alive. */
   function goToLibrary() {
-    if (window.TabManager) window.TabManager.goToLibrary();
-    else hide();
+    const prefersReduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!prefersReduced && !reader.hidden) {
+      reader.classList.add('reader-closing');
+      setTimeout(() => {
+        reader.classList.remove('reader-closing');
+        if (window.TabManager) window.TabManager.goToLibrary();
+        else hide();
+      }, 220);
+    } else {
+      if (window.TabManager) window.TabManager.goToLibrary();
+      else hide();
+    }
   }
 
   function close() {
@@ -770,27 +780,35 @@
 
   window.addEventListener('flipbook:fullscreen', (e) => onFullScreenChange(!!e.detail));
 
-  // Edge-reveal chrome. Only the top and bottom bands wake the toolbars, so
-  // reading stays undisturbed until it is wanted.
+  // Edge-reveal chrome with momentum peek.
   let edgeTimer = null;
   reader.addEventListener('mousemove', (e) => {
     if (!reader.classList.contains('is-full')) return;
     const h = window.innerHeight;
-    const band = Math.max(48, Math.round(h * 0.07));
-    const top = e.clientY <= band;
-    const bottom = e.clientY >= h - band;
-    if (top || bottom) {
+    const edgeBand = Math.max(48, Math.round(h * 0.06));
+    const peekBand = Math.max(96, Math.round(h * 0.13));
+
+    const edgeTop = e.clientY <= edgeBand;
+    const edgeBottom = e.clientY >= h - edgeBand;
+    const peekTop = !edgeTop && e.clientY <= peekBand;
+    const peekBottom = !edgeBottom && e.clientY >= h - peekBand;
+
+    if (edgeTop || edgeBottom || peekTop || peekBottom) {
       if (edgeTimer) {
         clearTimeout(edgeTimer);
         edgeTimer = null;
       }
-      reader.classList.toggle('edge-top', top);
-      reader.classList.toggle('edge-bottom', bottom);
+      reader.classList.toggle('edge-top', edgeTop);
+      reader.classList.toggle('edge-bottom', edgeBottom);
+      reader.classList.toggle('peek-top', peekTop);
+      reader.classList.toggle('peek-bottom', peekBottom);
     } else if (!edgeTimer) {
       edgeTimer = setTimeout(() => {
         edgeTimer = null;
-        if (reader.classList.contains('is-full')) reader.classList.remove('edge-top', 'edge-bottom');
-      }, 900);
+        if (reader.classList.contains('is-full')) {
+          reader.classList.remove('edge-top', 'edge-bottom', 'peek-top', 'peek-bottom');
+        }
+      }, 1100);
     }
   });
 
@@ -803,6 +821,7 @@
         edgeTimer = null;
       }
       if (!reader.classList.contains('is-full')) return;
+      reader.classList.remove('peek-top', 'peek-bottom');
       reader.classList.toggle('edge-top', sel.includes('top'));
       reader.classList.toggle('edge-bottom', sel.includes('bottom'));
     });
@@ -953,20 +972,48 @@
     }, 260);
   }
 
+  let horizontalAccum = 0;
+  let horizontalFlipTimer = null;
+
   reader.addEventListener(
     'wheel',
     (e) => {
       const pane = activePane();
       if (!pane) return;
       if (!e.ctrlKey) {
-        // Two fingers scrolling a zoomed page: pan by the trackpad delta scaled
-        // by the chosen sensitivity.
+        // Two fingers scrolling:
+        // Case A: When zoomed in, pan by trackpad delta
         const record = panes[focused];
-        if (!record || !record.stage.classList.contains('is-zoomed')) return;
-        e.preventDefault();
-        const factor = scrollFactor();
-        record.stage.scrollLeft += e.deltaX * factor;
-        record.stage.scrollTop += e.deltaY * factor;
+        if (record && record.stage && record.stage.classList.contains('is-zoomed')) {
+          e.preventDefault();
+          const factor = scrollFactor();
+          record.stage.scrollLeft += e.deltaX * factor;
+          record.stage.scrollTop += e.deltaY * factor;
+          return;
+        }
+
+        // Case B: In normal unzoomed reading, two-finger horizontal swipe/sliding turns the page
+        const dX = e.deltaX;
+        const dY = e.deltaY;
+        if (Math.abs(dX) > Math.abs(dY) && Math.abs(dX) > 4) {
+          e.preventDefault();
+          horizontalAccum += dX;
+          clearTimeout(horizontalFlipTimer);
+          horizontalFlipTimer = setTimeout(() => {
+            horizontalAccum = 0;
+          }, 180);
+
+          const SWIPE_THRESHOLD = 50;
+          if (Math.abs(horizontalAccum) >= SWIPE_THRESHOLD) {
+            if (horizontalAccum > 0) {
+              pane.next();
+            } else {
+              pane.prev();
+            }
+            horizontalAccum = 0;
+          }
+          return;
+        }
         return;
       }
       e.preventDefault();
@@ -1706,11 +1753,117 @@
 
   pageInput.addEventListener('change', () => goToPageNumber(pageInput.value));
   pageInput.addEventListener('focus', () => pageInput.select());
-  scrub.addEventListener('input', () => {
-    if (!activePane()) return;
-    pageInput.value = scrub.value;
+  // ----------------------- filmstrip / scrub preview -----------------------
+  const scrubPreview = $('readerScrubPreview');
+  const scrubCanvas = $('scrubPreviewCanvas');
+  const scrubPageEl = $('scrubPreviewPage');
+  const scrubTotalEl = $('scrubPreviewTotal');
+  const scrubShimmer = $('scrubPreviewShimmer');
+  const scrubThumbCache = new Map();
+  let scrubRenderToken = 0;
+  let scrubInertiaTimer = null;
+
+  function updateScrubPreview(clientX) {
+    const pane = activePane();
+    if (!pane || !pane.total || !scrubPreview || !scrub) return;
+
+    const scrubRect = scrub.getBoundingClientRect();
+    if (scrubRect.width <= 0) return;
+    const clampedX = Math.max(scrubRect.left, Math.min(clientX, scrubRect.right));
+    const frac = (clampedX - scrubRect.left) / scrubRect.width;
+    const targetPage = Math.max(1, Math.min(pane.total, Math.round(frac * (pane.total - 1)) + 1));
+
+    // Align preview horizontally with cursor, constrained within viewport
+    const halfWidth = 70;
+    const popX = Math.max(halfWidth + 12, Math.min(window.innerWidth - halfWidth - 12, clampedX));
+    scrubPreview.style.left = `${popX}px`;
+    scrubPreview.hidden = false;
+    scrubPreview.classList.add('is-active');
+
+    if (scrubPageEl) scrubPageEl.textContent = `Page ${targetPage}`;
+    if (scrubTotalEl) scrubTotalEl.textContent = `/ ${pane.total}`;
+
+    renderScrubThumbnail(targetPage, pane);
+    return targetPage;
+  }
+
+  async function renderScrubThumbnail(pageNumber, pane) {
+    if (!scrubCanvas || !pane || !pane.pdf) return;
+    const token = ++scrubRenderToken;
+
+    if (scrubThumbCache.has(pageNumber)) {
+      const cached = scrubThumbCache.get(pageNumber);
+      scrubCanvas.width = cached.width;
+      scrubCanvas.height = cached.height;
+      const ctx = scrubCanvas.getContext('2d');
+      ctx.drawImage(cached, 0, 0);
+      if (scrubShimmer) scrubShimmer.hidden = true;
+      return;
+    }
+
+    if (scrubShimmer) scrubShimmer.hidden = false;
+    try {
+      const page = await pane.pdf.getPage(pageNumber);
+      if (token !== scrubRenderToken) return;
+      const baseVp = page.getViewport({ scale: 1 });
+      const targetW = 120;
+      const scale = targetW / baseVp.width;
+      const vp = page.getViewport({ scale });
+
+      const offscreen = document.createElement('canvas');
+      offscreen.width = Math.max(1, Math.floor(vp.width));
+      offscreen.height = Math.max(1, Math.floor(vp.height));
+      const ctx = offscreen.getContext('2d', { alpha: false });
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+      if (token !== scrubRenderToken) return;
+      scrubThumbCache.set(pageNumber, offscreen);
+
+      scrubCanvas.width = offscreen.width;
+      scrubCanvas.height = offscreen.height;
+      const mainCtx = scrubCanvas.getContext('2d');
+      mainCtx.drawImage(offscreen, 0, 0);
+      if (scrubShimmer) scrubShimmer.hidden = true;
+    } catch (_) {
+      // Keep previous canvas on render error
+    }
+  }
+
+  function hideScrubPreview() {
+    if (!scrubPreview) return;
+    scrubPreview.classList.remove('is-active');
+    setTimeout(() => {
+      if (!scrubPreview.classList.contains('is-active')) {
+        scrubPreview.hidden = true;
+      }
+    }, 180);
+  }
+
+  scrub.addEventListener('pointermove', (e) => {
+    updateScrubPreview(e.clientX);
   });
-  scrub.addEventListener('change', () => goToPageNumber(scrub.value));
+  scrub.addEventListener('pointerleave', () => {
+    hideScrubPreview();
+  });
+  scrub.addEventListener('input', () => {
+    const pane = activePane();
+    if (!pane) return;
+    pageInput.value = scrub.value;
+    const scrubRect = scrub.getBoundingClientRect();
+    const frac = Number(scrub.max) > 1 ? (Number(scrub.value) - 1) / (Number(scrub.max) - 1) : 0;
+    const clientX = scrubRect.left + frac * scrubRect.width;
+    updateScrubPreview(clientX);
+
+    // Inertial scrolling update
+    clearTimeout(scrubInertiaTimer);
+    scrubInertiaTimer = setTimeout(() => {
+      goToPageNumber(scrub.value);
+    }, 90);
+  });
+  scrub.addEventListener('change', () => {
+    hideScrubPreview();
+    goToPageNumber(scrub.value);
+  });
 
   const displayPop = $('readerDisplayPop');
   $('readerDisplayBtn').addEventListener('click', (e) => {

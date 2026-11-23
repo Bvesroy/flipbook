@@ -675,10 +675,52 @@
   }
 
   async function openBook(book) {
-    const ok = await window.Reader.openBook(book.id);
+    if (!book) return;
+    // 3D Shared-Axis Book Opening Choreography
+    const bookId = book.id != null ? book.id : book;
+    const coverEl = document.querySelector(`.book[data-id="${bookId}"] .book__cover`) ||
+                    document.querySelector(`[data-book-id="${bookId}"] .book__cover`) ||
+                    document.querySelector(`.book .book__cover`);
+    const prefersReduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (coverEl && !prefersReduced) {
+      try {
+        const rect = coverEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const proxy = document.createElement('div');
+          proxy.className = 'book-opening-proxy';
+          proxy.style.left = `${rect.left}px`;
+          proxy.style.top = `${rect.top}px`;
+          proxy.style.width = `${rect.width}px`;
+          proxy.style.height = `${rect.height}px`;
+
+          const img = coverEl.querySelector('img');
+          if (img && img.src) {
+            const proxyImg = document.createElement('img');
+            proxyImg.src = img.src;
+            proxyImg.style.width = '100%';
+            proxyImg.style.height = '100%';
+            proxyImg.style.objectFit = 'contain';
+            proxy.appendChild(proxyImg);
+          }
+          document.body.appendChild(proxy);
+          setTimeout(() => proxy.remove(), 400);
+        }
+      } catch (_) {}
+    }
+
+    const readerEl = $('reader');
+    if (readerEl && !prefersReduced) {
+      readerEl.classList.add('reader-entering');
+      setTimeout(() => readerEl.classList.remove('reader-entering'), 400);
+    }
+
+    const ok = await window.Reader.openBook(bookId);
     if (ok) {
-      $('reader').classList.remove('annotate');
-      $('anToolbar').hidden = true;
+      if (readerEl) {
+        readerEl.classList.remove('annotate');
+        $('anToolbar').hidden = true;
+      }
     }
   }
 

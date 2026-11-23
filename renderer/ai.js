@@ -373,7 +373,15 @@
     const thinking = node.querySelector('.ai-msg__thinking');
     if (thinking) thinking.remove();
     text.textContent = state.liveText;
+    text.classList.add('ai-text--shimmer');
     box.scrollTop = box.scrollHeight;
+  }
+
+  function finalizeLiveText() {
+    const box = feed();
+    if (!box) return;
+    const text = box.querySelector('.ai-msg:last-child .ai-msg__text');
+    if (text) text.classList.remove('ai-text--shimmer');
   }
 
   // ------------------------------------------------------------------ state --
@@ -425,6 +433,8 @@
     state.open = true;
     panel().hidden = false;
     document.body.classList.add('ai-open');
+    const readerEl = $('reader');
+    if (readerEl) readerEl.classList.add('has-drawer-open');
     if (window.AIText) window.AIText.setEnabled(true);
     state.bookId = window.Reader && window.Reader.isOpen() ? window.Reader.bookId : null;
     state.book = window.Reader && window.Reader.isOpen() ? window.Reader.book : null;
@@ -440,6 +450,8 @@
     state.open = false;
     panel().hidden = true;
     document.body.classList.remove('ai-open');
+    const readerEl = $('reader');
+    if (readerEl) readerEl.classList.remove('has-drawer-open');
     if (window.AIText) window.AIText.setEnabled(false);
     if (state.streaming) await stop();
     clearHighlights();
@@ -622,6 +634,7 @@
       return;
     }
     if (event.type === 'done') {
+      finalizeLiveText();
       if (state.liveMessage) {
         state.liveMessage.streaming = false;
         state.liveMessage.text = event.text || state.liveText;

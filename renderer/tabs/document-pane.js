@@ -359,7 +359,7 @@
       // `maxShadowOpacity: 0.7` is the shadow strength the soft-page renderer
       // was tuned against. Single mode is the one page layout, so it is the one
       // mode that asks for portrait.
-      this.flip = new St.PageFlip(this.el, {
+      const baseOpts = {
         width: Math.max(200, this.pageW),
         height: Math.max(200, this.pageH),
         size: 'stretch',
@@ -378,7 +378,11 @@
         maxWidth: Math.max(2000, this.pageW * 4),
         minHeight: 120,
         maxHeight: Math.max(2000, this.pageH * 4)
-      });
+      };
+      const flipOpts = (window.FlipbookSettings && window.FlipbookSettings.getPageFlipOptions)
+        ? { ...baseOpts, ...window.FlipbookSettings.getPageFlipOptions(this.pageW, this.pageH, startIndex) }
+        : baseOpts;
+      this.flip = new St.PageFlip(this.el, flipOpts);
       this.flip.loadFromHTML(this.pageEls);
       return this.flip;
     }
@@ -457,7 +461,17 @@
         this.syncNearby();
         if (this.hooks.onFlip) this.hooks.onFlip(this.page);
       });
-      this.flip.on('changeState', () => {
+      this.flip.on('changeState', (e) => {
+        const state = e && e.data != null ? e.data : (this.flip && this.flip.getState ? this.flip.getState() : '');
+        if (state === 'flipping' || state === 'user_fold' || state === 'fold_corner') {
+          this.el.classList.add('is-page-flipping');
+          this.el.style.setProperty('--flip-shadow-intensity', '0.52');
+          this.el.style.setProperty('--flip-curl-radius', '6px');
+        } else {
+          this.el.classList.remove('is-page-flipping');
+          this.el.style.setProperty('--flip-shadow-intensity', '0.35');
+          this.el.style.setProperty('--flip-curl-radius', '2px');
+        }
         this.syncNearby();
         if (this.hooks.onState) this.hooks.onState(this.page);
       });
@@ -645,6 +659,28 @@
 
     // ------------------------------ navigation -----------------------------
 
+    async slidePageTo(targetZeroBased, direction = null) {
+      if (!this.flip) return;
+      const idx = Math.max(0, Math.min(Math.round(targetZeroBased), this.total - 1));
+      const current = this.flip.getCurrentPageIndex ? this.flip.getCurrentPageIndex() : 0;
+      if (idx === current) return this.page;
+
+      const dir = direction != null ? direction : (idx < current ? -1 : 1);
+      const stage = this.el;
+      const outClass = dir > 0 ? 'reader-slide-out-left' : 'reader-slide-out-right';
+      const inClass = dir > 0 ? 'reader-slide-in-right' : 'reader-slide-in-left';
+
+      stage.classList.add(outClass);
+      setTimeout(() => stage.classList.remove(outClass), 200);
+
+      const result = await this.goToPage(idx);
+
+      stage.classList.add(inClass);
+      setTimeout(() => stage.classList.remove(inClass), 200);
+
+      return result;
+    }
+
     async goToPage(zeroBased) {
       if (!this.flip) return;
       const idx = Math.max(0, Math.min(Math.round(zeroBased), this.total - 1));
@@ -664,10 +700,6 @@
         if (rightIdx < this.total) renders.push(this.renderPageAtIndex(rightIdx, this.renderedScale));
         await Promise.all(renders);
       }
-      // flipToPage animates a single sheet, which is right for a neighbouring
-      // page and wrong for the fortieth: a page-number jump is an instruction to
-      // *be* there. turnToPage places the spread directly, and the page change
-      // is reported to the chrome by the caller.
       if (typeof this.flip.turnToPage === 'function') this.flip.turnToPage(idx);
       else if (typeof this.flip.flipToPage === 'function') this.flip.flipToPage(idx);
       else if (typeof this.flip.flip === 'function') this.flip.flip(idx);

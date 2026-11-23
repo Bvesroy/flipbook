@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb: flipbook-paper:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
 <title>Flipbook</title>
+<link rel="stylesheet" href="shelf.css">
+<link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="settings/settings.css">
 <link rel="stylesheet" href="app.css">
@@ -43,6 +45,8 @@
 <!-- knowledge evolution -->
 <link rel="stylesheet" href="knowledge/knowledge.css">
 <!-- /knowledge evolution -->
+<link rel="stylesheet" href="panelui-components.css">
+<link rel="stylesheet" href="leon-vasari-effects.css">
 </head>
 <body>
 <!-- Host for the settings window. The shell builds its own markup inside this
@@ -375,6 +379,18 @@
   </header>
 
   <footer class="reader__chrome reader__chrome--bottom">
+    <div id="readerScrubPreview" class="scrub-preview" hidden>
+      <div class="scrub-preview__card">
+        <div class="scrub-preview__thumb">
+          <canvas id="scrubPreviewCanvas" width="120" height="160"></canvas>
+          <div class="scrub-preview__shimmer" id="scrubPreviewShimmer"></div>
+        </div>
+        <div class="scrub-preview__info">
+          <span class="scrub-preview__page" id="scrubPreviewPage">Page 1</span>
+          <span class="scrub-preview__total" id="scrubPreviewTotal">/ 0</span>
+        </div>
+      </div>
+    </div>
     <input type="range" class="reader__scrub" id="readerScrub" min="0" max="0" value="0" aria-label="Reading progress">
     <div class="reader__meta">
       <button class="btn btn--quiet btn--sm" id="readerPrev"><span data-icon="chevron-left"></span> Prev</button>
@@ -828,17 +844,28 @@
 <script src="offline.js"></script>
 <script src="inspector.js"></script>
 <script src="finder.js"></script>
-<script src="settings.js"></script>
-<!-- Settings surface: palette, controls, consumers (the bridge from a stored
-     value to real behaviour), panels (profiles, history, backup, diagnostics,
-     About) and the shell that lays them out. `settings/entry.js` republishes
-     window.Settings so every existing caller lands in this window. -->
-<script src="appearance.js"></script>
-<script src="settings/controls.js"></script>
-<script src="settings/consumers.js"></script>
+<script src="settings/core/definitions/core.js"></script>
+<script src="settings/core/definitions/advanced.js"></script>
+<script src="settings/core/definitions/system.js"></script>
+<script src="settings/core/registry.js"></script>
+<script src="settings/core/persistence.js"></script>
+<script src="settings/core/history.js"></script>
+<script src="settings/core/profiles.js"></script>
+<script src="settings/core/store.js"></script>
+<script src="settings/core/transfer.js"></script>
+<script src="settings/appearance.js"></script>
+<script src="settings/search.js"></script>
+<script src="settings/preview.js"></script>
+<script src="settings/profiles-ui.js"></script>
+<script src="settings/history-ui.js"></script>
+<script src="settings/transfer-ui.js"></script>
+<script src="settings/diagnostics.js"></script>
+<script src="settings/shortcuts-ui.js"></script>
 <script src="settings/panels.js"></script>
-<script src="settings/shell.js"></script>
-<script src="settings/entry.js"></script>
+<script src="settings/ui.js"></script>
+<script src="settings/app-integration.js"></script>
+<script src="settings/index.js"></script>
+<script src="panelui.js"></script>
 <script src="compare-core.js"></script>
 <script src="pane.js"></script>
 <script src="text-layer.js"></script>
@@ -893,6 +920,8 @@
 <script src="paper-customize.js"></script>
 <script src="organization.js"></script>
 <script src="ai-organize.js"></script>
+<script src="shelf.js"></script>
+<script src="archive.js"></script>
 <script src="archives.js"></script>
 <script src="intelligence/charts.js"></script>
 <script src="intelligence/dashboard.js"></script>
@@ -920,6 +949,8 @@
 <script src="explorer/interactions.js"></script>
 <script src="explorer/shell.js"></script>
 <script src="explorer/entry.js"></script>
+<script src="panelui.js"></script>
+<script src="leon-vasari-effects.js"></script>
 <script src="app.js"></script>
 <!-- AGENT 2: nav index (runs after app.js so Library/Settings/Reader are defined) -->
 <script src="nav/index.js"></script>
