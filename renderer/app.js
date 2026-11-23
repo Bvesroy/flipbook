@@ -51,6 +51,12 @@
         Store.set({ books });
         return;
       }
+      if (s.view === 'to-read' || s.view === 'toRead' || s.view === 'finished') {
+        const mark = s.view === 'toRead' ? 'to-read' : s.view;
+        const books = await window.flipbook.libraryShelf(mark, { sort: s.sort, order: s.sortOrder });
+        Store.set({ books });
+        return;
+      }
       if (s.view === 'collection') {
         const books = await window.flipbook.collectionBooks(s.collectionId, { sort: s.sort, order: s.sortOrder });
         Store.set({ books });

@@ -389,7 +389,14 @@
         label: 'Show all books',
         onClick: () => showShelf('all')
       });
-      sec.appendChild(renderBookCollection(list));
+      if (layout === 'shelf' && window.Shelf) {
+        const shelfStage = document.createElement('div');
+        shelfStage.className = 'home__shelf-stage';
+        window.Shelf.render(shelfStage, list);
+        sec.appendChild(shelfStage);
+      } else {
+        sec.appendChild(renderBookCollection(list));
+      }
       wrap.appendChild(sec);
       return wrap;
     }
@@ -1090,6 +1097,12 @@
     } else if (s.view === 'favorites') {
       title = 'Favorites';
       subtitle = s.books.length ? plural(s.books.length, 'book') : '';
+    } else if (s.view === 'to-read' || s.view === 'toRead') {
+      title = 'To Read';
+      subtitle = s.books.length ? plural(s.books.length, 'book') : '';
+    } else if (s.view === 'finished') {
+      title = 'Finished';
+      subtitle = s.books.length ? plural(s.books.length, 'book') : '';
     } else if (s.view === 'collection') {
       const col = s.collections.find((c) => c.id === s.collectionId);
       title = col ? col.name : 'Collection';
@@ -1219,6 +1232,13 @@
       if (page.classList.contains('home--archive') && window.Archive) {
         if (window.Thumbnails) window.Thumbnails.beginView();
         window.Archive.mount(page.querySelector('.archive'));
+      } else {
+        const stage = page.querySelector('.home__shelf-stage');
+        if (stage && window.Shelf) {
+          if (window.Thumbnails) window.Thumbnails.beginView();
+          const list = window.Shelves ? window.Shelves.booksFor(s.shelf || 'all', s.home) : [];
+          window.Shelf.render(stage, list);
+        }
       }
     } else if (s.view === 'research') {
       // The research surfaces repaint themselves: they own their own scroll

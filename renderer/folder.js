@@ -473,6 +473,21 @@
     const folders = sortFolderItems(rawFolders, sortKey === 'format' ? 'name' : sortKey, sortOrder);
     const files = sortFolderItems(rawFiles, sortKey, sortOrder);
 
+    if (layout === 'shelf' && window.Shelf && files.length > 0) {
+      if (folders.length > 0) {
+        const fgrid = document.createElement('div');
+        fgrid.className = 'foldergrid' + (layout === 'compact' ? ' foldergrid--compact' : '');
+        for (const f of folders) {
+          fgrid.appendChild(folderCard(f, () => handlers.onOpenFolder(f)));
+        }
+        wrap.appendChild(fgrid);
+      }
+      const container = document.createElement('div');
+      container.className = 'folder-shelf-container';
+      wrap.appendChild(container);
+      return wrap;
+    }
+
     if (layout === 'list' || layout === 'detail') {
       const list = document.createElement('div');
       list.className = 'filelist';
@@ -828,19 +843,31 @@
     // later Library.render() would show the previous folder's name for a beat.
     if (window.Library.syncNavBar) window.Library.syncNavBar();
     if (window.Library.updateChrome) window.Library.updateChrome();
-    content.replaceChildren(
-      render(s.folderListing, {
-        onOpenFolder: (item) => openChild(item),
-        onOpenFile: (item) => openFile(item),
-        onJump: (depth) => jumpToTrailDepth(depth),
-        onRetry: () => retry(),
-        onRelocate: () => relocate(),
-        onReveal: () => {
-          if (s.folderId != null) window.flipbook.folders.revealInFinder(s.folderId);
-        },
-        onImport: () => window.Library.importBooks()
-      })
-    );
+    const rendered = render(s.folderListing, {
+      onOpenFolder: (item) => openChild(item),
+      onOpenFile: (item) => openFile(item),
+      onJump: (depth) => jumpToTrailDepth(depth),
+      onRetry: () => retry(),
+      onRelocate: () => relocate(),
+      onReveal: () => {
+        if (s.folderId != null) window.flipbook.folders.revealInFinder(s.folderId);
+      },
+      onImport: () => window.Library.importBooks()
+    });
+    content.replaceChildren(rendered);
+    const shelfStage = rendered.querySelector('.folder-shelf-container');
+    if (shelfStage && window.Shelf) {
+      const rawFiles = (s.folderListing.files || []).filter((f) => f.readable || (f.name && f.name.toLowerCase().endsWith('.pdf')));
+      const shelfBooks = rawFiles.map((f, i) => ({
+        id: f.id || ('file-' + i),
+        title: f.title || f.name,
+        author: f.author || '',
+        path: f.path,
+        page_count: f.page_count || f.pageCount,
+        format: f.format || (f.ext ? f.ext.replace('.', '') : 'pdf')
+      }));
+      window.Shelf.render(shelfStage, shelfBooks);
+    }
   }
 
   /**
