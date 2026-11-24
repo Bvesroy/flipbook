@@ -91,6 +91,7 @@ async function createBackup({
   offlineDir,
   journalsDir = null,
   paper = null,
+  learn = null,
   outputPath,
   options = {},
   onProgress = () => {},
@@ -126,6 +127,7 @@ async function createBackup({
     includeNotes: options.includeNotes !== false,
     includeAnnotations: options.includeAnnotations !== false,
     includePapers: options.includePapers !== false,
+    includeLearn: options.includeLearn !== false,
     preferences: options.preferences || {}
   };
 
@@ -482,6 +484,27 @@ async function createBackup({
   zip.addFile('data/library.json', libraryBuf);
   checksums['data/library.json'] = computeBufferSha256(libraryBuf);
 
+  // Learn payload. The bundle is the same versioned shape the standalone
+  // export writes; only the book keys change, from content keys to this
+  // archive's stable ids, so a restore can remap them to the new rows.
+  let learnCounts = { categories: 0, folders: 0, courses: 0, courseBooks: 0 };
+  if (learn && opts.includeLearn) {
+    try {
+      const bundle = learn.exportForBackup(bookStableIdMap, 'all');
+      const learnBuf = Buffer.from(JSON.stringify(bundle, null, 2), 'utf8');
+      zip.addFile('data/learn.json', learnBuf);
+      checksums['data/learn.json'] = computeBufferSha256(learnBuf);
+      learnCounts = {
+        categories: (bundle.data.categories || []).length,
+        folders: (bundle.data.folders || []).length,
+        courses: (bundle.data.courses || []).length,
+        courseBooks: (bundle.data.courses || []).reduce((n, c) => n + (c.books || []).length, 0)
+      };
+    } catch (err) {
+      warnings.push('Learn data could not be packaged: ' + err.message);
+    }
+  }
+
   // Preferences payload
   const preferencesPayload = opts.includePreferences ? (opts.preferences || {}) : {};
   const prefBuf = Buffer.from(JSON.stringify(preferencesPayload, null, 2), 'utf8');
@@ -516,7 +539,11 @@ async function createBackup({
       annotations: exportedAnnotations.length,
       readingHistory: exportedHistory.length,
       papers: paperCounts.entries,
-      paperFiles: paperCounts.files
+      paperFiles: paperCounts.files,
+      learnCategories: learnCounts.categories,
+      learnFolders: learnCounts.folders,
+      learnCourses: learnCounts.courses,
+      learnCourseBooks: learnCounts.courseBooks
     },
     files: manifestFiles,
     journals: journalEntries.length,
@@ -674,6 +701,7 @@ async function restoreBackup({
   offlineDir,
   journalsDir = null,
   paper = null,
+  learn = null,
   archivePath,
   options = {},
   onProgress = () => {},
@@ -1107,11 +1135,30 @@ async function restoreBackup({
       }
     }
 
+    // 15. Restore Learn data. The bundle references books by this archive's
+    // stable ids; every one of them is now mapped to the row it became. A book
+    // that could not be restored is reported by the Learn importer, which skips
+    // the membership row rather than attaching it to the wrong book.
+    let learnReport = null;
+    const learnEntry = zip.getEntry('data/learn.json');
+    if (learn && learnEntry) {
+      try {
+        const bundle = JSON.parse(learnEntry.getData().toString('utf8'));
+        learnReport = learn.importFromBackup(bundle, {
+          resolveBookKey: (stableId) => bookIdMap.get(stableId) || null,
+          mode: conflictStrategy === 'replace' ? 'replace' : 'merge'
+        });
+      } catch (err) {
+        warnings.push('Learn data could not be restored: ' + err.message);
+      }
+    }
+
     onProgress({ phase: 'complete', percent: 100, currentItem: 'Restore completed successfully.' });
 
     return {
       ok: true,
       restored: { ...restoredCounts, journals: restoredJournals, journalsSkipped: skippedJournals },
+      learn: learnReport,
       preferences: restorePreferences ? preferencesData : null,
       warnings,
       safetyBackupPath

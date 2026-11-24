@@ -1226,6 +1226,70 @@ contextBridge.exposeInMainWorld('flipbook', {
     }
   },
 
+  // --- Learn: courses, learning folders and their progress ---
+  // References library books by id. `openBook` is deliberately absent: the
+  // renderer opens a course book through the existing Reader/tab path, so the
+  // PDF reader and its page-turn engine are never duplicated.
+  learn: {
+    dashboard: () => ipcRenderer.invoke('learn:dashboard'),
+    categories: {
+      list: () => ipcRenderer.invoke('learn:categories:list'),
+      create: (input) => ipcRenderer.invoke('learn:categories:create', input || {}),
+      update: (id, patch) => ipcRenderer.invoke('learn:categories:update', id, patch || {}),
+      remove: (id) => ipcRenderer.invoke('learn:categories:delete', id),
+      reorder: (ids) => ipcRenderer.invoke('learn:categories:reorder', ids || []),
+      books: (id) => ipcRenderer.invoke('learn:categories:books', id),
+      addBooks: (id, bookIds) => ipcRenderer.invoke('learn:categories:addBooks', id, bookIds || []),
+      removeBook: (id, bookId) => ipcRenderer.invoke('learn:categories:removeBook', id, bookId)
+    },
+    folders: {
+      list: () => ipcRenderer.invoke('learn:folders:list'),
+      get: (id) => ipcRenderer.invoke('learn:folders:get', id),
+      create: (input) => ipcRenderer.invoke('learn:folders:create', input || {}),
+      update: (id, patch) => ipcRenderer.invoke('learn:folders:update', id, patch || {}),
+      remove: (id) => ipcRenderer.invoke('learn:folders:delete', id),
+      reorder: (ids, parentId) => ipcRenderer.invoke('learn:folders:reorder', ids || [], parentId),
+      books: (id, opts) => ipcRenderer.invoke('learn:folders:books', id, opts || {}),
+      addBooks: (id, bookIds) => ipcRenderer.invoke('learn:folders:addBooks', id, bookIds || []),
+      removeBook: (id, bookId) => ipcRenderer.invoke('learn:folders:removeBook', id, bookId),
+      moveBook: (bookId, fromId, toId) => ipcRenderer.invoke('learn:folders:moveBook', bookId, fromId, toId),
+      reorderBooks: (id, ids) => ipcRenderer.invoke('learn:folders:reorderBooks', id, ids || [])
+    },
+    courses: {
+      list: () => ipcRenderer.invoke('learn:courses:list'),
+      get: (id) => ipcRenderer.invoke('learn:courses:get', id),
+      create: (input) => ipcRenderer.invoke('learn:courses:create', input || {}),
+      update: (id, patch) => ipcRenderer.invoke('learn:courses:update', id, patch || {}),
+      remove: (id) => ipcRenderer.invoke('learn:courses:delete', id),
+      reorder: (ids) => ipcRenderer.invoke('learn:courses:reorder', ids || []),
+      addBooks: (id, bookIds, options) => ipcRenderer.invoke('learn:courses:addBooks', id, bookIds || [], options || {}),
+      removeBook: (id, bookId) => ipcRenderer.invoke('learn:courses:removeBook', id, bookId),
+      setSection: (id, bookId, section) => ipcRenderer.invoke('learn:courses:setSection', id, bookId, section),
+      reorderBooks: (id, ids) => ipcRenderer.invoke('learn:courses:reorderBooks', id, ids || [])
+    },
+    progress: {
+      get: (scopeType, scopeId, bookId) => ipcRenderer.invoke('learn:progress:get', scopeType, scopeId, bookId),
+      summary: (scopeType, scopeId) => ipcRenderer.invoke('learn:progress:summary', scopeType, scopeId),
+      setBookCompleted: (scopeType, scopeId, bookId, completed) =>
+        ipcRenderer.invoke('learn:progress:setBookCompleted', scopeType, scopeId, bookId, completed !== false)
+    },
+    touch: (scopeType, scopeId) => ipcRenderer.invoke('learn:touch', scopeType, scopeId),
+    covers: {
+      pick: () => ipcRenderer.invoke('learn:covers:pick'),
+      dir: () => ipcRenderer.invoke('learn:coversDir')
+    },
+    exportData: (options) => ipcRenderer.invoke('learn:exportData', options || { scope: 'all' }),
+    exportFile: (options) => ipcRenderer.invoke('learn:exportFile', options || { scope: 'all' }),
+    importFile: (options) => ipcRenderer.invoke('learn:importFile', options || {}),
+    importData: (bundle, options) => ipcRenderer.invoke('learn:importData', bundle, options || {}),
+    validateData: (bundle) => ipcRenderer.invoke('learn:validateData', bundle),
+    onChanged: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('learn:changed', listener);
+      return () => ipcRenderer.removeListener('learn:changed', listener);
+    }
+  },
+
   // Research Librarian. Background classification, metadata, relationships and
   // recommendations. Every mutation is a review action on a proposal the main
   // process already holds; the renderer never submits a classification to be

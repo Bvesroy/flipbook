@@ -44,6 +44,9 @@ const { createStreamMetrics } = require('./remote-metrics');
 const { loadAnnotations, saveAnnotations, loadLayerState, saveLayerState, removeAnnotationFiles } = require('./annotations');
 const { loadHighlights, saveHighlights, exportHighlightsToPdf } = require('./highlights');
 const { createReadingService, registerReadingIpc } = require('./reading');
+// Learn: courses, learning folders and their progress. References library books
+// by id; never duplicates or deletes one.
+const { createLearnService, registerLearnIpc } = require('./learn');
 const { createJournalService, registerJournalIpc } = require('./journal');
 const { exportAnnotatedPdf, readCatalog: readHandwritingCatalog } = require('./export-pdf');
 const {
@@ -205,6 +208,15 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     app,
     powerMonitor,
     broadcast: broadcastReading
+  });
+
+  // Learn: categories, nested learning folders and ordered courses over the
+  // same books table. Its own schema is additive (main/learn/schema.js), so an
+  // existing library upgrades in place on first launch.
+  const learnService = createLearnService({
+    db: store.getDb(),
+    userData,
+    appVersion: app.getVersion()
   });
 
   // Journals: a document type the reader owns. Files, not rows, so a save
@@ -1811,6 +1823,10 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   ipcMain.handle('books:saveProgress', (e, id, page, sessionStartedAt) => {
     const ok = store.saveProgress(id, page);
     store.recordReading(id, page, sessionStartedAt || new Date().toISOString());
+    // The reader's own page save is the automatic tracking path for Learn: a
+    // book held by a course or folder moves its progress without the course
+    // screen having to be open, and a manual completion is never undone.
+    learnService.noteBookProgress(id, page);
     return ok;
   });
   ipcMain.handle('books:readingHistory', (e, id, limit) => store.listReadingHistory(id, limit || 100));
@@ -2560,6 +2576,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         offlineDir,
         journalsDir,
         paper: paperService,
+        learn: learnService,
         outputPath: targetPath,
         options,
         onProgress: (p) => {
@@ -2609,6 +2626,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         offlineDir,
         journalsDir,
         paper: paperService,
+        learn: learnService,
         archivePath,
         options,
         onProgress: (p) => {
@@ -3425,6 +3443,11 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   // shows reading analytics calls these channels instead of querying tables.
   registerReadingIpc({ ipcMain, reading: readingService.store, broadcast: broadcastReading });
 
+  // Learn: one namespace, `learn:*`, backed by the same database connection.
+  // Cover files live under userData/learn/covers so a course never depends on
+  // the image the user happened to pick from Downloads.
+  registerLearnIpc({ ipcMain, dialog, learn: learnService, broadcast });
+
   // Library Explorer: one indexing service, one query surface and one organize
   // service over the same `books` rows every other screen uses. The Trash
   // implementation is Electron's, so a deleted file is recoverable from Finder
@@ -3537,7 +3560,57 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     discoveryHub = null;
   }
 
-  return { store, booksDir, userData, closeAllStreams, thumbnailEngine, metrics, memoryBudget, scheduler: processScheduler, research, acquisition, publications, finder, ai: aiService, workspace: researchWorkspace, relationships, deepResearch, graph, intelligence, ingest, knowledge, explorer: explorerService, reading: readingService, journal: journalService, paper: paperService, discovery: discoveryHub };
+  // Agent access (MCP) needs the same services the window uses, so they are
+  // handed out here rather than rebuilt in main/mcp. `openTextDocument` is the
+  // reader's own opener — the MCP PDF tools therefore read exactly what the
+  // document pane reads, including the refusal to read a streamed cloud book.
+  return {
+    store,
+    booksDir,
+    userData,
+    closeAllStreams,
+    thumbnailEngine,
+    metrics,
+    memoryBudget,
+    scheduler: processScheduler,
+    research,
+    acquisition,
+    publications,
+    finder,
+    ai: aiService,
+    workspace: researchWorkspace,
+    relationships,
+    deepResearch,
+    graph,
+    intelligence,
+    ingest,
+    knowledge,
+    explorer: explorerService,
+    reading: readingService,
+    journal: journalService,
+    paper: paperService,
+    discovery: discoveryHub,
+    // Additional handles used only by the MCP surface. They are the live service
+    // objects, not copies: a tool call and an IPC call land on the same state.
+    learn: learnService,
+    text: textEngine,
+    settings: settingsService,
+    annotations: { loadAnnotations, saveAnnotations, loadLayerState, saveLayerState },
+    libraries: {
+      isCloud,
+      removeEntry,
+      deleteEntry,
+      capabilitiesFor,
+      describeState
+    },
+    openTextDocument,
+    trashItem: (target) => shell.trashItem(target),
+    onLibraryChanged: notifyLibraryChanged,
+    databasePath: path.join(userData, 'flipbook.db'),
+    version: app.getVersion(),
+    versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
+    packaged: app.isPackaged
+  };
 }
 
 module.exports = { registerIpc, walkPdfs, supportsScopedBookmarks };
