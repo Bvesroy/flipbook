@@ -1,0 +1,251 @@
+/* ============================================================================
+   Navigation motion + the Learn entry.
+
+   Constraints this file works under:
+   - every animated property is a transform or opacity (compositor-only);
+   - the active indicator is a single element moved with translate3d, so ten
+     highlight transitions cannot drift apart;
+   - `prefers-reduced-motion` falls back to an instant state change;
+   - nothing here touches the document/PDF pane, so St.PageFlip's click surface
+     and its turning animation are unaffected.
+   ========================================================================== */
+
+/* --------------------------------------------------------------- Learn row -- */
+
+.navitem--learn {
+  position: relative;
+  isolation: isolate;
+  margin: var(--space-1) 0;
+  background:
+    linear-gradient(100deg,
+      color-mix(in srgb, var(--accent) 16%, transparent),
+      color-mix(in srgb, var(--tint-4, var(--accent)) 8%, transparent) 62%,
+      transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 1px 0 color-mix(in srgb, #fff 6%, transparent) inset;
+  color: var(--accent-fg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-snug);
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+.navitem--learn::after {
+  /* one-shot sheen that only runs on hover, never in a loop */
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--accent) 22%, transparent) 50%, transparent 70%);
+  transform: translate3d(-110%, 0, 0);
+  transition: transform var(--duration-slow) var(--ease-out);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .navitem--learn:hover {
+    background:
+      linear-gradient(100deg,
+        color-mix(in srgb, var(--accent) 24%, transparent),
+        color-mix(in srgb, var(--tint-4, var(--accent)) 12%, transparent) 62%,
+        transparent);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+      0 0 18px -6px color-mix(in srgb, var(--accent) 48%, transparent);
+  }
+  .navitem--learn:hover::after {
+    transform: translate3d(110%, 0, 0);
+  }
+}
+
+.navitem--learn .navitem__icon {
+  color: var(--accent-fg);
+}
+
+.navitem--learn .navitem__icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.navitem--learn .navitem__label {
+  font-weight: var(--weight-semibold);
+}
+
+.navitem--learn.is-active {
+  background:
+    linear-gradient(100deg,
+      color-mix(in srgb, var(--accent) 34%, transparent),
+      color-mix(in srgb, var(--tint-4, var(--accent)) 18%, transparent) 70%,
+      transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 58%, transparent),
+    0 0 22px -8px color-mix(in srgb, var(--accent) 62%, transparent);
+  color: var(--accent-fg);
+}
+
+.navitem--learn.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: translate3d(0, -50%, 0);
+}
+
+.navitem--learn[aria-current='page'] .navitem__icon {
+  transform: translate3d(0, 0, 0) scale(1.04);
+}
+
+/* ------------------------------------------------------- movement indicator -- */
+
+#sidebarNav {
+  position: relative;
+}
+
+.nav-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2px;
+  /* A fixed plate, resized with scaleY: animating height would relayout the
+     sidebar on every navigation. */
+  height: 16px;
+  transform-origin: center;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.nav-rail.is-live {
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------ hover depth -- */
+
+.navitem {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --pointer-x: 50%;
+  --pointer-y: 50%;
+}
+
+.navitem__icon {
+  transform-style: preserve-3d;
+  transform: perspective(240px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transition: transform var(--duration-base) var(--ease-spring-smooth),
+    color var(--duration-instant) var(--ease-out);
+  will-change: transform;
+}
+
+.navitem.is-pointer .navitem__icon {
+  transform: perspective(240px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y)) translateZ(1.5px);
+}
+
+.navitem {
+  background-image: radial-gradient(
+    120px circle at var(--pointer-x) var(--pointer-y),
+    color-mix(in srgb, var(--fg-primary) 7%, transparent),
+    transparent 70%);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .navitem:hover {
+    background-image: radial-gradient(
+      120px circle at var(--pointer-x) var(--pointer-y),
+      color-mix(in srgb, var(--fg-primary) 9%, transparent),
+      transparent 70%);
+  }
+}
+
+.navitem--learn {
+  background-image:
+    radial-gradient(120px circle at var(--pointer-x) var(--pointer-y),
+      color-mix(in srgb, var(--accent) 16%, transparent),
+      transparent 70%),
+    linear-gradient(100deg,
+      color-mix(in srgb, var(--accent) 16%, transparent),
+      color-mix(in srgb, var(--tint-4, var(--accent)) 8%, transparent) 62%,
+      transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .navitem--learn:hover {
+    background-image:
+      radial-gradient(120px circle at var(--pointer-x) var(--pointer-y),
+        color-mix(in srgb, var(--accent) 22%, transparent),
+        transparent 70%),
+      linear-gradient(100deg,
+        color-mix(in srgb, var(--accent) 24%, transparent),
+        color-mix(in srgb, var(--tint-4, var(--accent)) 12%, transparent) 62%,
+        transparent);
+  }
+}
+
+/* ---------------------------------------------------------- sidebar states -- */
+
+/* Collapsed sidebar: the sheet narrows (nav.css owns the width), and the rows
+   lose their labels without a second layout pass. The easing is a drawer curve
+   so the shrink reads as one movement instead of a snap followed by a fade. */
+.sidebar.is-collapsing .navitem__label,
+.sidebar.is-collapsing .navitem__count {
+  opacity: 0;
+  transform: translate3d(-4px, 0, 0);
+}
+
+.navitem__label,
+.navitem__count {
+  transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-base) var(--ease-drawer);
+}
+
+/* ------------------------------------------------------------ page change -- */
+
+.content.is-entering > * {
+  animation-name: content-in;
+}
+
+.content[data-nav-dir='down'].is-entering > * {
+  animation-name: nav-sheet-down;
+}
+
+.content[data-nav-dir='up'].is-entering > * {
+  animation-name: nav-sheet-up;
+}
+
+@keyframes nav-sheet-down {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.995); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes nav-sheet-up {
+  from { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.995); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* ------------------------------------------------------------- reduce motion -- */
+
+@media (prefers-reduced-motion: reduce) {
+  .navitem,
+  .navitem__icon,
+  .navitem__label,
+  .navitem__count,
+  .navitem--learn::after,
+  .nav-rail {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+  .content[data-nav-dir].is-entering > * {
+    animation-name: content-in-reduced !important;
+  }
+  .navitem__icon {
+    transform: none !important;
+  }
+}
