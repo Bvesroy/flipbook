@@ -76,6 +76,13 @@
         // A folder renders its own view; there is no book list to load.
         return;
       }
+      if (s.view === 'learn') {
+        // Learn owns its dashboard, folder tree, course lists and category
+        // pages. It fetches exactly the surface the store names, so there is no
+        // library slice to load here; only the sidebar needs repainting.
+        renderSidebar();
+        return;
+      }
       if (s.view === 'research') {
         // The research surfaces own their fetching: each one knows what it asks
         // arXiv for, and the library list here would be unrelated to it. The
@@ -189,7 +196,7 @@
       return [...seen.values()];
     }
     if (s.view === 'archives' || s.view === 'finder') return window.FinderView && window.FinderView.state ? window.FinderView.state.books : [];
-    if (s.view === 'analytics' || s.view === 'explorer') return [];
+    if (s.view === 'analytics' || s.view === 'explorer' || s.view === 'learn') return [];
     return s.books || [];
   }
 
@@ -304,6 +311,8 @@
       // report the view renders, so the badge never disagrees with the page.
       archiveCount.textContent = s.archiveFolderCount ? String(s.archiveFolderCount) : '';
     }
+    // Movement indicator and hover depth follow the row that is now current.
+    if (window.NavMotion) window.NavMotion.sync();
   }
 
   // ------------------------------- folders --------------------------------

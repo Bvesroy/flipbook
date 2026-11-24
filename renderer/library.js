@@ -1148,6 +1148,12 @@
       title = titles[surface] || 'Research';
       subtitle = 'arXiv';
       if (surface === 'paper' && s.researchId) subtitle = `arXiv:${s.researchId}`;
+    } else if (s.view === 'learn') {
+      // The Learn surfaces name themselves inside the page, so the toolbar only
+      // has to say which kind of surface this is.
+      const surface = s.learnSurface || 'home';
+      title = surface === 'course' ? 'Course' : surface === 'folder' ? 'Learning Folder' : surface === 'category' ? 'Category' : 'Learn';
+      subtitle = 'Courses and folders over your library';
     } else if (s.view === 'folder') {
       const listing = s.folderListing;
       title = listing ? listing.name : 'Folder';
@@ -1181,7 +1187,7 @@
     const fwd = document.getElementById('navForward');
     if (!bar) return;
     const s = window.Store.state;
-    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder' || s.view === 'analytics' || s.view === 'explorer' || s.view === 'journal';
+    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder' || s.view === 'analytics' || s.view === 'explorer' || s.view === 'journal' || s.view === 'learn';
     bar.hidden = !show;
     if (!show) return;
     if (back) back.disabled = !window.Store.canGoBack();
@@ -1215,7 +1221,7 @@
     if (window.Shelf && window.Shelf.isActive()) {
       const dropped = s.layout !== 'shelf' || [
         'research', 'graph', 'discovery', 'publication', 'folder', 'archives',
-        'analytics', 'explorer', 'finder', 'journal'
+        'analytics', 'explorer', 'finder', 'journal', 'learn'
       ].indexOf(s.view) >= 0;
       if (dropped) window.Shelf.destroy();
     }
@@ -1299,6 +1305,19 @@
     } else if (s.view === 'finder') {
       // The finder owns its own panes, selection and batch state.
       window.FinderView.paint();
+      return;
+    } else if (s.view === 'learn') {
+      // Learn paints its own dashboard, folder tree and course pages, and owns
+      // its own scroll position. The library must not draw a book grid here.
+      if (window.LearnView) {
+        window.LearnView.paint(content);
+      } else {
+        content.replaceChildren(emptyState({
+          icon: 'graduation',
+          title: 'Learn is unavailable',
+          body: 'The Learn module did not load. Reopen the window and try again.'
+        }));
+      }
       return;
     } else if (s.view === 'journal') {
       // The journal shelf paints its own cards, and its covers are drawn with the

@@ -23,6 +23,13 @@
     researchCategory: null,   // archive/category the reader is browsing
     discoveryView: 'discover', // discover | explore | queue | topics | recent
     discoveryId: null,        // canonical key when a discovery detail is open
+    // Learn is one section with four surfaces. The surface and its id live in
+    // the store so back/forward, a restored session and the sidebar highlight
+    // all agree on which course or folder the reader is standing in.
+    learnSurface: 'home',     // home | folder | course | category
+    learnFolderId: null,
+    learnCourseId: null,
+    learnCategoryId: null,
     shelf: localStorage.getItem('flipbook.shelf') || 'all',
     authorName: null,
     layout: localStorage.getItem('flipbook.layout') || 'grid',
@@ -202,6 +209,10 @@
       researchCategory: state.researchCategory,
       discoveryView: state.discoveryView,
       discoveryId: state.discoveryId,
+      learnSurface: state.learnSurface,
+      learnFolderId: state.learnFolderId,
+      learnCourseId: state.learnCourseId,
+      learnCategoryId: state.learnCategoryId,
       authorName: state.authorName,
       query: state.query,
       searchFilters: Object.assign({}, state.searchFilters)
@@ -233,6 +244,10 @@
       researchCategory: opts.researchCategory ?? null,
       discoveryView: opts.discoveryView ?? 'discover',
       discoveryId: opts.discoveryId ?? null,
+      learnSurface: opts.learnSurface ?? 'home',
+      learnFolderId: opts.learnFolderId ?? null,
+      learnCourseId: opts.learnCourseId ?? null,
+      learnCategoryId: opts.learnCategoryId ?? null,
       authorName: opts.authorName ?? null,
       query: opts.query ?? '',
       selectionId: null,

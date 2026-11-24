@@ -76,7 +76,20 @@
     display: '<rect x="2.2" y="3.2" width="11.6" height="8" rx="1.2"/><path d="M6 13.4h4M8 11.2v2.2"/>',
     wave: '<path d="M2.4 8h1.2M5 5.2v5.6M7.4 3.4v9.2M9.8 5.8v4.4M12.4 7.2v1.6M14 8h-.4"/>',
     lock: '<rect x="3.6" y="7" width="8.8" height="6.2" rx="1.4"/><path d="M5.6 7V5.4a2.4 2.4 0 0 1 4.8 0V7"/>',
-    bookopen: '<path d="M8 4.2C6.6 3.2 4.8 3 2.8 3.2v9.2c2-.2 3.8 0 5.2 1 1.4-1 3.2-1.2 5.2-1V3.2C11.2 3 9.4 3.2 8 4.2Z"/><path d="M8 4.2v9.2"/>'
+    bookopen: '<path d="M8 4.2C6.6 3.2 4.8 3 2.8 3.2v9.2c2-.2 3.8 0 5.2 1 1.4-1 3.2-1.2 5.2-1V3.2C11.2 3 9.4 3.2 8 4.2Z"/><path d="M8 4.2v9.2"/>',
+    // Learn: the section glyph and the course/cover vocabulary.
+    graduation: '<path d="M1.8 6.2 8 3.2l6.2 3L8 9.2 1.8 6.2Z"/><path d="M4.4 7.6v3c0 .8 1.6 1.6 3.6 1.6s3.6-.8 3.6-1.6v-3"/><path d="M13.2 7v4"/>',
+    atom: '<circle cx="8" cy="8" r="1.4"/><ellipse cx="8" cy="8" rx="6.2" ry="2.6"/><ellipse cx="8" cy="8" rx="6.2" ry="2.6" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="6.2" ry="2.6" transform="rotate(120 8 8)"/>',
+    orbit: '<circle cx="8" cy="8" r="2.2"/><path d="M2.2 10.6c1.4 1.6 4.6 2 7.4.8 2.8-1.2 4.6-3.6 4.2-5.4"/><path d="M13.8 5.4c-1.4-1.6-4.6-2-7.4-.8C3.6 5.8 1.8 8.2 2.2 10"/>',
+    layers: '<path d="m8 2.2 6 3-6 3-6-3 6-3Z"/><path d="m2 8 6 3 6-3"/><path d="m2 11.2 6 3 6-3"/>',
+    grip: '<circle cx="6" cy="4" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="4" r=".9" fill="currentColor" stroke="none"/><circle cx="6" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="6" cy="12" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="12" r=".9" fill="currentColor" stroke="none"/>',
+    image: '<rect x="2.2" y="3" width="11.6" height="10" rx="1.4"/><circle cx="5.8" cy="6.4" r="1.2"/><path d="m2.6 11.4 3.4-3 2.6 2.2 2.4-2 2.6 2.4"/>',
+    upload: '<path d="M8 13.2V4.4"/><path d="m4.8 7.4 3.2-3 3.2 3"/><path d="M2.8 2.6h10.4"/>',
+    chart: '<path d="M2.6 13.2V2.8"/><path d="M2.6 13.2h10.8"/><path d="M5.4 10.6V7.8M8.2 10.6V4.6M11 10.6V6.4"/>',
+    cpu: '<rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.2"/><rect x="6.6" y="6.6" width="2.8" height="2.8" rx=".6"/><path d="M6.6 2.2v2.2M9.4 2.2v2.2M6.6 11.6v2.2M9.4 11.6v2.2M2.2 6.6h2.2M2.2 9.4h2.2M11.6 6.6h2.2M11.6 9.4h2.2"/>',
+    brain: '<path d="M7.4 3.2A2.4 2.4 0 0 0 3 4.4a2.2 2.2 0 0 0-1 3.8 2.4 2.4 0 0 0 1.4 4.2A2.2 2.2 0 0 0 7.4 13V3.2Z"/><path d="M8.6 3.2A2.4 2.4 0 0 1 13 4.4a2.2 2.2 0 0 1 1 3.8 2.4 2.4 0 0 1-1.4 4.2A2.2 2.2 0 0 1 8.6 13V3.2Z"/><path d="M4.8 6.2h2.2M4.8 9h2.2M9 6.2h2.2M9 9h2.2"/>',
+    math: '<path d="M12.4 3.2H3.6l4.2 4.8-4.2 4.8h8.8"/>',
+    rocket: '<path d="M8 2.2c2.2 1 3.4 3 3.4 5.2 0 1.4-.6 2.6-1.4 3.4H6c-.8-.8-1.4-2-1.4-3.4 0-2.2 1.2-4.2 3.4-5.2Z"/><circle cx="8" cy="6.4" r="1.2"/><path d="M6 11.4 4.6 13.8M10 11.4l1.4 2.4M8 12v2"/>'
   };
 
   const NS = 'http://www.w3.org/2000/svg';

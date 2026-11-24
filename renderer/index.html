@@ -46,6 +46,9 @@
 <link rel="stylesheet" href="knowledge/knowledge.css">
 <!-- /knowledge evolution -->
 <link rel="stylesheet" href="panelui-components.css">
+<link rel="stylesheet" href="learn/learn.css">
+<link rel="stylesheet" href="learn/learn-detail.css">
+<link rel="stylesheet" href="nav/nav-motion.css">
 <link rel="stylesheet" href="leon-vasari-effects.css">
 </head>
 <body>
@@ -85,6 +88,10 @@
         <button class="navitem" data-view="home">
           <span class="navitem__icon" data-icon="house"></span>
           <span class="navitem__label">Home</span>
+        </button>
+        <button class="navitem navitem--learn" data-view="learn" title="Learn: courses, folders and reading paths through your library">
+          <span class="navitem__icon" data-icon="graduation"></span>
+          <span class="navitem__label">Learn</span>
         </button>
         <button class="navitem" data-view="all">
           <span class="navitem__icon" data-icon="books"></span>
@@ -950,6 +957,14 @@
 <script src="explorer/shell.js"></script>
 <script src="explorer/entry.js"></script>
 <script src="panelui.js"></script>
+<!-- Learn: courses, folders and reading paths over the existing library -->
+<script src="learn/learn-core.js"></script>
+<script src="learn/learn-sortable.js"></script>
+<script src="learn/learn-dashboard.js"></script>
+<script src="learn/learn-folders.js"></script>
+<script src="learn/learn-courses.js"></script>
+<script src="learn/learn-view.js"></script>
+<script src="nav/nav-motion.js"></script>
 <script src="leon-vasari-effects.js"></script>
 <script src="app.js"></script>
 <!-- AGENT 2: nav index (runs after app.js so Library/Settings/Reader are defined) -->
