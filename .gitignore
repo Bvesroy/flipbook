@@ -38,3 +38,41 @@ build/swarm/
 .tmp.driveupload/
 .tmp.drivedownload/
 *.tmp.js
+
+# OS and editor noise
+Thumbs.db
+desktop.ini
+.Spotlight-V100
+.Trashes
+*.swp
+*.swo
+*~
+.idea/
+
+# Secrets and local configuration
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.json
+credentials.json
+
+
+# Node
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+coverage/
+.next/
+.nuxt/
+.svelte-kit/
+.turbo/
+.vercel/
+.netlify/
+build/
+out/
+*.tsbuildinfo
+
