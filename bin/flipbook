@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+#
+# bin/flipbook — the `flipbook` command.
+#
+# Picks the runtime the requested mode needs:
+#
+#   --local / FLIPBOOK_CLI_LOCAL=1  → the app's Electron binary as plain Node,
+#                                     because better-sqlite3 only loads there.
+#   everything else                 → ordinary `node`, because remote mode is
+#                                     pure HTTP with no native dependencies.
+#
+# Environment:
+#   FLIPBOOK_MCP_URL / FLIPBOOK_MCP_TOKEN   target a specific instance
+#   FLIPBOOK_USER_DATA                      library directory to discover
+#   FLIPBOOK_ELECTRON                       override the Electron binary
+#
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENTRY="$ROOT/tools/flipbook-cli.js"
+
+want_local=0
+if [ "${FLIPBOOK_CLI_LOCAL:-0}" = "1" ]; then
+  want_local=1
+fi
+for arg in "$@"; do
+  case "$arg" in
+    --local|--local=true) want_local=1 ;;
+  esac
+done
+
+find_electron() {
+  if [ -n "${FLIPBOOK_ELECTRON:-}" ] && [ -x "${FLIPBOOK_ELECTRON}" ]; then
+    printf '%s' "$FLIPBOOK_ELECTRON"
+    return 0
+  fi
+  for candidate in \
+    "$ROOT/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" \
+    "$ROOT/node_modules/electron/dist/electron" \
+    "$ROOT/node_modules/.bin/electron"
+  do
+    if [ -x "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [ "$want_local" = "1" ]; then
+  if ELECTRON_BIN="$(find_electron)"; then
+    exec env ELECTRON_RUN_AS_NODE=1 "$ELECTRON_BIN" "$ENTRY" "$@"
+  fi
+  echo "UNAVAILABLE  --local needs Electron's runtime, and none was found next to this install." >&2
+  echo "             Install dependencies (npm install) or drop --local to use a running app over HTTP." >&2
+  exit 7
+fi
+
+exec node "$ENTRY" "$@"

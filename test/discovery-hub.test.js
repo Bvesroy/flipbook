@@ -236,7 +236,7 @@ test('a books search where the mirror is unreachable is not cached, so a retry r
     annas: {
       async search() {
         calls += 1;
-        throw new Error("Anna's Archive could not be reached on any mirror (annas-archive.gd, annas-archive.gs, annas-archive.se).");
+        throw new Error("Anna's Archive could not be reached on any mirror (annas-archive.gd, annas-archive.gl, annas-archive.pk).");
       }
     }
   });
@@ -318,9 +318,11 @@ test('books and papers can be searched on their own', async () => {
 });
 
 test('normalisation keeps the raw record so a download can be exact', () => {
-  const paper = normalizePaper({ arxivId: '2401.1', title: 'T', pdfUrl: 'https://arxiv.org/pdf/2401.1' });
+  const paper = normalizePaper({ arxivId: '2401.1', title: 'T', pdfUrl: 'https://arxiv.org/pdf/2401.1', thumbnailUrl: 'https://upload.wikimedia.org/paper.jpg' });
   assert.strictEqual(paper.raw.arxivId, '2401.1');
   assert.strictEqual(paper.pdfUrl, 'https://arxiv.org/pdf/2401.1');
+  assert.strictEqual(paper.thumbnailUrl, 'https://upload.wikimedia.org/paper.jpg');
+  assert.strictEqual(normalizePaper({ title: 'No image', thumbnailUrl: 'http://example.com/paper.jpg' }).thumbnailUrl, null);
   const book = normalizeBook({ md5: 'F'.repeat(32), title: 'B', coverUrl: 'javascript:alert(1)' });
   assert.strictEqual(book.md5, 'f'.repeat(32));
   assert.strictEqual(book.coverUrl, null, 'a non-http cover must not become an img src');

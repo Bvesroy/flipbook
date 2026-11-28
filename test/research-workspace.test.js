@@ -69,14 +69,28 @@ test('search ranks titles and refuses to invent documents', () => {
 
 test('collections are many-to-many and never duplicate a file', () => {
   const { workspace, books } = fixture();
-  const papers = workspace.createCollection({ name: 'Transformers', color: 'violet', description: 'Reading list' });
+  const papers = workspace.createCollection({
+    name: 'Transformers',
+    color: 'violet',
+    icon: 'bookmark',
+    sourceType: 'google-drive',
+    sourceUrl: 'https://drive.google.com/file/d/example',
+    description: 'Reading list'
+  });
   const background = workspace.createCollection({ name: 'Background' });
+  assert.equal(papers.icon, 'bookmark');
+  assert.equal(papers.sourceType, 'google-drive');
+  assert.equal(papers.sourceUrl, 'https://drive.google.com/file/d/example');
   workspace.addCollectionItem(papers.id, { bookId: books.a });
   workspace.addCollectionItem(papers.id, { bookId: books.b, note: 'Baseline' });
   workspace.addCollectionItem(background.id, { bookId: books.a });
 
   assert.equal(workspace.listCollectionItems(papers.id).length, 2, 'one row per membership');
   assert.equal(workspace.listCollectionItems(background.id).length, 1);
+  assert.deepEqual(workspace.collectionBooks(papers.id, { sort: 'title', order: 'asc' }).map((book) => book.title), [
+    'Attention Is All You Need',
+    'BERT Pre-training'
+  ]);
   const list = workspace.listCollections();
   assert.equal(list.length, 2);
   assert.equal(list.find((c) => c.id === papers.id).itemCount, 2);
@@ -90,6 +104,25 @@ test('collections are many-to-many and never duplicate a file', () => {
   const membership = workspace.listCollectionItems(papers.id).find((i) => i.bookId === books.a);
   workspace.removeCollectionItem(membership.id);
   assert.equal(workspace.listCollectionItems(papers.id).length, 1);
+});
+
+test('legacy All Books collections migrate into durable multi-book collections', () => {
+  const store = createStore(':memory:');
+  const folderId = store.addFolder('Legacy reading list');
+  const bookId = store.addBook({
+    title: 'A book from the old collection',
+    path: '/lib/legacy.pdf',
+    folderId
+  });
+
+  ensureWorkspaceSchema(store.getDb());
+  const workspace = createWorkspaceStore({ db: store.getDb() });
+  const migrated = workspace.listCollections().find((collection) => collection.name === 'Legacy reading list');
+
+  assert.ok(migrated, 'the collection remains available after migration');
+  assert.deepEqual(workspace.listCollectionItems(migrated.id).map((item) => item.bookId), [bookId]);
+  assert.equal(store.getBook(bookId).folder_id, null, 'the obsolete single-collection link is cleared');
+  assert.equal(store.getFolder(folderId), undefined, 'the obsolete collection folder is removed');
 });
 
 test('an automatic relationship without explanation and evidence is refused', () => {

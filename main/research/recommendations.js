@@ -227,8 +227,18 @@ function createRecommendationEngine(options = {}) {
 
     // 12. Recent and not yet absorbed into the citation record. "Recent" alone
     //     is not a reason to show a paper: it must also be about this subject.
-    if (age !== null && age <= EMERGING_MAX_AGE && !relKind
-      && ((topic || 0) >= 0.28 || (sem || 0) >= 0.34)) push('emerging');
+    // A scored candidate needs topical evidence: recency alone is a calendar.
+    // An unscored candidate (a caller classifying declared metadata before any
+    // ranking pass) can still qualify on two declared facts - published after
+    // the anchor and real citation velocity - which are evidence, not guesswork.
+    const hasTopicEvidence = (topic || 0) >= 0.28 || (sem || 0) >= 0.34;
+    const sinceAnchor = anchorYear && year ? year - anchorYear : null;
+    const unscoredVelocity = topic == null && sem == null
+      && sinceAnchor !== null && sinceAnchor >= 1 && sinceAnchor <= 6
+      && Number(candidate.citationCount) >= 500;
+    if (!relKind && ((age !== null && age <= EMERGING_MAX_AGE && hasTopicEvidence) || unscoredVelocity)) {
+      push('emerging');
+    }
 
     // 13. Strong match fallback
     if (strongMatch) push('similar');
@@ -244,7 +254,10 @@ function createRecommendationEngine(options = {}) {
       push('related');
     }
 
-    return found.slice(0, 3);
+    // Keep four labels: a paper can legitimately be recent, emerging, highly
+    // cited and on-topic at once, and the caller uses the whole list to build
+    // cross-links between sections. The primary label stays `found[0]`.
+    return found.slice(0, 4);
   }
 
   /**
@@ -622,7 +635,45 @@ function createRecommendationEngine(options = {}) {
     return paper.relevance.score;
   }
 
-  return { discover, categoriesFor, searchParams, planFor, FOUNDATIONAL_MIN_GAP, EMERGING_MAX_AGE };
+  /**
+   * Bucket already-scored papers into the declared category sections.
+   *
+   * `discover` does this inline while it also owns fetching, deduplication and
+   * caching. Callers that already have scored candidates (a saved search, an
+   * import review, a verification pass) need the same grouping without another
+   * network round trip, so the bucketing rule lives here once. A paper lands in
+   * one primary section - the same one `discover` would choose - and sections
+   * with no papers are omitted rather than shown as empty promises.
+   */
+  function group(scored = [], anchor = {}, options = {}) {
+    const sortId = options.sortId || 'relevant';
+    const buckets = new Map(CATEGORIES.map((category) => [category.id, []]));
+    for (const paper of scored || []) {
+      if (!paper) continue;
+      const groupsForPaper = categoriesFor(paper, anchor, { sortId });
+      const primary = groupsForPaper[0] || 'similar';
+      if (buckets.has(primary)) buckets.get(primary).push(paper);
+    }
+    const sortValue = (paper) => {
+      const relevance = paper.relevance || null;
+      if (!relevance) return Number(paper.score) || 0;
+      return relevanceForSort(paper, sortId);
+    };
+    return CATEGORIES.map((definition) => {
+      const items = (buckets.get(definition.id) || []).slice().sort((a, b) => sortValue(b) - sortValue(a));
+      return {
+        id: definition.id,
+        label: definition.label,
+        hint: definition.hint,
+        order: definition.order,
+        count: items.length,
+        shown: Math.min(items.length, 20),
+        items: items.slice(0, 20)
+      };
+    }).filter((entry) => entry.count > 0);
+  }
+
+  return { discover, categoriesFor, group, searchParams, planFor, FOUNDATIONAL_MIN_GAP, EMERGING_MAX_AGE };
 }
 
 module.exports = { createRecommendationEngine, FOUNDATIONAL_MIN_GAP, EMERGING_MAX_AGE, NEWER_WINDOW_YEARS, TOPICAL_FLOOR };

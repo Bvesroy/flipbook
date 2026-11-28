@@ -21,7 +21,7 @@
     { id: 'appearance', title: 'Appearance', icon: 'sun', description: 'Theme, accent, scale, density, materials and motion for the whole application.', keywords: ['theme', 'dark', 'light', 'colour', 'color', 'font', 'density', 'blur', 'animation'] },
     { id: 'reader', title: 'PDF Reader', icon: 'bookopen', description: 'Paper, zoom, rendering and the reading surface itself.', keywords: ['pdf', 'zoom', 'sepia', 'paper', 'reader'] },
     { id: 'page-turn', title: 'Page Turns', icon: 'refresh', description: 'The feel of the page-turn engine: timing, shadow, swipe and click behaviour.', keywords: ['flip', 'animation', 'shadow', 'swipe', 'speed', 'turn'] },
-    { id: 'journal', title: 'Journal', icon: 'note', description: 'Notes and annotation defaults. This build has no journal surface; reader annotations are fully supported.', keywords: ['notes', 'sticky', 'annotation', 'writing', 'journal'] },
+    { id: 'journal', title: 'Journal', icon: 'note', description: 'Dedicated Journal window defaults, paper styles, formats and note-taking behaviour.', keywords: ['notes', 'sticky', 'annotation', 'writing', 'journal'] },
     { id: 'handwriting', title: 'Handwriting & Fonts', icon: 'pen', description: 'Ink, stroke smoothing and the typography used by Flipbook’s own interface.', keywords: ['ink', 'pen', 'stroke', 'font', 'typography', 'handwriting'] },
     { id: 'voice', title: 'Voice & Dictation', icon: 'speaker', description: 'Read pages aloud with macOS voices. Speech-to-text dictation is not part of this build.', keywords: ['speech', 'read aloud', 'tts', 'voice', 'dictation'] }
   ];
@@ -87,16 +87,57 @@
       control: 'switch', integration: 'app'
     },
     {
+      id: 'general.openJournalOnStartup', category: 'general', group: 'Startup', order: 65,
+      title: 'Open Journal window on startup', description: 'Launch the dedicated Journal window automatically alongside the library when Flipbook starts.',
+      keywords: ['journal', 'startup', 'launch', 'window'], type: 'boolean', default: false,
+      control: 'switch', integration: 'app'
+    },
+    {
       id: 'general.checkSpelling', category: 'general', group: 'Writing', order: 70,
       title: 'Check spelling as you type', description: 'Use the macOS spell checker in text fields and notes.',
       keywords: ['spelling', 'dictionary', 'writing'], type: 'boolean', default: true,
       control: 'switch', integration: 'system'
     },
     {
+      id: 'general.showWindowSwitcher', category: 'general', group: 'Window', order: 75,
+      title: 'Show window switcher button', description: 'Display the Journal / Library switcher button in the window toolbar.',
+      keywords: ['window', 'switcher', 'toolbar', 'journal', 'library'], type: 'boolean', default: true,
+      control: 'switch', integration: 'app', apply: 'apply-general'
+    },
+    {
       id: 'general.openAtLogin', category: 'general', group: 'System', order: 80,
       title: 'Open at login', description: 'Ask macOS to launch Flipbook when you sign in. macOS may still require your approval in System Settings.',
       keywords: ['login', 'startup', 'launch'], type: 'boolean', default: false,
       control: 'switch', integration: 'system'
+    },
+    {
+      id: 'general.journalDefaultPaper', category: 'general', group: 'Journal', order: 82,
+      title: 'Default journal paper', description: 'The paper style selected by default when creating a new journal.',
+      keywords: ['journal', 'paper', 'ruled', 'plain', 'dotted', 'grid'], type: 'enum', default: 'ruled',
+      options: [
+        { value: 'ruled', label: 'Ruled' },
+        { value: 'plain', label: 'Plain' },
+        { value: 'dotted', label: 'Dotted' },
+        { value: 'grid', label: 'Grid' },
+        { value: 'aged', label: 'Aged' },
+        { value: 'cream', label: 'Cream' },
+        { value: 'kraft', label: 'Kraft' },
+        { value: 'black', label: 'Black' }
+      ],
+      control: 'select', integration: 'app'
+    },
+    {
+      id: 'general.journalDefaultFormat', category: 'general', group: 'Journal', order: 84,
+      title: 'Default journal format', description: 'The page size used by default when creating a new journal.',
+      keywords: ['journal', 'format', 'size', 'a5', 'a4', 'letter'], type: 'enum', default: 'a5',
+      options: [
+        { value: 'a5', label: 'A5' },
+        { value: 'a4', label: 'A4' },
+        { value: 'letter', label: 'Letter' },
+        { value: 'square', label: 'Square' },
+        { value: 'wide', label: 'Wide' }
+      ],
+      control: 'select', integration: 'app'
     },
     {
       id: 'general.language', category: 'general', group: 'Language', order: 90,

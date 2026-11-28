@@ -245,25 +245,45 @@
     if (window.Appearance) window.Appearance.apply({});
   }
 
+  function applyGeneral() {
+    const showSwitcher = get('general.showWindowSwitcher', true);
+    if (document.body) {
+      document.body.classList.toggle('hide-window-switcher', !showSwitcher);
+    }
+  }
+
   const ACTIONS = {
     'apply-appearance': applyAppearance,
     'apply-accessibility': applyAccessibility,
     'reload-view': applyAppearance,
     'reload-reader': applyReader,
     'apply-library': () => { applyLibrary(); applyAppearance(); },
-    // These four are enforced where the work actually happens: the delete
+    // These are enforced where the work actually happens: the delete
     // confirmation is decided in the main process before the dialog opens, the
-    // history filter is applied by the service on write, and the diagnostics and
-    // About panels read their own values when they render. There is nothing left
-    // for the window to re-apply, and the rows still persist.
-    'apply-general': () => {},
+    // history filter is applied by the service on write, and the About panel
+    // reads the changelog depth when it renders. Nothing is left for the window
+    // to re-apply, and the rows still persist.
+    'apply-general': applyGeneral,
     'apply-privacy': () => {},
-    'apply-diagnostics': () => {},
+    'apply-diagnostics': applyDiagnostics,
     'apply-about': () => {},
     'apply-shortcuts': () => {},
     'apply-gestures': () => { applyGestures(); applyReader(); },
     'rebuild-flip': applyReader
   };
+
+  /**
+   * A sampling change applies to the timer that is already running, so the
+   * diagnostics panel starts measuring at the new interval instead of at the
+   * next launch.
+   */
+  function applyDiagnostics(id) {
+    if (id !== 'diagnostics.sampling.intervalSec') return;
+    const dashboard = window.FlipbookSettings
+      && window.FlipbookSettings.diagnostics
+      && window.FlipbookSettings.diagnostics.instance;
+    if (dashboard && typeof dashboard.restart === 'function') dashboard.restart();
+  }
 
   /** One setting changed: run the action its descriptor names. */
   function apply(id, value) {
@@ -277,6 +297,7 @@
 
   /** Everything at once, at boot and after a reset or profile switch. */
   function applyAll() {
+    applyGeneral();
     applyAppearance();
     applyReader();
     applyLibrary();

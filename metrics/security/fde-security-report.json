@@ -1,0 +1,17 @@
+{
+  "session_id": "fde-swarm-2026-11-26",
+  "scanner": "swarm security-auditor + FDE security smoke suite",
+  "blockers": 0,
+  "critical": 0,
+  "high": 0,
+  "medium": 2,
+  "low": 4,
+  "checks_passed": 27,
+  "findings": [
+    {"id": "FDE-SEC-01", "severity": "medium", "status": "documented", "title": "Connector metadata sanitizers are implemented but not yet invoked on the live federation path", "owner": "backend wiring"},
+    {"id": "FDE-SEC-02", "severity": "medium", "status": "documented", "title": "assertSafeUrl redirect-chain guard exists but import download URLs currently use the weaker scheme/host check", "owner": "security-hardener"},
+    {"id": "FDE-SEC-03", "severity": "low", "status": "mitigated", "title": "Telemetry free-text fields can carry query text; redaction sink active, tracer not yet wired"},
+    {"id": "FDE-SEC-04", "severity": "low", "status": "mitigated", "title": "Result-card cover URL regex allows data:image; images are non-executing in Chromium"},
+    {"id": "FDE-SEC-05", "severity": "low", "status": "verified", "title": "No duplicate ipcMain.handle; nodeIntegration false; no FDE localStorage writes; no require('electron') under renderer/discovery-v2"}
+  ]
+}

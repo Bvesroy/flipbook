@@ -18,7 +18,8 @@ function registerWorkspaceIpc({
   aiService = null,
   withThumbUrls = (rows) => rows,
   dialog = null,
-  fs = require('node:fs')
+  fs = require('node:fs'),
+  broadcast = () => {}
 }) {
   if (!ipcMain) throw new Error('registerWorkspaceIpc needs ipcMain');
   if (!workspaceStore) throw new Error('registerWorkspaceIpc needs a workspace store');
@@ -35,8 +36,16 @@ function registerWorkspaceIpc({
   ipcMain.handle('collections:list', (_e, opts) => workspaceStore.listCollections(opts || {}));
   ipcMain.handle('collections:create', (_e, payload) => workspaceStore.createCollection(payload || {}));
   ipcMain.handle('collections:update', (_e, id, patch) => workspaceStore.updateCollection(id, patch || {}));
+  ipcMain.handle('collections:link', (_e, id, parentId) => {
+    const result = workspaceStore.linkCollection(id, parentId);
+    if (typeof broadcast === 'function') {
+      broadcast('workspace:changed', { reason: 'collections:link', id, parentId: parentId || null });
+    }
+    return result;
+  });
   ipcMain.handle('collections:delete', (_e, id) => workspaceStore.deleteCollection(id));
   ipcMain.handle('collections:items', (_e, id) => workspaceStore.listCollectionItems(id));
+  ipcMain.handle('collections:books', (_e, id, opts) => withThumbUrls(workspaceStore.collectionBooks(id, opts || {}), 'grid'));
   ipcMain.handle('collections:addItem', (_e, id, item) => workspaceStore.addCollectionItem(id, item || {}));
   ipcMain.handle('collections:removeItem', (_e, itemId) => workspaceStore.removeCollectionItem(itemId));
   ipcMain.handle('collections:forBook', (_e, bookId) => workspaceStore.collectionsForBook(bookId));

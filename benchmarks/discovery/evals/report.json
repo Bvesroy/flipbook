@@ -1,0 +1,441 @@
+{
+  "schemaVersion": 1,
+  "harness": "benchmarks/discovery/evals/harness.js",
+  "defaultK": 10,
+  "cases": [
+    {
+      "name": "exact-title-01",
+      "category": "exact-title",
+      "query": "Solid Rocket Motor Thrust",
+      "rankerKind": "bm25",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "srm-thrust-primer"
+      ],
+      "excludedIds": [],
+      "returnedCount": 13,
+      "rankedIdsTopK": [
+        "srm-thrust-primer"
+      ],
+      "hits": [
+        "srm-thrust-primer"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Exact title phrase must place the matching book at rank 1; lexical BM25 over title/abstract/full text is the ground truth for exact queries.",
+      "error": null
+    },
+    {
+      "name": "semantic-concept-02",
+      "category": "semantic-concept",
+      "query": "How do solid rocket motors generate thrust?",
+      "rankerKind": "hybrid",
+      "k": 6,
+      "negative": false,
+      "expectedIds": [
+        "combustion-chamber-pressure",
+        "nozzle-expansion-ratio",
+        "propellant-grain-ballistics",
+        "specific-impulse-measurement"
+      ],
+      "excludedIds": [],
+      "returnedCount": 20,
+      "rankedIdsTopK": [
+        "srm-thrust-primer",
+        "propellant-grain-ballistics",
+        "ntrs-internal-ballistics",
+        "specific-impulse-measurement",
+        "specific-impulse-variance",
+        "combustion-chamber-pressure"
+      ],
+      "hits": [
+        "propellant-grain-ballistics",
+        "specific-impulse-measurement",
+        "combustion-chamber-pressure"
+      ],
+      "missingIds": [
+        "nozzle-expansion-ratio"
+      ],
+      "excludedInTopK": [],
+      "precisionAtK": 0.5,
+      "recallAtK": 0.75,
+      "mrr": 0.5,
+      "ndcgAtK": 0.553486,
+      "rationale": "The expected documents' titles do not contain the query phrase; concept expansion plus the local-hash semantic signal must recover chamber pressure, nozzle, specific impulse and grain ballistics documents.",
+      "error": null
+    },
+    {
+      "name": "acronym-03",
+      "category": "acronym",
+      "query": "NTRS internal ballistics",
+      "rankerKind": "bm25",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "ntrs-internal-ballistics"
+      ],
+      "excludedIds": [],
+      "returnedCount": 3,
+      "rankedIdsTopK": [
+        "ntrs-internal-ballistics"
+      ],
+      "hits": [
+        "ntrs-internal-ballistics"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "The acronym appears only in keywords and raw text, not in the title; metadata indexing must surface it.",
+      "error": null
+    },
+    {
+      "name": "typo-04",
+      "category": "typo",
+      "query": "solid rokcet motr thurst",
+      "rankerKind": "hybrid",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "srm-thrust-primer"
+      ],
+      "excludedIds": [],
+      "returnedCount": 20,
+      "rankedIdsTopK": [
+        "srm-thrust-primer"
+      ],
+      "hits": [
+        "srm-thrust-primer"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Three misspelled tokens; the fixture's deterministic correction map supplies canonical terms before the real ranker runs, testing typo tolerance end-to-end.",
+      "error": null
+    },
+    {
+      "name": "partial-05",
+      "category": "partial",
+      "query": "ballistics of propellant grain",
+      "rankerKind": "bm25",
+      "k": 2,
+      "negative": false,
+      "expectedIds": [
+        "ntrs-internal-ballistics",
+        "propellant-grain-ballistics"
+      ],
+      "excludedIds": [],
+      "returnedCount": 12,
+      "rankedIdsTopK": [
+        "propellant-grain-ballistics",
+        "ntrs-internal-ballistics"
+      ],
+      "hits": [
+        "propellant-grain-ballistics",
+        "ntrs-internal-ballistics"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Partial phrase spans two titles ('Propellant Grain' and 'Internal Ballistics'); token-level retrieval must recover both documents.",
+      "error": null
+    },
+    {
+      "name": "multilingual-06",
+      "category": "multilingual",
+      "query": "cohetes sólidos empuje",
+      "rankerKind": "bm25",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "propulsion-solida-empuje"
+      ],
+      "excludedIds": [],
+      "returnedCount": 13,
+      "rankedIdsTopK": [
+        "propulsion-solida-empuje"
+      ],
+      "hits": [
+        "propulsion-solida-empuje"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Spanish query against a Spanish document; Unicode NFKC tokenization must preserve accented terms and rank it first.",
+      "error": null
+    },
+    {
+      "name": "full-text-snippet-07",
+      "category": "full-text-snippet",
+      "query": "regenerative cooling jacket channel",
+      "rankerKind": "hybrid",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "regen-cooled-engine"
+      ],
+      "excludedIds": [],
+      "returnedCount": 20,
+      "rankedIdsTopK": [
+        "regen-cooled-engine"
+      ],
+      "hits": [
+        "regen-cooled-engine"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "The phrase exists only inside raw.text, never in title or abstract; the fullTextRelevance factor must surface the document via PDF-style snippet search.",
+      "error": null
+    },
+    {
+      "name": "cross-disciplinary-08",
+      "category": "cross-disciplinary",
+      "query": "combustion chemistry flame front kinetics",
+      "rankerKind": "rrf",
+      "k": 5,
+      "negative": false,
+      "expectedIds": [
+        "flame-front-kinetics",
+        "oxidation-pathways",
+        "propellant-grain-ballistics"
+      ],
+      "excludedIds": [],
+      "returnedCount": 19,
+      "rankedIdsTopK": [
+        "flame-front-kinetics",
+        "oxidation-pathways",
+        "combustion-chamber-pressure",
+        "nozzle-expansion-ratio",
+        "battery-electrode-potentials"
+      ],
+      "hits": [
+        "flame-front-kinetics",
+        "oxidation-pathways"
+      ],
+      "missingIds": [
+        "propellant-grain-ballistics"
+      ],
+      "excludedInTopK": [],
+      "precisionAtK": 0.4,
+      "recallAtK": 0.666667,
+      "mrr": 1,
+      "ndcgAtK": 0.765361,
+      "rationale": "A chemistry query must fuse results across chemistry and propulsion sources; RRF over lexical plus semantic lists tests cross-source fusion, not a single corpus's vocabulary.",
+      "error": null
+    },
+    {
+      "name": "multi-source-09",
+      "category": "multi-source",
+      "query": "battery electrode potential redox reaction",
+      "rankerKind": "rrf",
+      "k": 3,
+      "negative": false,
+      "expectedIds": [
+        "battery-electrode-potentials",
+        "redox-flow-battery"
+      ],
+      "excludedIds": [],
+      "returnedCount": 19,
+      "rankedIdsTopK": [
+        "battery-electrode-potentials",
+        "redox-flow-battery",
+        "propellant-grain-ballistics"
+      ],
+      "hits": [
+        "battery-electrode-potentials",
+        "redox-flow-battery"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 0.666667,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Two different connectors (crossref and core) describe the same electrochemistry concept; multi-source fusion must keep both in the top results.",
+      "error": null
+    },
+    {
+      "name": "graph-expansion-10",
+      "category": "graph-expansion",
+      "query": "solid rocket motor",
+      "rankerKind": "rrf",
+      "k": 8,
+      "negative": false,
+      "expectedIds": [
+        "combustion-chamber-pressure",
+        "nozzle-expansion-ratio",
+        "propellant-grain-ballistics",
+        "specific-impulse-measurement",
+        "srm-thrust-primer"
+      ],
+      "excludedIds": [],
+      "returnedCount": 20,
+      "rankedIdsTopK": [
+        "srm-thrust-primer",
+        "combustion-chamber-pressure",
+        "ntrs-internal-ballistics",
+        "propellant-grain-ballistics",
+        "liquid-engine-overview",
+        "nozzle-expansion-ratio",
+        "specific-impulse-measurement",
+        "rocket-bootstrap-tutorial"
+      ],
+      "hits": [
+        "srm-thrust-primer",
+        "combustion-chamber-pressure",
+        "propellant-grain-ballistics",
+        "nozzle-expansion-ratio",
+        "specific-impulse-measurement"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 0.625,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 0.93308,
+      "rationale": "Starting from one seed, evidence-backed graph expansion must promote its cited/related neighbors into the top 10; the real neighborhoodScores module supplies the graph signal.",
+      "error": null
+    },
+    {
+      "name": "citation-11",
+      "category": "citation",
+      "query": "specific impulse measurement",
+      "rankerKind": "hybrid",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "specific-impulse-measurement"
+      ],
+      "excludedIds": [],
+      "returnedCount": 20,
+      "rankedIdsTopK": [
+        "specific-impulse-measurement"
+      ],
+      "hits": [
+        "specific-impulse-measurement"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Two near-titled documents compete; the log-scaled, capped citation factor must rank the 1200-citation measurement paper above the 5-citation variance note.",
+      "error": null
+    },
+    {
+      "name": "negative-decoy-12",
+      "category": "negative",
+      "query": "jaguar big cat habitat",
+      "rankerKind": "hybrid",
+      "k": 1,
+      "negative": false,
+      "expectedIds": [
+        "jaguar-ecology"
+      ],
+      "excludedIds": [
+        "jaguar-xf-manual"
+      ],
+      "returnedCount": 20,
+      "rankedIdsTopK": [
+        "jaguar-ecology"
+      ],
+      "hits": [
+        "jaguar-ecology"
+      ],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": 1,
+      "recallAtK": 1,
+      "mrr": 1,
+      "ndcgAtK": 1,
+      "rationale": "Negative judgement: a motorcar manual shares the surface form 'Jaguar' but must not enter the top 10 for a big-cat ecology query.",
+      "error": null
+    },
+    {
+      "name": "no-match-13",
+      "category": "negative",
+      "query": "xyzzqv qwertzv nonindexed token",
+      "rankerKind": "hybrid",
+      "k": 1,
+      "negative": true,
+      "expectedIds": [],
+      "excludedIds": [
+        "jaguar-ecology",
+        "quantum-lattice-gauge",
+        "srm-thrust-primer"
+      ],
+      "returnedCount": 0,
+      "rankedIdsTopK": [],
+      "hits": [],
+      "missingIds": [],
+      "excludedInTopK": [],
+      "precisionAtK": null,
+      "recallAtK": null,
+      "mrr": null,
+      "ndcgAtK": null,
+      "rationale": "No document has lexical or semantic evidence for this query; the ranker's zero-evidence cutoff must return an empty result set, so no excluded document appears in top 10.",
+      "error": null
+    }
+  ],
+  "aggregate": {
+    "caseCount": 13,
+    "scoredCaseCount": 12,
+    "negativeCaseCount": 1,
+    "errorCount": 0,
+    "meanPrecisionAtK": 0.849306,
+    "meanRecallAtK": 0.951389,
+    "meanMRR": 0.958333,
+    "meanNDCGAtK": 0.937661,
+    "totalExcludedInTopK": 0
+  },
+  "fixtureIntegrity": {
+    "documentCount": 20,
+    "graphNodeCount": 7,
+    "unknownJudgementIds": [],
+    "modules": [
+      "main/discovery-unified/ranking",
+      "main/discovery-unified/ranking/rrf",
+      "main/discovery-unified/query/expansion",
+      "main/discovery-unified/semantic/embeddings",
+      "main/discovery-unified/semantic/similarity",
+      "main/discovery-unified/graph/retrieval"
+    ]
+  },
+  "gate": {
+    "pass": true,
+    "violations": [],
+    "thresholds": {
+      "minPrecisionAtK": 0.3,
+      "minRecallAtK": 0.6,
+      "minMRR": 0.5,
+      "minNDCGAtK": 0.5,
+      "maxExcludedInTopK": 0,
+      "minCases": 12,
+      "maxErrors": 0
+    },
+    "summary": {
+      "violationCount": 0
+    }
+  }
+}

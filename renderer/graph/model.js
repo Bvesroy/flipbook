@@ -115,6 +115,7 @@
     'similar-methodology': { label: 'Similar method', light: '#2a7a7a', dark: '#6fd3d3', width: 0.9, dash: [8, 3, 2, 3], arrow: false, strength: 'inference' },
     'related-research': { label: 'Related research', light: '#6b3fb0', dark: '#b79bff', width: 0.9, dash: [5, 4], arrow: false, strength: 'inference' },
     'same-author': { label: 'Same author', light: '#8a8a8a', dark: '#a8a8a8', width: 0.6, dash: [], arrow: false, strength: 'fact' },
+    'authored-by': { label: 'Authored by', light: '#8a8a8a', dark: '#a8a8a8', width: 1, dash: [], arrow: true, strength: 'fact' },
     'same-subject': { label: 'Same subject', light: '#b9a25a', dark: '#d8c68a', width: 0.7, dash: [], arrow: false, strength: 'fact' },
     'user-link': { label: 'Your connection', light: '#1f6feb', dark: '#5b9bff', width: 2, dash: [], arrow: false, strength: 'user' },
     'ai-link': { label: 'AI suggestion', light: '#8f6bd6', dark: '#b79bff', width: 1.2, dash: [4, 4], arrow: false, strength: 'suggestion' },

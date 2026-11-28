@@ -18,6 +18,7 @@
      ------------------------------------------------------------------ */
   const BUILTIN_DEFAULTS = {
     'nav.commandPalette':        'Meta+K',
+    'nav.search':                'Meta+K',
     'nav.universalSearch':       'Meta+Shift+F',
     'nav.sectionSwitcher':       'Meta+Shift+S',
     'nav.back':                  'Meta+[',
@@ -136,13 +137,22 @@
    */
   function register(id, opts = {}) {
     if (!id) throw new Error('ShortcutRegistry.register: id required');
+    const previous = registry.get(id);
+    // The default is whatever the owning module registered (or the built-in
+    // table), not necessarily BUILTIN_DEFAULTS.  A later register() without a
+    // shortcut must not silently change it — that would make reset() collide
+    // with another built-in (e.g. nav.search's Meta+K).
+    const defaultShortcut = opts.shortcut ||
+      (previous && previous.defaultShortcut) ||
+      BUILTIN_DEFAULTS[id] || '';
     const userShortcut = userMap[id];
-    const shortcut = userShortcut || opts.shortcut || BUILTIN_DEFAULTS[id] || '';
+    const shortcut = userShortcut || defaultShortcut;
     registry.set(id, {
       id,
       label: opts.label || id,
       group: opts.group || 'General',
       shortcut,
+      defaultShortcut,
       desc: parse(shortcut),
       handler: opts.handler || null,
       builtin: Boolean(opts.builtin !== false)
@@ -168,7 +178,7 @@
     if (!entry) return false;
     delete userMap[id];
     _saveUserMap();
-    const def = BUILTIN_DEFAULTS[id] || '';
+    const def = entry.defaultShortcut || BUILTIN_DEFAULTS[id] || '';
     entry.shortcut = def;
     entry.desc = parse(def);
     _notifyChange();
@@ -180,7 +190,7 @@
     userMap = {};
     _saveUserMap();
     for (const entry of registry.values()) {
-      const def = BUILTIN_DEFAULTS[entry.id] || '';
+      const def = entry.defaultShortcut || BUILTIN_DEFAULTS[entry.id] || '';
       entry.shortcut = def;
       entry.desc = parse(def);
     }

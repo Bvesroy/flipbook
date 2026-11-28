@@ -1,0 +1,131 @@
+/* Batch 4 Book Intelligence — Citations panel.
+   Every selector is scoped under .bookintel and every class is prefixed
+   bi-citations- so these rules cannot leak into any other subsystem.
+   Theme colours come from the kernel's --bi-* tokens (dark/light aware). */
+
+.bookintel .bi-citations { display: flex; flex-direction: column; gap: 16px; }
+
+.bookintel .bi-citations-head {
+  display: flex; flex-wrap: wrap; align-items: flex-start;
+  justify-content: space-between; gap: 12px 20px;
+}
+.bookintel .bi-citations-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.bookintel .bi-citations-field { display: flex; flex-direction: column; gap: 4px; min-width: 180px; }
+.bookintel .bi-citations-label {
+  font-size: 11px; color: var(--bi-muted); text-transform: uppercase; letter-spacing: 0.06em;
+}
+.bookintel .bi-citations-select { min-width: 180px; max-width: 320px; }
+.bookintel .bi-citations-viewswitch { display: inline-flex; gap: 4px; }
+.bookintel .bi-citations-viewswitch .bi-btn.is-active {
+  background: var(--bi-accent-soft); color: var(--bi-accent);
+  border-color: var(--bi-accent); font-weight: 600;
+}
+.bookintel .bi-citations-extract { white-space: nowrap; }
+.bookintel .bi-citations-extract:disabled,
+.bookintel .bi-citations-resolve:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.bookintel .bi-citations-alert {
+  padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  color: #b3261e; background: rgba(179, 38, 30, 0.10);
+  border: 1px solid rgba(179, 38, 30, 0.28);
+}
+.bookintel .bi-citations-alert[hidden],
+.bookintel .bi-citations-progress[hidden] { display: none; }
+
+.bookintel .bi-citations-progress { display: flex; flex-direction: column; gap: 10px; }
+.bookintel .bi-citations-job {
+  padding: 10px 12px; border: 1px solid var(--bi-line);
+  border-radius: 8px; background: var(--bi-panel);
+}
+.bookintel .bi-citations-jobline { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; font-size: 12.5px; }
+.bookintel .bi-citations-bar.is-indeterminate { position: relative; }
+.bookintel .bi-citations-bar.is-indeterminate > span {
+  width: 40% !important;
+  background: linear-gradient(90deg, transparent, var(--bi-accent), transparent);
+  animation: bi-citations-slide 1.3s ease-in-out infinite;
+}
+
+.bookintel .bi-citations-body { min-height: 120px; }
+.bookintel .bi-citations-loading { display: flex; align-items: center; gap: 10px; color: var(--bi-muted); font-size: 13px; }
+.bookintel .bi-citations-spinner {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--bi-line); border-top-color: var(--bi-accent);
+  animation: bi-citations-spin 0.8s linear infinite;
+}
+.bookintel .bi-citations-summary { margin-bottom: 6px; }
+
+.bookintel .bi-citations-list > li { padding: 14px 0; }
+.bookintel .bi-citations-item.is-active { background: var(--bi-accent-soft); border-radius: 8px; padding-left: 10px; padding-right: 10px; }
+.bookintel .bi-citations-itemtop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
+.bookintel .bi-citations-badge {
+  display: inline-flex; align-items: center; padding: 2px 8px;
+  border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+  border: 1px solid transparent;
+}
+.bookintel .bi-citations-badge.is-verified {
+  color: #1b6e3c; background: rgba(27, 110, 60, 0.12); border-color: rgba(27, 110, 60, 0.30);
+}
+.bookintel .bi-citations-badge.is-inferred {
+  color: #8a5a00; background: rgba(160, 105, 0, 0.14); border-color: rgba(160, 105, 0, 0.32);
+}
+.bookintel .bi-citations-badge.is-library {
+  color: var(--bi-accent); background: var(--bi-accent-soft); border-color: var(--bi-accent-soft);
+}
+.bookintel .bi-citations-badge.is-flagged {
+  color: #b3261e; background: rgba(179, 38, 30, 0.10); border-color: rgba(179, 38, 30, 0.28);
+}
+.bookintel .bi-citations-title { font-size: 14px; font-weight: 620; line-height: 1.35; margin-bottom: 4px; }
+.bookintel .bi-citations-raw {
+  margin: 8px 0; padding: 8px 10px; border-left: 2px solid var(--bi-line);
+  color: var(--bi-muted); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+}
+.bookintel .bi-citations-ids { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; }
+.bookintel .bi-citations-link { color: var(--bi-accent); text-decoration: none; }
+.bookintel .bi-citations-link:hover { text-decoration: underline; }
+.bookintel .bi-citations-link:focus-visible,
+.bookintel .bi-citations-resolve:focus-visible,
+.bookintel .bi-citations-select:focus-visible { outline: 2px solid var(--bi-accent); outline-offset: 2px; }
+.bookintel .bi-citations-flags { margin-top: 8px; font-size: 12px; color: #b3261e; }
+.bookintel .bi-citations-resolve { margin-top: 10px; }
+
+.bookintel .bi-citations-netbar { margin-bottom: 8px; }
+.bookintel .bi-citations-netwrap {
+  border: 1px solid var(--bi-line); border-radius: var(--bi-radius);
+  background: var(--bi-panel); overflow: hidden;
+}
+.bookintel .bi-citations-svg { width: 100%; height: auto; display: block; }
+.bookintel .bi-citations-edge { stroke-width: 1.5; }
+.bookintel .bi-citations-edge.is-citation { stroke: var(--bi-accent); opacity: 0.7; }
+.bookintel .bi-citations-edge.is-similarity { stroke: var(--bi-muted); stroke-dasharray: 5 4; opacity: 0.5; }
+.bookintel .bi-citations-node { cursor: pointer; }
+.bookintel .bi-citations-nodecircle { fill: var(--bi-accent); stroke: var(--bi-panel); stroke-width: 2; }
+.bookintel .bi-citations-node.is-inlibrary .bi-citations-nodecircle { fill: #1b6e3c; }
+.bookintel .bi-citations-nodering { fill: none; stroke: #1b6e3c; stroke-width: 1.5; opacity: 0.8; }
+.bookintel .bi-citations-node:hover .bi-citations-nodecircle,
+.bookintel .bi-citations-node:focus-visible .bi-citations-nodecircle { stroke: var(--bi-ink); stroke-width: 3; }
+.bookintel .bi-citations-node:focus-visible { outline: none; }
+.bookintel .bi-citations-nodelabel { fill: var(--bi-ink); font-size: 12px; font-family: var(--font-ui, sans-serif); }
+.bookintel .bi-citations-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; font-size: 11.5px; color: var(--bi-muted); }
+.bookintel .bi-citations-legenditem::before {
+  content: ''; display: inline-block; width: 18px; height: 0;
+  border-top: 2px solid var(--bi-accent); margin-right: 6px; vertical-align: middle;
+}
+.bookintel .bi-citations-legenditem.is-sim::before { border-top-style: dashed; border-top-color: var(--bi-muted); }
+
+.bookintel .bi-citations-insightgrid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.bookintel .bi-citations-insighttitle { font-size: 13px; font-weight: 560; line-height: 1.35; }
+
+@keyframes bi-citations-slide { from { transform: translateX(-100%); } to { transform: translateX(150%); } }
+@keyframes bi-citations-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .bookintel .bi-citations-bar.is-indeterminate > span { animation: none; width: 40% !important; }
+  .bookintel .bi-citations-spinner { animation: none; }
+}
+@media (max-width: 720px) {
+  .bookintel .bi-citations-head { flex-direction: column; }
+  .bookintel .bi-citations-toolbar { width: 100%; }
+  .bookintel .bi-citations-field { flex: 1 1 100%; }
+  .bookintel .bi-citations-select { min-width: 0; max-width: none; }
+  .bookintel .bi-citations-insightgrid { grid-template-columns: 1fr; }
+}

@@ -19,6 +19,7 @@ const { createSettings } = require('./settings');
 const { registerSettingsIpc } = require('./settings/ipc');
 const {
   importPdf,
+  importBookFile,
   removePdf,
   getBooksDir,
   extractMetadata,
@@ -26,6 +27,16 @@ const {
   writeAtomic,
   findSameFile
 } = require('./books');
+const {
+  SUPPORTED_BOOK_EXTENSIONS,
+  isSupportedBookFile,
+  walkBooks
+} = require('./book-formats');
+const { getHomeRecommendations } = require('./home-recommender');
+const { createProviderManager } = require('./ai/providers');
+const { createCredentialStore } = require('./ai/credentials');
+
+const SUPPORTED_FILTER_EXTENSIONS = Array.from(SUPPORTED_BOOK_EXTENSIONS).map((ext) => ext.replace(/^\./, ''));
 const {
   isCloud,
   isCloudFolder,
@@ -43,10 +54,13 @@ const { createRemoteCache } = require('./remote-cache');
 const { createStreamMetrics } = require('./remote-metrics');
 const { loadAnnotations, saveAnnotations, loadLayerState, saveLayerState, removeAnnotationFiles } = require('./annotations');
 const { loadHighlights, saveHighlights, exportHighlightsToPdf } = require('./highlights');
+const { registerBatch5 } = require('./batch5');
 const { createReadingService, registerReadingIpc } = require('./reading');
 // Learn: courses, learning folders and their progress. References library books
 // by id; never duplicates or deletes one.
 const { createLearnService, registerLearnIpc } = require('./learn');
+// Batch 3: advanced learning — ten additive engines behind a new `learn3:*` namespace.
+const { createLearn3Service, registerLearn3Ipc } = require('./learn/batch3');
 const { createJournalService, registerJournalIpc } = require('./journal');
 const { exportAnnotatedPdf, readCatalog: readHandwritingCatalog } = require('./export-pdf');
 const {
@@ -59,11 +73,14 @@ const {
 } = require('./agent-runner');
 const { createAutoOrganizer } = require('./auto-organize');
 const { createThumbnailManager } = require('./thumbnails');
-const { createDiagnostics } = require('./diagnostics');
+const { createDiagnostics, redactReport } = require('./diagnostics');
+const { changelogSections } = require('./changelog');
 const { createScheduler } = require('./scheduler');
 const { createMemoryBudget } = require('./memory-budget');
 const { createMetrics } = require('./perf');
 const { createWorkspaceStore, registerSessionIpc } = require('./session');
+const { createSearchService } = require('./search/service');
+const { registerSearchIpc } = require('./search/ipc');
 const { createWorkspaceStore: createResearchWorkspaceStore } = require('./workspace/store');
 const { createRelationshipEngine } = require('./workspace/relationships');
 const { registerWorkspaceIpc } = require('./workspace/ipc');
@@ -71,6 +88,7 @@ const { createExplorerService } = require('./explorer/service');
 const { registerExplorerIpc } = require('./explorer/ipc');
 const { openRemote, revalidate, normalizeShareUrl, probe, pdfSource, listDriveFolder, FULL_OPEN_WINDOW } = require('./stream');
 const { resolveFolder, resolveChildFolder, listLocalFolder, encodeBookmark, isReadable } = require('./folders');
+const { extractFolderBooks } = require('./folder-extract');
 const {
   createOfflineDownloader,
   revalidateAll,
@@ -82,11 +100,13 @@ const { describeStorage, resolveReadPath } = require('./storage');
 const { homeSnapshot } = require('./library-query');
 const { createArxivService } = require('./arxiv/service');
 const { ArxivError } = require('./arxiv/client');
+const { createWikipedia, WikiError } = require('./wikipedia');
 const { createAnnasService } = require('./annas/service');
 const { createZlibService } = require('./zlib/service');
 const { registerZlibIpc } = require('./zlib/ipc');
 const { createPaperService, registerPaperIpc } = require('./paper');
 const { createDiscoveryService, registerDiscoveryIpc } = require('./discovery');
+const { createUnifiedDiscovery, registerUnifiedIpc } = require('./discovery-unified/integration');
 const { createFinderService } = require('./finder');
 const { createResearchService } = require('./research/service');
 const { registerResearchIpc } = require('./research/ipc');
@@ -119,6 +139,38 @@ const { registerIngestIpc } = require('./ingest/ipc');
 // it reads library/reading tables and writes only intelligence_* rows.
 const { createIntelligenceService } = require('./intelligence/service');
 const { registerIntelligenceIpc } = require('./intelligence/ipc');
+// Batch 1 knowledge intelligence. Additive: one service over the existing db
+// and the services already created in this function; removing the two lines
+// below leaves the rest of Flipbook exactly as it was.
+const { createKintelService, registerKintelIpc } = require('./kintel');
+// Batch 6 personal knowledge. Additive orchestration over the graph,
+// knowledge, kintel, intelligence, research-lab and AI services created below;
+// it owns no documents and opens no second database.
+const { createPkService, registerPkIpc } = require('./pk');
+// Local Deep Research bridge (LDR feature parity). Additive: its own runtime,
+// its own JSON store and a dedicated `ldr:*` IPC namespace. Constructed lazily
+// inside registerIpc so a failure here degrades to "unavailable" in the panel
+// and cannot stop the reader from opening a PDF.
+const { createLdrStore } = require('./ldr/store');
+const { createLdrService } = require('./ldr/service');
+const { registerLdrIpc } = require('./ldr/ipc');
+// Batch 2 Research Lab. Additive: its own `lab:*` namespace and its own
+// `lab_*` tables. Required at module scope so the integration-seam audit can
+// see that the IPC-registering module is reachable from the app entry point.
+const { createResearchLab } = require('./research-lab');
+// Batch 4 Book Intelligence (Features 31-40). Additive: its own `bookintel:*`
+// namespace and its own `bi_*` tables. The setup below is guarded so a failure
+// in any extractor can never stop the reader from opening.
+const { createBookIntel } = require('./bookintel');
+const { registerBookIntelIpc } = require('./bookintel/ipc');
+
+// The live lab instance, kept for process-shutdown disposal. Set inside
+// registerIpc; the reader never sees this handle.
+let activeResearchLab = null;
+function getActiveResearchLab() { return activeResearchLab; }
+// Batch 4 Book Intelligence kernel instance, kept for process-shutdown disposal.
+let activeBookIntel = null;
+function getActiveBookIntel() { return activeBookIntel; }
 
 function walkPdfs(dir, { recursive = true, all = false } = {}) {
   const out = [];
@@ -180,11 +232,64 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
   const booksDir = getBooksDir(userData);
   const store = createStore(path.join(userData, 'flipbook.db'));
 
+  // Every folder the app knows about should be able to name the books it holds.
+  // Extraction has always filed those books into a category named after the
+  // folder but never recorded the folder itself, so the Explorer's folder tree
+  // had counts and nothing under them. This is the one-time repair: it only
+  // touches books that have no folder yet, so it is safe on every launch and
+  // cannot undo a book the user has since filed somewhere else.
+  try {
+    if (typeof store.backfillFolderMembership === 'function') {
+      const filed = store.backfillFolderMembership();
+      if (!quiet && filed && filed.filed) console.log(`[folders] filed ${filed.filed} documents under their folder`);
+    }
+  } catch (err) {
+    if (!quiet) console.error('[folders] membership backfill failed:', err.message);
+  }
+
   // Phase-3 research workspace state: collections, relationships, research
   // notes, page history and cross-document search. Its schema is additive (see
   // main/workspace/schema.js), so an existing library is upgraded in place.
   const researchWorkspace = createResearchWorkspaceStore({ db: store.getDb() });
   const relationships = createRelationshipEngine({ db: store.getDb() });
+
+  // Universal search. Built here, directly after the store, because importing a
+  // book should start indexing it immediately; the text engine it needs for
+  // page text and OCR is created further down and arrives as a getter. Creating
+  // it is additive — a failure degrades search to "not ready" but never stops a
+  // PDF opening, so the whole construction is guarded.
+  let searchService = null;
+  try {
+    searchService = createSearchService({
+      store,
+      text: () => textEngine,
+      journals: () => journalService,
+      broadcast: undefined,
+      emit: (channel, payload) => {
+        for (const win of require('electron').BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send(channel, payload);
+        }
+      },
+      log: quiet ? () => {} : (msg) => console.log('[search]', msg)
+    });
+  } catch (err) {
+    if (!quiet) console.error('[search] could not build the index:', err.message);
+    searchService = null;
+  }
+  /** Index freshly imported or changed books without blocking the caller. */
+  const indexBooksSoon = (books) => {
+    if (!searchService) return;
+    for (const book of books || []) {
+      if (!book || book.id == null) continue;
+      Promise.resolve()
+        .then(() => searchService.indexDoc(`book:${book.id}`))
+        .catch((err) => { if (!quiet) console.error('[search] index failed:', err.message); });
+    }
+  };
+  const forgetBookInIndex = (bookId) => {
+    if (!searchService || bookId == null) return;
+    try { searchService.removeDoc(`book:${bookId}`); } catch (_) { /* index optional */ }
+  };
 
   // Tab workspace persistence lives in its own module: it is the only state
   // Flipbook writes outside the library database, and it has to be atomic.
@@ -218,6 +323,24 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     userData,
     appVersion: app.getVersion()
   });
+
+  // Batch 3 advanced learning. Its schema is additive and idempotent, so a
+  // first launch creates it and an older database upgrades in place. A failure
+  // here must never prevent Flipbook from starting: the UI feature-detects the
+  // bridge and falls back to the existing Learn surface.
+  let learn3Service = null;
+  try {
+    learn3Service = createLearn3Service({
+      db: store.getDb(),
+      userData,
+      ai: null,
+      kintel: null,
+      intelligence: null,
+      knowledge: null
+    });
+  } catch (err) {
+    console.error('[learn3] service unavailable:', err && err.message);
+  }
 
   // Journals: a document type the reader owns. Files, not rows, so a save
   // while drawing never queues behind the library indexer and the document is
@@ -333,6 +456,10 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     libraryPath: path.join(userData, 'flipbook.db'),
     offlineDir,
     cacheDirs: [path.join(userData, 'thumbnails'), path.join(userData, 'cloud')],
+    // The sampling policy the Diagnostics page offers is read here, so a change
+    // to the interval, the CPU window or the storage walk is a change to the
+    // next measurement rather than to a stored preference nothing consults.
+    settings: (id) => settingsService.get(id),
     appInfo: () => ({
       name: 'Flipbook',
       version: app.getVersion(),
@@ -401,10 +528,14 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
         path.join(app.getAppPath(), 'CHANGELOG.md'),
         path.join(__dirname, '..', 'CHANGELOG.md')
       ];
+      // How much of each release the About page shows: every bullet, or only
+      // the first line of each version heading.
+      const detail = settingsService.get('about.changelog.window') === 'full' ? 'full' : 'summary';
       for (const file of candidates) {
         try {
           const text = await fsp.readFile(file, 'utf8');
-          return { ok: true, path: file, text: text.slice(0, 40000) };
+          const view = changelogSections(text, { window: detail });
+          return { ok: true, path: file, ...view, text: text.slice(0, 40000) };
         } catch (_) {
           /* try the next location */
         }
@@ -436,12 +567,18 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
         filters: [{ name: 'JSON', extensions: ['json'] }]
       });
       if (res.canceled || !res.filePath) return { ok: false, cancelled: true };
+      // `privacy.redact.reports` decides this unless the caller asks otherwise.
+      // Before, the document claimed `redacted: true` and shipped every path.
+      const redact = payload && typeof payload.redacted === 'boolean'
+        ? payload.redacted
+        : settingsService.get('privacy.redact.reports') !== false;
       const document = {
         format: 'flipbook-diagnostics',
         schemaVersion: 1,
-        redacted: payload && payload.redacted !== false,
+        redacted: redact,
+        redaction: redact ? 'paths, account names and secrets replaced' : 'none',
         exportedAt: new Date().toISOString(),
-        sample
+        sample: redact ? redactReport(sample) : sample
       };
       await fsp.writeFile(res.filePath, JSON.stringify(document, null, 2), 'utf8');
       return { ok: true, path: res.filePath };
@@ -644,6 +781,46 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     });
   }
 
+  // Local Deep Research bridge. Additive runtime with its own JSON store under
+  // userData/ldr and a dedicated `ldr:*` channel namespace. A construction
+  // failure must not stop a PDF opening, so it degrades to "unavailable".
+  let ldr = null;
+  try {
+    const ldrStore = createLdrStore({ dir: path.join(userData, 'ldr') });
+    ldr = createLdrService({
+      store: ldrStore,
+      dir: path.join(userData, 'ldr'),
+      // Exports are written by main, into a directory the app owns. The
+      // renderer names a format only.
+      exportDir: path.join(userData, 'ldr', 'exports'),
+      // Private-corpus access for Document Analysis / the local-docs engine.
+      // The library query is the same one the Books pane uses; a throwing store
+      // must degrade to "no private matches", never to a failed run.
+      librarySearch: (query, options) => {
+        try {
+          return store.search(String(query == null ? '' : query), options || {});
+        } catch (err) {
+          if (!quiet) console.error('[ldr] library search failed:', err.message);
+          return [];
+        }
+      },
+      broadcast: (channel, payload) => {
+        for (const win of require('electron').BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send(channel, payload);
+        }
+      },
+      log: quiet ? () => {} : (msg) => console.log('[ldr]', msg)
+    });
+    registerLdrIpc({
+      ipcMain,
+      service: ldr,
+      log: quiet ? () => {} : (msg) => console.log('[ldr]', msg)
+    });
+  } catch (err) {
+    ldr = null;
+    if (!quiet) console.error('[ldr] bridge unavailable:', err.message);
+  }
+
   // Knowledge graph. Its tables are created by main/graph/schema.js against the
   // same database handle, and it owns no document rows: every node is a
   // projection of the library, the catalogue and the reader's annotations. The
@@ -843,8 +1020,8 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     if (typeof filePath !== 'string' || !filePath.trim()) {
       return { book: null, reason: 'That file did not arrive with a location Flipbook can read. Use Import… and pick it in the panel.' };
     }
-    if (!filePath.toLowerCase().endsWith('.pdf')) {
-      return { book: null, reason: `Only PDFs can be imported, and ${path.basename(filePath)} is not one.` };
+    if (!isSupportedBookFile(filePath)) {
+      return { book: null, reason: `${path.basename(filePath)} is not a supported book format.` };
     }
     if (!fs.existsSync(filePath)) {
       return { book: null, reason: `${path.basename(filePath)} is no longer at that location.` };
@@ -857,11 +1034,15 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       });
       if (existing) return { book: existing, reused: true, reason: null };
       // Copying the file into the library gives it a new path, so a second
-      // import of the same PDF would look new and shelve a duplicate. Size and
+      // import of the same file would look new and shelve a duplicate. Size and
       // content answer it properly.
       const same = await findSameFile(store, filePath);
       if (same) return { book: same, reused: true, reason: null };
-      return { book: await importPdf(store, filePath, booksDir), reason: null };
+      const isPdf = filePath.toLowerCase().endsWith('.pdf');
+      const book = isPdf
+        ? await importPdf(store, filePath, booksDir)
+        : await importBookFile(store, filePath, booksDir);
+      return { book, reason: null };
     } catch (err) {
       const message = err && err.message ? err.message : String(err || 'unknown error');
       if (!quiet) console.error('import failed:', filePath, message);
@@ -890,8 +1071,20 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     // import surface that answers with this report; the periodic scan catches
     // the paths that add books without going through it.
     if (Array.isArray(imported) && imported.length) {
+      const engine = thumbnailEngine || (thumbnailManager && thumbnailManager.engine);
       for (const book of imported) {
-        if (book && book.id) notifyLibrarianImport(book.id);
+        if (!book || !book.id) continue;
+        notifyLibrarianImport(book.id);
+        if (engine && typeof engine.request === 'function') {
+          // Eagerly pre-warm grid thumbnails at near-viewport priority so newly
+          // imported books render their covers immediately without blocking UI work.
+          Promise.resolve(
+            engine.request(
+              { bookId: book.id, variant: 'grid' },
+              { tier: 1, group: 'import-warmup' }
+            )
+          ).catch(() => {});
+        }
       }
     }
     return { imported, failed: errors.length, errors };
@@ -910,7 +1103,10 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
   ipcMain.handle('books:import', async () => {
     const r = await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+      filters: [
+        { name: 'Books', extensions: SUPPORTED_FILTER_EXTENSIONS },
+        { name: 'PDF', extensions: ['pdf'] }
+      ]
     });
     if (r.canceled) return importReport([], []);
     const imported = [];
@@ -920,23 +1116,40 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       if (result.book) imported.push(result.book);
       else errors.push({ path: f, message: result.reason });
     }
-    if (imported.length) scheduleAutoOrganize('import');
+    if (imported.length) { scheduleAutoOrganize('import'); indexBooksSoon(imported); }
     return importReport(imported, errors);
   });
   ipcMain.handle('books:importFolder', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (r.canceled || r.filePaths.length === 0) return importReport([], []);
-    const pdfs = walkPdfs(r.filePaths[0]);
+    const files = walkBooks(r.filePaths[0]);
     const imported = [];
     const errors = [];
-    for (const f of pdfs) {
+    for (const f of files) {
       const result = await importOne(f);
       if (result.book) imported.push(result.book);
       else errors.push({ path: f, message: result.reason });
     }
-    if (imported.length) scheduleAutoOrganize('import-folder');
-    // A folder with no PDFs in it is not a failure; it is an empty answer.
+    if (imported.length) { scheduleAutoOrganize('import-folder'); indexBooksSoon(imported); }
+    // A folder with no supported books in it is not a failure; it is an empty answer.
     return importReport(imported, errors);
+  });
+  ipcMain.handle('books:pickPaths', async (_e, opts) => {
+    const { mode = 'files' } = opts || {};
+    const dialogOpts = mode === 'folders'
+      ? { properties: ['openDirectory', 'multiSelections'] }
+      : {
+          properties: ['openFile', 'multiSelections'],
+          filters: [
+            { name: 'Books', extensions: SUPPORTED_FILTER_EXTENSIONS },
+            { name: 'PDF', extensions: ['pdf'] }
+          ]
+        };
+    const r = await dialog.showOpenDialog(dialogOpts);
+    return {
+      canceled: Boolean(r.canceled),
+      filePaths: Array.isArray(r.filePaths) ? r.filePaths : []
+    };
   });
   ipcMain.handle('books:importPaths', async (e, paths) => {
     const list = Array.isArray(paths) ? paths : [paths];
@@ -947,11 +1160,22 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
         errors.push({ path: null, message: NO_PATH_REASON });
         continue;
       }
-      const result = await importOne(p);
-      if (result.book) imported.push(result.book);
-      else errors.push({ path: typeof p === 'string' ? p : null, message: result.reason });
+      let candidates = [p];
+      try {
+        const stat = fs.statSync(p);
+        if (stat.isDirectory()) candidates = walkBooks(p, { recursive: true });
+        else if (!stat.isFile()) throw new Error('That path is not a readable book file or folder.');
+      } catch (err) {
+        errors.push({ path: typeof p === 'string' ? p : null, message: err.message || 'That path could not be read.' });
+        continue;
+      }
+      for (const candidate of candidates) {
+        const result = await importOne(candidate);
+        if (result.book) imported.push(result.book);
+        else errors.push({ path: candidate, message: result.reason });
+      }
     }
-    if (imported.length) scheduleAutoOrganize('import-paths');
+    if (imported.length) { scheduleAutoOrganize('import-paths'); indexBooksSoon(imported); }
     return importReport(imported, errors);
   });
   // Legacy path kept for callers of the old channel; it now routes through the
@@ -983,6 +1207,7 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     closeStreamFor(id);
     invalidateThumbs(id);
     const result = removeEntry({ store, booksDir, row });
+    forgetBookInIndex(id);
     notifyLibraryChanged();
     return result;
   });
@@ -1200,18 +1425,29 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   ipcMain.handle('categories:assign', (e, bookId, categoryIds) => store.assignBookCategories(bookId, categoryIds));
   ipcMain.handle('categories:bookCategories', (e, bookId) => store.getBookCategories(bookId));
   ipcMain.handle('categories:path', (e, id) => store.getCategoryPath(id));
+  ipcMain.handle('categories:merge', (e, sourceId, targetId) => store.mergeCategories(sourceId, targetId));
+  // Bridge order is (categoryId, bookId); the store helpers take (bookId, categoryId).
+  ipcMain.handle('categories:addBook', (e, categoryId, bookId) => store.addBookToCategory(bookId, categoryId));
+  ipcMain.handle('categories:removeBook', (e, categoryId, bookId) => store.removeBookFromCategory(bookId, categoryId));
 
   // ---------- tags ----------
-  ipcMain.handle('tags:list', () => store.listAllTags());
+  ipcMain.handle('tags:list', () => (typeof store.listTags === 'function' ? store.listTags() : store.listAllTags()));
+  ipcMain.handle('tags:create', (e, payload) => store.createTag(payload || {}));
+  ipcMain.handle('tags:update', (e, id, patch) => store.updateTag(id, patch || {}));
+  ipcMain.handle('tags:delete', (e, tagId) => store.deleteTag(tagId));
+  ipcMain.handle('tags:forBook', (e, bookId) => (typeof store.getBookTags === 'function' ? store.getBookTags(bookId) : store.listBookTagDetails(bookId)));
+  ipcMain.handle('tags:setForBook', (e, bookId, tagIds) => store.setBookTags(bookId, tagIds));
   ipcMain.handle('tags:bookTags', (e, bookId) => store.listBookTags(bookId));
   ipcMain.handle('tags:bookTagDetails', (e, bookId) => store.listBookTagDetails(bookId));
   ipcMain.handle('tags:setBookTags', (e, bookId, tagNames) => store.setBookTags(bookId, tagNames));
   ipcMain.handle('tags:addBookTag', (e, bookId, tagName) => {
+    if (typeof store.addBookTag === 'function' && typeof tagName === 'number') {
+      return store.addBookTag(bookId, tagName);
+    }
     const tagId = store.ensureTag(tagName);
     return store.tagBook(bookId, tagId);
   });
   ipcMain.handle('tags:removeBookTag', (e, bookId, tagIdOrName) => store.removeBookTag(bookId, tagIdOrName));
-  ipcMain.handle('tags:delete', (e, tagId) => store.deleteTag(tagId));
   ipcMain.handle('tags:rename', (e, tagId, newName) => store.renameTag(tagId, newName));
   ipcMain.handle('tags:books', (e, tagIdOrName, opts) => store.listTagBooks(tagIdOrName, opts || {}));
 
@@ -1304,6 +1540,18 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   ipcMain.handle('text:stats', () => textCall(() => textEngine.stats()));
   ipcMain.handle('text:clearCache', (e, bookId) => textCall(() => textEngine.clearCache(bookId)));
 
+  // Search IPC lives in its own module; the namespace is `search:*` and every
+  // handler is additive to the existing library:search channels, which stay
+  // exactly as they were for the sidebar filter.
+  if (searchService) {
+    registerSearchIpc({
+      ipcMain,
+      service: searchService,
+      broadcast,
+      log: quiet ? () => {} : (msg) => console.log('[search]', msg)
+    });
+  }
+
   const aiService = createAiService({
     userDataPath: userData,
     store,
@@ -1318,6 +1566,46 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     }
   });
   aiServiceRef = aiService;
+
+  let homeAiManager = null;
+  try {
+    homeAiManager = createProviderManager({
+      getSettings: () => aiService.getSettings(),
+      credentials: createCredentialStore({
+        platform: process.platform,
+        log: quiet ? () => {} : (msg) => console.log('[home-ai]', msg)
+      }),
+      logger: quiet ? () => {} : (msg) => console.log('[home-ai]', msg)
+    });
+  } catch (err) {
+    if (!quiet) console.error('[home-ai] provider manager unavailable:', err && err.message);
+    homeAiManager = null;
+  }
+
+  ipcMain.handle('home:recommendations', async (e, opts) => {
+    try {
+      return await getHomeRecommendations({
+        store,
+        aiManager: homeAiManager,
+        forceRefresh: Boolean(opts && opts.forceRefresh),
+        ...(opts && opts.limit != null ? { limit: opts.limit } : {})
+      });
+    } catch (err) {
+      return { ok: false, message: (err && err.message) || String(err) };
+    }
+  });
+  ipcMain.handle('home:refreshRecommendations', async (e, opts) => {
+    try {
+      return await getHomeRecommendations({
+        store,
+        aiManager: homeAiManager,
+        forceRefresh: true,
+        ...(opts && opts.limit != null ? { limit: opts.limit } : {})
+      });
+    } catch (err) {
+      return { ok: false, message: (err && err.message) || String(err) };
+    }
+  });
 
   // Research Librarian.
   //
@@ -1368,6 +1656,46 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
       if (!quiet) console.error('deep research unavailable:', err.message);
       deepResearch = null;
     }
+  }
+
+  // Research Lab (Feature 11-20). Built after search, discovery, graph,
+  // knowledge and the AI service so it reuses all five rather than rebuilding
+  // them. A failure here degrades the Research Lab section to "unavailable";
+  // opening a PDF must never depend on it.
+  let researchLab = null;
+  try {
+    researchLab = createResearchLab({
+      db: store.getDb(),
+      store,
+      userData,
+      search: searchService,
+      research: discovery,
+      knowledge,
+      graph,
+      ai: aiService,
+      broadcast: (channel, payload) => {
+        for (const win of require('electron').BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.webContents.send(channel, payload);
+        }
+      },
+      openDocument: (documentId, location) => {
+        // The renderer owns the reader. Ask it to open the book; the research
+        // service never opens a document itself.
+        for (const win of require('electron').BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send('lab:open-document', { documentId, location: location || {} });
+          }
+        }
+        return { requested: true, documentId: String(documentId) };
+      },
+      log: quiet ? () => {} : (msg) => console.log('[research-lab]', msg)
+    });
+    researchLab.registerIpc({ ipcMain });
+    activeResearchLab = researchLab;
+  } catch (err) {
+    researchLab = null;
+    activeResearchLab = null;
+    if (!quiet) console.error('research lab unavailable:', err && err.message);
   }
 
   // Every AI handler answers with an envelope. A rejected promise loses the
@@ -1778,6 +2106,12 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     failed = errors.length;
     if (imported.length) scheduleAutoOrganize('folder-import');
     return { imported, failed, errors };
+  });
+
+  ipcMain.handle('folders:extractAll', async () => {
+    const report = await extractFolderBooks({ store, importLocal: importOne, importRemote: addRemoteBook, resolve: resolveFolder });
+    if (report.imported.length) { scheduleAutoOrganize('folder-extract'); indexBooksSoon(report.imported); }
+    return report;
   });
 
   /** List every folder entry currently in the library. */
@@ -3448,6 +3782,68 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   // the image the user happened to pick from Downloads.
   registerLearnIpc({ ipcMain, dialog, learn: learnService, broadcast });
 
+  // Batch 3: 72 new channels. Separate namespace, zero overwrite of `learn:*`.
+  if (learn3Service) {
+    try {
+      registerLearn3Ipc({ ipcMain, service3: learn3Service, broadcast });
+    } catch (err) {
+      console.error('[learn3] IPC registration failed:', err && err.message);
+    }
+  }
+
+  // Batch 4 Book Intelligence. One kernel over the app's existing database
+  // connection; every feature service is registered by name. Wrapped so an
+  // extractor failure degrades to "unavailable" in the UI, never a crash.
+  let bookIntel = null;
+  try {
+    const telemetry = require('./bookintel/telemetry').createBookIntelTelemetry();
+    bookIntel = createBookIntel({
+      db: store.getDb(),
+      broadcast: (name, payload) => {
+        telemetry.record(name, payload);
+        try { broadcast(name, payload); } catch (_) {}
+      }
+    });
+    const { createScannerService } = require('./bookintel/scanner');
+    const { createMetadataService } = require('./bookintel/metadata');
+    const { createRelationsService } = require('./bookintel/relations');
+    const { createDnaService } = require('./bookintel/dna');
+    const { createStructureService } = require('./bookintel/structure');
+    const { createPassagesService } = require('./bookintel/passages');
+    const { createFiguresService } = require('./bookintel/figures');
+    const { createEquationsService } = require('./bookintel/equations');
+    const { createCitationsService } = require('./bookintel/citations');
+    const { createAnalyticsService } = require('./bookintel/analytics');
+    const { createCompareService } = require('./bookintel/compare');
+    const { createBookIntelQueries } = require('./bookintel/queries');
+    const { createBookIntelBackup } = require('./bookintel/backup');
+    const opts = { store: bookIntel.store, jobs: bookIntel.jobs, text: bookIntel.text, events: bookIntel.__emit || (() => {}), services: bookIntel.services };
+    const services = {
+      scanner: createScannerService(opts),
+      metadata: createMetadataService(opts),
+      relations: createRelationsService(opts),
+      dna: createDnaService(opts),
+      structure: createStructureService(opts),
+      passages: createPassagesService(opts),
+      figures: createFiguresService(opts),
+      equations: createEquationsService(opts),
+      citations: createCitationsService(opts),
+      analytics: createAnalyticsService(opts),
+      compare: createCompareService(opts),
+      queries: createBookIntelQueries(opts),
+      backup: createBookIntelBackup(opts),
+      telemetry
+    };
+    for (const [name, service] of Object.entries(services)) bookIntel.registerService(name, service);
+    Object.assign(bookIntel.services, services);
+    registerBookIntelIpc({ ipcMain, kernel: bookIntel, services, broadcast });
+    bookIntel.start();
+    activeBookIntel = bookIntel;
+  } catch (err) {
+    bookIntel = null;
+    if (!quiet) console.error('book intelligence unavailable:', err && err.message);
+  }
+
   // Library Explorer: one indexing service, one query surface and one organize
   // service over the same `books` rows every other screen uses. The Trash
   // implementation is Electron's, so a deleted file is recoverable from Finder
@@ -3504,6 +3900,62 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     intelligence = null;
   }
 
+  // Batch 1 knowledge intelligence foundation. It augments search, knowledge,
+  // graph and intelligence; it never replaces them or opens a second database.
+  // Construction is guarded so a missing engine degrades one feature instead of
+  // preventing the window from opening.
+  let kintelService = null;
+  try {
+    kintelService = createKintelService({
+      db: store.getDb(),
+      search: searchService,
+      knowledge,
+      intelligence,
+      intelligenceService: intelligence,
+      graph,
+      scheduler: processScheduler,
+      readStore: store,
+      emit: (event) => broadcast('kintel:event', event),
+      log: quiet ? () => {} : (msg) => console.log('[kintel]', msg)
+    });
+    registerKintelIpc(() => kintelService);
+  } catch (err) {
+    if (!quiet) console.error('kintel service unavailable:', err.message);
+    kintelService = null;
+  }
+
+  // Personal Knowledge Intelligence (Batch 6). Constructed last because it
+  // composes every service above; a failure degrades the second-brain panel to
+  // "unavailable" and never stops the reader opening a PDF.
+  let pkService = null;
+  try {
+    pkService = createPkService({
+      store,
+      db: store.getDb(),
+      services: {
+        graph,
+        knowledge,
+        kintel: kintelService,
+        intelligence,
+        researchLab,
+        ai: aiService,
+        reading: readingService,
+        search: searchService,
+        workspace: researchWorkspace,
+        relationships,
+        library: store,
+        booksDir,
+        userData
+      },
+      emit: (type, payload) => broadcast('pk:event', { type, payload }),
+      log: quiet ? () => {} : (msg) => console.log('[pk]', msg)
+    });
+    registerPkIpc({ ipcMain, service: pkService, log: quiet ? () => {} : (msg) => console.log('[pk]', msg) });
+  } catch (err) {
+    if (!quiet) console.error('personal knowledge unavailable:', err.message);
+    pkService = null;
+  }
+
   // Research Ingest: locate → retrieve → import → order. It shares the finder's
   // download path rather than growing a second one. Registration is wrapped so a
   // construction failure leaves the feature unavailable instead of preventing the
@@ -3530,6 +3982,89 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     if (!quiet) console.error('ingest service unavailable:', err.message);
     ingest = null;
   }
+
+  // Wikipedia. Search is a read; import renders the article locally with
+  // pdf-lib and then takes the ordinary file import path, so the article is a
+  // real book — real page count, real cover, real reader — rather than a
+  // parallel kind of row the rest of the app has to learn about.
+  const wikipedia = createWikipedia({
+    log: quiet ? () => {} : (msg) => console.log('[wikipedia]', msg)
+  });
+  const asWikiError = (err) => (err instanceof WikiError
+    ? { ok: false, code: err.code, error: err.message }
+    : { ok: false, code: 'error', error: (err && err.message) || 'Wikipedia could not be reached.' });
+
+  ipcMain.handle('wikipedia:search', async (e, params = {}) => {
+    try {
+      const result = await wikipedia.search(typeof params.query === 'string' ? params.query : '', {
+        limit: Math.max(1, Math.min(30, Number(params.limit) || 12)),
+        lang: params.lang
+      });
+      return { ok: true, ...result };
+    } catch (err) {
+      return asWikiError(err);
+    }
+  });
+
+  ipcMain.handle('wikipedia:article', async (e, params = {}) => {
+    try {
+      const doc = await wikipedia.article(typeof params.title === 'string' ? params.title : '', { lang: params.lang });
+      return {
+        ok: true,
+        article: {
+          pageid: doc.pageid,
+          title: doc.title,
+          lang: doc.lang,
+          url: doc.url,
+          textLength: doc.text.length,
+          truncated: doc.truncated,
+          preview: doc.text.slice(0, 2000)
+        }
+      };
+    } catch (err) {
+      return asWikiError(err);
+    }
+  });
+
+  ipcMain.handle('wikipedia:import', async (e, params = {}) => {
+    const title = typeof params.title === 'string' ? params.title : '';
+    let rendered = null;
+    try {
+      const doc = await wikipedia.article(title, { lang: params.lang });
+      // The article's own URL is its identity: a redirect lands on the same row
+      // as the canonical title, and importing twice does not shelf a duplicate.
+      const identity = `${doc.lang}:${doc.pageid || doc.title}`;
+      const existing = store.listAll({}).find((book) => String(book.remote_provider || '') === 'wikipedia'
+        && String(book.remote_id || '') === identity);
+      if (existing) return { ok: true, book: store.getBook(existing.id) || existing, created: false };
+
+      rendered = await wikipedia.render(doc);
+      const folderId = params.folderId == null ? null : Number(params.folderId);
+      const book = await importPdf(store, rendered.filePath, booksDir);
+      store.updateBook(book.id, {
+        title: doc.title,
+        origin: 'local',
+        source: 'local',
+        remoteProvider: 'wikipedia',
+        remoteId: identity,
+        remoteUrl: doc.url,
+        storageStatus: 'available',
+        description: doc.text.replace(/\s+/g, ' ').trim().slice(0, 300) || null,
+        ...(Number.isFinite(folderId) && folderId > 0 ? { folderId } : {})
+      });
+      notifyLibraryChanged();
+      scheduleAutoOrganize('wikipedia-import');
+      notifyLibrarianImport(book.id);
+      return { ok: true, book: store.getBook(book.id), created: true, bytes: rendered.bytes };
+    } catch (err) {
+      return asWikiError(err);
+    } finally {
+      // The library keeps its own copy; the render scratch directory goes.
+      if (rendered && typeof rendered.cleanup === 'function') await rendered.cleanup();
+    }
+  });
+
+  ipcMain.handle('wikipedia:status', () => ({ ok: true, ...wikipedia.status() }));
 
   // Discovery hub: the single surface that searches arXiv and Anna's Archive,
   // browses the web and drives the parallel download queue. It is built last
@@ -3560,11 +4095,86 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     discoveryHub = null;
   }
 
+  // Unified Discovery Engine: additive research/discovery federation. Registered
+  // after the existing hub so a failure here leaves every prior feature intact.
+  let unifiedDiscovery = null;
+  try {
+    unifiedDiscovery = createUnifiedDiscovery({
+      db: typeof store.getDb === 'function' ? store.getDb() : store._db,
+      researchSources: require('./research/sources'),
+      localSearch: searchService || null,
+      /* Real transports/resolvers. Without these the engine silently degraded
+         to lexical-only results and every import returned not_found. */
+      fetch: typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null,
+      http: null,
+      getDocument: async (id) => {
+        const key = String(id == null ? '' : id);
+        const localId = key.indexOf('library:') === 0 ? key.slice(8) : key;
+        const row = store.getBook(/^\d+$/.test(localId) ? Number(localId) : localId);
+        if (!row) return null;
+        return {
+          id: key,
+          kind: 'book',
+          source: 'library',
+          title: row.title || row.filename || 'Local document',
+          authors: Array.isArray(row.authors) ? row.authors : (row.author ? [{ name: row.author }] : []),
+          abstract: row.description || '',
+          year: row.year || null,
+          sourceUrl: row.path || null,
+          availability: 'licensed',
+          openAccess: false,
+          keywords: [],
+          raw: row
+        };
+      },
+      settings: {
+        get: (id) => settingsService.get(id),
+        set: (id, value) => settingsService.set(id, value)
+      },
+      extract: require('./search/extract'),
+      indexer: searchService ? { index: (record) => searchService.indexDoc(record) } : null,
+      log: quiet ? () => {} : (msg) => console.log('[unified-discovery]', msg)
+    });
+    registerUnifiedIpc(ipcMain, unifiedDiscovery);
+    broadcast('discovery:unified', { ready: true, sources: unifiedDiscovery.registry.list().length });
+  } catch (err) {
+    if (!quiet) console.error('unified discovery unavailable:', err.message);
+    unifiedDiscovery = null;
+  }
+
+  // Batch 5 (Features 41-50). Additive: one narrow `batch5:call` channel whose
+  // ops are whitelisted in main/batch5/index.js, backed by b5_* tables on the
+  // same database connection. A failed module is recorded, never fatal.
+  let batch5 = null;
+  try {
+    batch5 = registerBatch5({
+      ipcMain,
+      db: store.getDb && store.getDb(),
+      broadcast,
+      ctx: {
+        store,
+        search: searchService,
+        reading: readingService,
+        learn: learnService,
+        journal: journalService,
+        researchLab: getActiveResearchLab ? getActiveResearchLab() : null,
+        ai: typeof getActiveAiService === 'function' ? getActiveAiService() : null,
+        log: quiet ? () => {} : (message) => console.log('[batch5]', message)
+      }
+    });
+    if (!quiet && batch5.failed.length) {
+      console.warn('[batch5] unavailable modules:', batch5.failed.map((f) => f.feature).join(', '));
+    }
+  } catch (err) {
+    if (!quiet) console.error('[batch5] registration failed:', err.message);
+  }
+
   // Agent access (MCP) needs the same services the window uses, so they are
   // handed out here rather than rebuilt in main/mcp. `openTextDocument` is the
   // reader's own opener — the MCP PDF tools therefore read exactly what the
   // document pane reads, including the refusal to read a streamed cloud book.
   return {
+    batch5,
     store,
     booksDir,
     userData,
@@ -3585,14 +4195,18 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     intelligence,
     ingest,
     knowledge,
+    pk: pkService,
     explorer: explorerService,
     reading: readingService,
     journal: journalService,
     paper: paperService,
     discovery: discoveryHub,
+    ldr,
+    researchLab,
     // Additional handles used only by the MCP surface. They are the live service
     // objects, not copies: a tool call and an IPC call land on the same state.
     learn: learnService,
+    learn3: learn3Service,
     text: textEngine,
     settings: settingsService,
     annotations: { loadAnnotations, saveAnnotations, loadLayerState, saveLayerState },
@@ -3613,4 +4227,4 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   };
 }
 
-module.exports = { registerIpc, walkPdfs, supportsScopedBookmarks };
+module.exports = { registerIpc, walkPdfs, supportsScopedBookmarks, getActiveResearchLab, getActiveBookIntel };

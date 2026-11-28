@@ -1,0 +1,18 @@
+{
+  "session_id": "ses_deb5bce51ffeMAcQe6IzD3O1KX",
+  "exit_code": 0,
+  "stages": {
+    "syntax_check": 1773,
+    "engine_load": 155,
+    "artifact_package": 100
+  },
+  "uninstrumented_overhead_ms": 0,
+  "total_duration_ms": 2028,
+  "required_stages": [
+    "syntax_check",
+    "engine_load",
+    "artifact_package"
+  ],
+  "build": "flipbook-batch1-kintel",
+  "generatedAt": "2026-11-25T22:23:18.033Z"
+}

@@ -171,7 +171,8 @@ function createAnnasService({
     } catch (_) {
       parsed = {};
     }
-    const tld = safeTld(parsed.tld) || MIRRORS[0].tld;
+    const storedTld = safeTld(parsed.tld);
+    const tld = MIRRORS.some((mirror) => mirror.tld === storedTld) ? storedTld : MIRRORS[0].tld;
     return {
       tld,
       mirrorHost: (MIRRORS.find((m) => m.tld === tld) || MIRRORS[0]).host,

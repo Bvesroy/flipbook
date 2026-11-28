@@ -43,6 +43,7 @@ const EDGE_KINDS = Object.freeze({
   // --- deterministic, derived from stored metadata -------------------------
   'same-subject': { directed: false, inferred: false, label: 'Same subject' },
   'same-author': { directed: false, inferred: false, label: 'Same author' },
+  'authored-by': { directed: true, inferred: false, label: 'Authored by' },
   'shared-keyword': { directed: false, inferred: true, label: 'Shared keyword' },
   'shared-concept': { directed: false, inferred: true, label: 'Shared concept' },
   citation: { directed: true, inferred: false, label: 'Citation' },
@@ -124,7 +125,7 @@ const MODES = Object.freeze({
     label: 'Paper to paper',
     hint: 'Citation and similarity between documents.',
     nodeKinds: ['book', 'paper', 'author'],
-    edgeKinds: ['citation', 'shared-keyword', 'shared-concept', 'similar-methodology', 'related-research', 'same-author', 'prerequisite']
+    edgeKinds: ['citation', 'shared-keyword', 'shared-concept', 'similar-methodology', 'related-research', 'same-author', 'authored-by', 'prerequisite']
   },
   concepts: {
     label: 'Concepts',
@@ -142,7 +143,7 @@ const MODES = Object.freeze({
     label: 'Authors',
     hint: 'Who wrote what, and who writes together.',
     nodeKinds: ['author', 'book', 'paper', 'topic'],
-    edgeKinds: ['same-author', 'same-subject', 'citation']
+    edgeKinds: ['same-author', 'authored-by', 'same-subject', 'citation']
   },
   timeline: {
     label: 'Timeline',

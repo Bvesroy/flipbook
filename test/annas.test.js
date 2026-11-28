@@ -275,7 +275,16 @@ test('annas sanitize: identifiers, formats and years are allowlisted', () => {
   // An unknown but well-formed TLD is not a mirror this app will talk to, so it
   // resolves back to the default rather than to whatever domain was typed.
   assert.equal(resolveBaseUrl('ru'), 'https://annas-archive.gd');
-  assert.equal(resolveBaseUrl('gs'), 'https://annas-archive.gs');
+  assert.equal(resolveBaseUrl('gs'), 'https://annas-archive.gd');
+  assert.equal(resolveBaseUrl('gl'), 'https://annas-archive.gl');
+});
+
+test('annas client: the mirror allowlist uses the current supported domains', () => {
+  assert.deepEqual(MIRRORS.map((mirror) => mirror.host), [
+    'annas-archive.gd',
+    'annas-archive.gl',
+    'annas-archive.pk'
+  ]);
 });
 
 test('annas sanitize: URLs keep https and lose every other scheme', () => {
@@ -565,7 +574,7 @@ test('annas client: an unreachable mirror is skipped and the next one answers th
   // A registered domain can lose its DNS zone while the catalogue is fine. The
   // reader should get results from a sibling mirror, not a network error.
   const dead = 'annas-archive.gd';
-  const live = 'annas-archive.gs';
+  const live = 'annas-archive.gl';
   const routes = [
     { match: (url) => url.includes(dead), respond: () => ({ throws: 'getaddrinfo ENOTFOUND annas-archive.gd' }) },
     {
@@ -590,7 +599,7 @@ test('annas client: an unreachable mirror is skipped and the next one answers th
 
 test('annas client: an unreachable mirror is skipped for a record page too', async () => {
   const dead = 'annas-archive.gd';
-  const live = 'annas-archive.gs';
+  const live = 'annas-archive.gl';
   const routes = [
     { match: (url) => url.includes(dead), respond: () => ({ throws: 'getaddrinfo ENOTFOUND annas-archive.gd' }) },
     {
@@ -611,7 +620,7 @@ test('annas client: a rate-limited mirror hands over to the next one', async () 
   // A 429 is about this connection, not about the request, so a sibling mirror
   // may well answer — and the reader is told which host was limiting them.
   const busy = 'annas-archive.gd';
-  const live = 'annas-archive.gs';
+  const live = 'annas-archive.gl';
   const routes = [
     { match: (url) => url.includes(busy), respond: () => ({ status: 429, body: 'slow down' }) },
     {
@@ -676,6 +685,24 @@ test('annas client: every mirror down is one honest sentence naming them', async
   assert.deepEqual(hosts, MIRRORS.map((m) => m.host));
 });
 
+test('annas client: a rate-limited mirror is not misreported as wholly unreachable', async () => {
+  const fetchImpl = fakeFetch([
+    { match: (url) => url.includes('annas-archive.gd'), respond: () => ({ status: 429, body: 'slow down' }) },
+    { match: () => true, respond: () => ({ throws: 'getaddrinfo ENOTFOUND' }) }
+  ]);
+  const client = makeClient(fetchImpl);
+
+  await assert.rejects(
+    () => client.search({ query: 'x', key: 'secret-key-123', tld: 'gd' }),
+    (err) => {
+      assert.equal(err.code, 'rate');
+      assert.match(err.message, /rate limiting/i);
+      assert.doesNotMatch(err.message, /could not be reached on any mirror/i);
+      return true;
+    }
+  );
+});
+
 // ------------------------------------------------------------------ service --
 
 /** A service over a real SQLite file, a fake mirror and a memory secret store. */
@@ -712,10 +739,19 @@ test('annas service: settings default to a library folder outside the app', () =
   assert.equal(settings.saveMode, 'reference');
   assert.throws(() => service.updateSettings({ tld: 'ru' }), (err) => err.code === 'invalid');
   assert.throws(() => service.updateSettings({ libraryDir: 'relative/path' }), (err) => err.code === 'invalid');
-  const moved = service.updateSettings({ tld: 'gs', pageSize: 30 });
-  assert.equal(moved.tld, 'gs');
-  assert.equal(moved.mirrorHost, 'annas-archive.gs');
+  const moved = service.updateSettings({ tld: 'pk', pageSize: 30 });
+  assert.equal(moved.tld, 'pk');
+  assert.equal(moved.mirrorHost, 'annas-archive.pk');
   assert.equal(moved.pageSize, 30);
+});
+
+test('annas service: a saved retired mirror is normalized to the current default', () => {
+  const { service, store } = makeService();
+  store.setState('annas.settings', JSON.stringify({ tld: 'gs' }));
+
+  const settings = service.settings();
+  assert.equal(settings.tld, 'gd');
+  assert.equal(settings.mirrorHost, 'annas-archive.gd');
 });
 
 test('annas service: search without a key says so instead of trying anonymously', async () => {
@@ -729,7 +765,7 @@ test('annas service: search without a key says so instead of trying anonymously'
 });
 
 test('annas service: the page names the mirror that answered, not the one configured', async () => {
-  const live = 'annas-archive.gs';
+  const live = 'annas-archive.gl';
   const routes = [
     { match: (url) => url.includes('annas-archive.gd'), respond: () => ({ throws: 'getaddrinfo ENOTFOUND annas-archive.gd' }) },
     {
@@ -744,7 +780,7 @@ test('annas service: the page names the mirror that answered, not the one config
 
   assert.equal(result.count, 2, 'the sibling mirror served the search');
   assert.equal(result.mirror, live);
-  assert.equal(result.tld, 'gs');
+  assert.equal(result.tld, 'gl');
   assert.equal(service.status().lastError, null);
 });
 

@@ -87,7 +87,8 @@ the same host, and is dropped on a fresh sign-in when the mirror rejects it.
 ### 3.2 Network policy
 
 - **Fixed mirror list, used as a fallback chain.** `main/annas/client.js` ships
-  `MIRRORS` (`.gd`, `.gs`, `.se`). An unknown TLD resolves to the default instead
+  `MIRRORS` (`.gd`, `.gl`, `.pk`). A saved selection for a retired mirror is
+  normalized to the default. An unknown TLD resolves to the default instead
   of accepting attacker-shaped input. A retired Anna's Archive domain can be
   re-registered by someone else, which is why the list is closed rather than
   free-form.
@@ -98,9 +99,9 @@ the same host, and is dropped on a fresh sign-in when the mirror rejects it.
   surface names the host that actually served the page. An auth rejection, a
   record refusal or a 5xx is **not** retried anywhere: that is a statement about
   the request, and repeating it across three hosts is how a client turns a rate
-  limit into a ban. When no mirror answers, one sentence lists every host tried
-  and says which way it failed. A 429 on the sign-in POST is a rate limit, never
-  a rejected key.
+  limit into a ban. When no mirror answers, the error distinguishes a rate limit
+  on one or more mirrors from an outage across the entire list. A 429 on the
+  sign-in POST is a rate limit, never a rejected key.
 - **A failed search is not cached.** The fifteen-minute search cache stores
   answers, not outages, so a minute of downtime cannot become fifteen minutes of
   "no results found" served from a cached failure.

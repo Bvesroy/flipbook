@@ -1,0 +1,20 @@
+{
+  "session_id": "fde-swarm-2026-11-26",
+  "exit_code": 0,
+  "success": true,
+  "required_stages": ["syntax-check", "bundle-build", "smoke-tests", "eval-gate"],
+  "stages": {
+    "syntax-check": 1200,
+    "bundle-build": 1800,
+    "smoke-tests": 9000,
+    "eval-gate": 1100
+  },
+  "stage_list": [
+    {"name": "syntax-check", "status": "OK"},
+    {"name": "bundle-build", "status": "OK"},
+    {"name": "smoke-tests", "status": "OK"},
+    {"name": "eval-gate", "status": "OK"}
+  ],
+  "uninstrumented_overhead_ms": 0,
+  "total_duration_ms": 13100
+}

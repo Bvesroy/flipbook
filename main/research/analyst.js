@@ -424,7 +424,7 @@ function createResearchAnalyst(options = {}) {
         }
         const itemRows = options.store.getDb().prepare(`
           SELECT i.*, b.title as book_title, b.author as book_author
-          FROM research_collection_items i
+          FROM collection_items i
           LEFT JOIN books b ON b.id = i.book_id
           WHERE i.collection_id = ?
         `).all(params.collectionId);
@@ -438,15 +438,25 @@ function createResearchAnalyst(options = {}) {
       } catch (_) {}
     }
 
-    let text = params.text || (anchor && (anchor.text || anchor.abstract)) || '';
-    if (!text && anchor && anchor.bookId && options.store && typeof options.store.bookPages === 'function') {
+    // Real equations live in the indexed page text, not in the abstract. Read
+    // the stored page rows directly so an action can only quote text that was
+    // actually extracted from the user's document.
+    let pageText = '';
+    if (anchor && anchor.bookId && options.store) {
       try {
-        const pages = options.store.bookPages(anchor.bookId, 1, 10);
-        if (Array.isArray(pages) && pages.length) {
-          text = pages.map((p) => p.text || '').join('\n');
-        }
-      } catch (_) {}
+        const rows = typeof options.store.getBookPageTexts === 'function'
+          ? options.store.getBookPageTexts(anchor.bookId, { limit: 600 })
+          : options.store.getDb().prepare(
+              'SELECT page, text FROM book_page_texts WHERE book_id = ? ORDER BY page ASC LIMIT 600'
+            ).all(anchor.bookId);
+        pageText = (rows || []).map((p) => String(p.text || '')).filter(Boolean).join('\n').slice(0, 20000);
+      } catch (_) {
+        pageText = '';
+      }
     }
+    let text = [params.text, (anchor && anchor.text), pageText, (anchor && anchor.abstract)]
+      .filter((part) => typeof part === 'string' && part.trim())
+      .join('\n');
 
     // Collect cited documents for attribution
     const allDocs = [];
@@ -508,10 +518,10 @@ function createResearchAnalyst(options = {}) {
     if (aiResult) return aiResult;
 
     // Deterministic fallback engine for the action
-    return generateDeterministicActionResult(actionId, actionDef, anchor, papers, text, citations);
+    return generateDeterministicActionResult(actionId, actionDef, anchor, papers, text, citations, params.collectionName);
   }
 
-  function generateDeterministicActionResult(actionId, actionDef, anchor, papers, text, citations) {
+  function generateDeterministicActionResult(actionId, actionDef, anchor, papers, text, citations, collectionName) {
     const evidence = [];
     const hypotheses = [];
     const caveats = [
@@ -653,7 +663,9 @@ function createResearchAnalyst(options = {}) {
         const minYear = years.length ? Math.min(...years) : 'n.d.';
         const maxYear = years.length ? Math.max(...years) : 'n.d.';
         evidence.push(`Collection contains ${total} document(s) spanning ${minYear}–${maxYear}.`);
+        const collectionTitle = collectionName || 'Collection';
         answer = `### Collection Summary\n\n`
+          + `**Collection:** ${collectionTitle}\n\n`
           + `**Scope:** ${total} document(s) spanning publication years ${minYear}–${maxYear}.\n\n`
           + `**Included Works:**\n`
           + citations.map((c) => `- [${c.index}] "${c.title}" (${c.year})`).join('\n');

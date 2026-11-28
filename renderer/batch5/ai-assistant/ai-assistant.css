@@ -1,0 +1,649 @@
+/* ============================================================================
+   Batch 5 · Feature 47 — source-grounded AI reading assistant.
+
+   Every selector is scoped under [data-b5="ai-assistant"]; every colour,
+   spacing value, radius, shadow and timing comes from renderer/tokens.css.
+   Light and dark follow :root[data-theme='dark'] — no raw hex lives here.
+
+   Visual grammar: the assistant answer is plain prose (never a quotation),
+   and the citation rail is the only surface allowed to show a book passage.
+   ========================================================================== */
+
+[data-b5="ai-assistant"][data-b5="ai-assistant"] { all: unset; }
+
+[data-b5="ai-assistant"] {
+  /* `all: unset` above would also unset display; restore the panel box only. */
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--fg-primary);
+  background: var(--bg-content);
+}
+
+[data-b5="ai-assistant"] *,
+[data-b5="ai-assistant"] *::before,
+[data-b5="ai-assistant"] *::after { box-sizing: border-box; }
+
+[data-b5="ai-assistant"] [hidden] { display: none !important; }
+
+[data-b5="ai-assistant"] :focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ------------------------------------------------------------------ head -- */
+
+[data-b5="ai-assistant"] .b5-ai-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+[data-b5="ai-assistant"] .b5-ai-head__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  color: var(--fg-primary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-head__sub {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+  line-height: var(--leading-snug);
+}
+
+/* --------------------------------------------------------------- controls -- */
+
+[data-b5="ai-assistant"] .b5-ai-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+[data-b5="ai-assistant"] .b5-ai-field:last-child:nth-child(3) { grid-column: 1 / -1; }
+
+[data-b5="ai-assistant"] .b5-ai-field__label {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-select,
+[data-b5="ai-assistant"] .b5-ai-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-lg);
+  padding: 5px var(--space-2);
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--fg-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  transition: background var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out);
+}
+
+[data-b5="ai-assistant"] .b5-ai-select:hover:not(:disabled),
+[data-b5="ai-assistant"] .b5-ai-input:hover:not(:disabled) { background: var(--bg-hover); }
+
+[data-b5="ai-assistant"] .b5-ai-select:focus-visible,
+[data-b5="ai-assistant"] .b5-ai-input:focus-visible {
+  background: var(--bg-input-focus);
+  border-color: var(--accent);
+}
+
+[data-b5="ai-assistant"] .b5-ai-input::placeholder { color: var(--fg-placeholder); }
+
+/* ---------------------------------------------------------------- context -- */
+
+[data-b5="ai-assistant"] .b5-ai-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-raised);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+
+[data-b5="ai-assistant"] .b5-ai-context__label {
+  font-weight: var(--weight-semibold);
+  color: var(--fg-tertiary);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  font-size: var(--text-2xs);
+}
+
+[data-b5="ai-assistant"] .b5-ai-context__value { color: var(--fg-secondary); }
+
+[data-b5="ai-assistant"] .b5-ai-context__hint {
+  flex: 1 1 100%;
+  color: var(--fg-tertiary);
+  font-style: italic;
+}
+
+/* ------------------------------------------------------------------ feed -- */
+
+[data-b5="ai-assistant"] .b5-ai-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-1) var(--space-2);
+  scrollbar-width: thin;
+}
+
+[data-b5="ai-assistant"] .b5-ai-empty {
+  margin: auto;
+  max-width: 42ch;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-6) var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-empty__title {
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--fg-primary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-empty__body {
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--fg-tertiary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-suggestion {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--fg-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out),
+              transform var(--duration-press) var(--ease-out);
+}
+
+[data-b5="ai-assistant"] .b5-ai-suggestion:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-hairline);
+}
+
+[data-b5="ai-assistant"] .b5-ai-suggestion:active { transform: scale(var(--press-scale-card)); }
+
+/* ------------------------------------------------------------------ turns -- */
+
+[data-b5="ai-assistant"] .b5-ai-turn,
+[data-b5="ai-assistant"] .b5-ai-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-turn__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-turn__who {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-turn__tag {
+  font-size: var(--text-2xs);
+  color: var(--fg-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-b5="ai-assistant"] .b5-ai-turn--user .b5-ai-turn__question {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--accent-subtle);
+  color: var(--fg-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ----------------------------------------------------------------- answer --
+   NOTE: no blockquote selector appears in this block, by design. Generated
+   answer text is always a <div>/<p>, labelled as assistant text, and is never
+   styled as a book quotation. */
+
+[data-b5="ai-assistant"] .b5-ai-answer__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+}
+
+[data-b5="ai-assistant"] .b5-ai-answer__disclaimer {
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+[data-b5="ai-assistant"] .b5-ai-answer__text {
+  font-family: var(--font-reader);
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
+  color: var(--fg-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-b5="ai-assistant"] .b5-ai-para { margin: 0; }
+[data-b5="ai-assistant"] .b5-ai-para + .b5-ai-para { margin-top: var(--space-2); }
+
+[data-b5="ai-assistant"] .b5-ai-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+
+[data-b5="ai-assistant"] .b5-ai-list li::marker { color: var(--fg-quaternary); }
+
+[data-b5="ai-assistant"] .b5-ai-answer__thinking,
+[data-b5="ai-assistant"] .b5-ai-note {
+  font-size: var(--text-xs);
+  color: var(--fg-tertiary);
+  font-style: italic;
+}
+
+[data-b5="ai-assistant"] .b5-ai-inline-cite {
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  vertical-align: super;
+  cursor: pointer;
+}
+
+[data-b5="ai-assistant"] .b5-ai-text--shimmer {
+  animation: b5-ai-shimmer 1.4s var(--ease-in-out) infinite;
+}
+
+@keyframes b5-ai-shimmer {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
+}
+
+[data-b5="ai-assistant"] .b5-ai-review {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger-subtle);
+  border-radius: var(--radius-md);
+  background: var(--danger-subtle);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+[data-b5="ai-assistant"] .b5-ai-review::before {
+  content: '!';
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: var(--bg-elevated);
+  font-size: var(--text-2xs);
+}
+
+/* ---------------------------------------------------------- citations rail --
+   The rail is mandatory. It is the only place verbatim book text is shown. */
+
+[data-b5="ai-assistant"] .b5-ai-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+[data-b5="ai-assistant"] .b5-ai-rail__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-secondary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-rail__count {
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+[data-b5="ai-assistant"] .b5-ai-rail__empty,
+[data-b5="ai-assistant"] .b5-ai-rail__pending {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--fg-tertiary);
+  font-style: italic;
+}
+
+[data-b5="ai-assistant"] .b5-ai-rail__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-rail__item { margin: 0; padding: 0; }
+
+[data-b5="ai-assistant"] .b5-ai-cite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out),
+              transform var(--duration-press) var(--ease-out);
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-hairline);
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite:active { transform: scale(var(--press-scale-card)); }
+
+[data-b5="ai-assistant"] .b5-ai-cite__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__loc,
+[data-b5="ai-assistant"] .b5-ai-cite__confidence {
+  font-size: var(--text-2xs);
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__open {
+  align-self: flex-start;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--accent-fg);
+}
+
+/* Verbatim book passage — distinct left rule, reading serif, tinted ground. */
+[data-b5="ai-assistant"] .b5-ai-cite__quote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--success);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--success-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__quote-text {
+  font-family: var(--font-reader);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  color: var(--fg-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Inference is deliberately NOT a blockquote and has no quote styling. */
+[data-b5="ai-assistant"] .b5-ai-cite__passage--inference {
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__inference-text,
+[data-b5="ai-assistant"] .b5-ai-cite__uncertain-text {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--fg-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Low-confidence OCR is separated from verified quotations, not quoted. */
+[data-b5="ai-assistant"] .b5-ai-cite__passage--uncertain {
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--danger);
+  border-radius: var(--radius-md);
+  background: var(--danger-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__badge {
+  align-self: flex-start;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+[data-b5="ai-assistant"] .b5-ai-cite__badge--verbatim { background: var(--success-subtle); color: var(--success); }
+[data-b5="ai-assistant"] .b5-ai-cite__badge--inference { background: var(--bg-pressed); color: var(--fg-secondary); }
+[data-b5="ai-assistant"] .b5-ai-cite__badge--review { background: var(--danger-subtle); color: var(--danger); }
+
+/* ------------------------------------------------------------------ error -- */
+
+[data-b5="ai-assistant"] .b5-ai-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: 1px solid var(--danger-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--danger-subtle);
+}
+
+[data-b5="ai-assistant"] .b5-ai-error__title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--danger);
+}
+
+[data-b5="ai-assistant"] .b5-ai-error__body {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------- composer -- */
+
+[data-b5="ai-assistant"] .b5-ai-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-hairline);
+}
+
+[data-b5="ai-assistant"] .b5-ai-composer__input {
+  min-height: 60px;
+  max-height: 180px;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+  line-height: var(--leading-normal);
+  font-family: var(--font-ui);
+}
+
+[data-b5="ai-assistant"] .b5-ai-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+[data-b5="ai-assistant"] .b5-ai-btn {
+  min-height: var(--control-lg);
+  padding: 4px var(--space-4);
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-md);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out),
+              transform var(--duration-press) var(--ease-out);
+}
+
+[data-b5="ai-assistant"] .b5-ai-btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--fg-on-accent);
+}
+
+[data-b5="ai-assistant"] .b5-ai-btn--primary:hover:not(:disabled) { background: var(--accent-pressed); }
+
+[data-b5="ai-assistant"] .b5-ai-btn--quiet {
+  background: var(--bg-raised);
+  color: var(--fg-secondary);
+}
+
+[data-b5="ai-assistant"] .b5-ai-btn--quiet:hover:not(:disabled) { background: var(--bg-hover); }
+[data-b5="ai-assistant"] .b5-ai-btn:active:not(:disabled) { transform: scale(var(--press-scale-btn)); }
+[data-b5="ai-assistant"] .b5-ai-btn:disabled { opacity: 0.5; cursor: default; }
+
+[data-b5="ai-assistant"] .b5-ai-status {
+  min-height: var(--text-xs);
+  font-size: var(--text-2xs);
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-b5="ai-assistant"] .b5-ai-status[data-kind="error"] { color: var(--danger); }
+[data-b5="ai-assistant"] .b5-ai-status[data-kind="busy"] { color: var(--accent-fg); }
+
+/* --------------------------------------------------------------- responsive --
+   Narrow drawers stack scope/mode; the rail stays below the answer. */
+
+@media (max-width: 420px) {
+  [data-b5="ai-assistant"] .b5-ai-controls { grid-template-columns: minmax(0, 1fr); }
+  [data-b5="ai-assistant"] .b5-ai-field:last-child:nth-child(3) { grid-column: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-b5="ai-assistant"] .b5-ai-text--shimmer { animation: none; }
+  [data-b5="ai-assistant"] * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

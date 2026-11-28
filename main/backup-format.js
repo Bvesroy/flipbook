@@ -2,7 +2,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 
 const BACKUP_FORMAT_IDENTIFIER = 'FLIPBOOK_BACKUP';
-const BACKUP_FORMAT_VERSION = '1.0.0';
+const BACKUP_FORMAT_VERSION = '1.1.0';
+const SUPPORTED_BACKUP_VERSIONS = Object.freeze(['1.0.0', '1.1.0']);
 const BACKUP_FILE_EXTENSION = '.flipbookbackup';
 
 /**

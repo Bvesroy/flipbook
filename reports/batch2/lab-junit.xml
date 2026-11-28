@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+<testsuite name="flipbook-research-lab" tests="19" failures="0" errors="0">
+	<testcase name="lab contracts: closed vocabularies are stable and disjoint" time="0.000719" classname="test"/>
+	<testcase name="lab contracts: pure helpers are deterministic" time="0.000320" classname="test"/>
+	<testcase name="lab schema: creates nine additive tables, is idempotent, preserves existing tables" time="0.006270" classname="test"/>
+	<testcase name="lab store: sessions persist and update across instances" time="0.004391" classname="test"/>
+	<testcase name="lab store: agents upsert in place and evidence deduplicates" time="0.004805" classname="test"/>
+	<testcase name="lab store: notes, reports, versions, citations and events round-trip" time="0.004005" classname="test"/>
+	<testcase name="lab evidence: collect persists real passages with exact quotes and no fabricated metadata" time="0.004530" classname="test"/>
+	<testcase name="lab evidence: dedupe, validate, conflicts and coverage are honest" time="0.004929" classname="test"/>
+	<testcase name="autonomous agent: decomposes, runs agents concurrently and produces a structured report" time="0.029489" classname="test"/>
+	<testcase name="autonomous agent: no evidence produces an honest insufficient-evidence result" time="0.025594" classname="test"/>
+	<testcase name="orchestrator: cancel, pause/resume and retryAgent are persisted controls" time="0.004513" classname="test"/>
+	<testcase name="all ten feature factories build and answer through one additive service" time="0.011358" classname="test"/>
+	<testcase name="claim verification classifies with real evidence and never treats model prose as proof" time="0.007387" classname="test"/>
+	<testcase name="research gap discovery distinguishes acknowledged, inferred and speculative gaps" time="0.004568" classname="test"/>
+	<testcase name="citation network separates verified citation edges from local similarity" time="0.003703" classname="test"/>
+	<testcase name="exports preserve real citation metadata" time="0.000393" classname="test"/>
+	<testcase name="integration: Research Lab is expand-only and its IPC seam is exact" time="0.000676" classname="test"/>
+	<testcase name="integration: renderer Research Lab files are classic IIFEs using only the lab bridge" time="0.000670" classname="test"/>
+	<testcase name="IPC: every service result is structured-cloneable (no nested promises)" time="0.005789" classname="test"/>
+	<!-- tests 19 -->
+	<!-- suites 0 -->
+	<!-- pass 19 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 271.969541 -->
+</testsuite>
+</testsuites>

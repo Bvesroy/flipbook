@@ -1,0 +1,128 @@
+{
+  "verdict": "FAIL",
+  "generatedAt": "2026-11-26",
+  "scope": ["main/pk/", "renderer/pk/"],
+  "syntax": {
+    "tool": "node --check",
+    "jsFilesChecked": 37,
+    "jsPass": 37,
+    "jsFail": 0,
+    "nonJsFiles": ["renderer/pk/pk.css"],
+    "nonJsResult": "FAIL with ERR_UNKNOWN_FILE_EXTENSION - node --check is not applicable to CSS; not a code defect"
+  },
+  "integrationAudit": {
+    "command": "node tools/integration-audit.js --json",
+    "exit": 0,
+    "generatedAt": "2026-11-25T22:39:55.701Z",
+    "blockersTotal": 12,
+    "blockersMentioningPk": 2,
+    "pkBlockers": [
+      "table \"IF\" is declared with different shapes by 9 modules: ... main/pk/migrations.js:6, main/pk/migrations.js:35",
+      "table \"library_state\" is declared with different shapes by 3 modules: main/pk/migrations.js:126, main/reading/schema.js:48, main/store.js:152"
+    ],
+    "pkChannels": 57,
+    "pkUnhandledChannels": 0,
+    "pkDuplicateChannels": 0,
+    "pkDeadChannels": 0,
+    "pkUnreachableChannels": 0,
+    "repoUnhandledChannels": ["batch5:call"],
+    "repoDuplicates": 0,
+    "repoUnresolved": 1,
+    "repoUnreachable": 44,
+    "deadFiles": ["main/batch5/core.js", "main/batch5/selection-toolbar/ipc.js", "main/batch5/workspace-tabs/index.js"],
+    "handledCount": 943,
+    "invokedCount": 900
+  },
+  "fullSuite": {
+    "command": "npm test",
+    "exit": 1,
+    "baseline": { "tests": 1884, "pass": 1846, "fail": 5, "skipped": 33 },
+    "observed": { "tests": 1945, "pass": 1899, "fail": 13, "skipped": 33, "cancelled": 0, "suites": 36 },
+    "deltas": { "tests": 61, "pass": 53, "fail": 8, "skipped": 0 },
+    "failuresIncreased": true,
+    "newFailureNames": null,
+    "newFailureAttributionNote": "Baseline failure names were not supplied; 10 of 13 failures are in newly added untracked test/pk-*.test.js files. Exact new-failure attribution is inferred, not proven.",
+    "failures": [
+      { "name": "seam: a required book reference is a foreign key", "file": "test/integration-seams.test.js", "error": "a required book_id must declare REFERENCES books(id) so deleting a book cannot orphan it" },
+      { "name": "seam: every channel preload exposes is answered by main", "file": "test/integration-seams.test.js", "error": "a channel with no handler rejects at runtime, which surfaces as a dead button" },
+      { "name": "preload.js contains all 57 pk channel literals", "file": "test/pk-integrity.test.js", "error": "preload.js missing channel literal pk:status (status)" },
+      { "name": "main/pk/ipc.js registers each channel exactly once", "file": "test/pk-integrity.test.js", "error": "ipc.js should register pk:status exactly once (expected 1, actual 0)" },
+      { "name": "renderer/index.html still links legacy css/js seams", "file": "test/pk-integrity.test.js", "error": "renderer/index.html missing leon-vasari-effects.css" },
+      { "name": "all pk_ tables use CREATE TABLE IF NOT EXISTS", "file": "test/pk-schema.test.js", "error": "pk_state DDL lacks IF NOT EXISTS" },
+      { "name": "ideas save/list/get/remove/connect roundtrip", "file": "test/pk-store.test.js", "error": "ideas.save.idea.book_id is undefined" },
+      { "name": "claims save/evidenceFor/trace roundtrip", "file": "test/pk-store.test.js", "error": "claims.save.claim.quote is undefined" },
+      { "name": "gaps save/list/clear roundtrip", "file": "test/pk-store.test.js", "error": "gaps.list should include saved gap" },
+      { "name": "connections save/list/clear roundtrip", "file": "test/pk-store.test.js", "error": "connections.list should include saved connection" },
+      { "name": "assistant conversation/message/history/clear roundtrip", "file": "test/pk-store.test.js", "error": "store.assistant.history is not a function" },
+      { "name": "jobs enqueue/next/complete/status roundtrip", "file": "test/pk-store.test.js", "error": "jobs.enqueue.job.result is undefined" },
+      { "name": "a scanned page is read by OCR only when asked, and the reading is cached", "file": "test/text.test.js", "error": "'native' == 'ocr'" }
+    ],
+    "verifiedFalsePositives": {
+      "pkIntegrity": "findFile(basename) walks backup/, backups/, node_modules/ and reads wrong files; real renderer/index.html has both leon-vasari links (lines 82, 1075)",
+      "pkSchema": "sqlite_master.sql strips IF NOT EXISTS; main/pk/schema.js:58 source DDL is correct"
+    }
+  },
+  "targetedScripts": [
+    { "script": "test:leon-vasari", "exit": 0, "tests": 5, "pass": 5, "fail": 0, "skipped": 0 },
+    { "script": "test:panelui", "exit": 0, "tests": 13, "pass": 13, "fail": 0, "skipped": 0 },
+    { "script": "test:pageturn:contract", "exit": 0, "tests": 16, "pass": 16, "fail": 0, "skipped": 0 },
+    { "script": "test:pageturn:ui", "exit": 1, "error": "Missing script: \"test:pageturn:ui\"" },
+    {
+      "script": "test:pageturn",
+      "note": "fallback for missing test:pageturn:ui",
+      "npmExit": 0,
+      "tapRoot": "not ok 1 - page turn engine",
+      "subtests": 8,
+      "subtestsFailed": 2,
+      "failures": [
+        { "name": "the engine keeps the original reader contract", "error": "a normal turn takes the original 500 ms (expected 500, actual 400)", "line": 188 },
+        { "name": "single mode is a one-page portrait surface", "error": "one page at a time (expected portrait, actual landscape)", "line": 286 }
+      ]
+    }
+  ],
+  "protectedFiles": {
+    "baselineAvailable": false,
+    "baselineNote": "Session-start SHA-256 values were not available to this subagent; no baseline file found. All current hashes match git HEAD.",
+    "files": {
+      "renderer/tabs/document-pane.js": "f24fb054f0f6c6dcbb691cbc8aea386004dcf6361064857f152e29541daf7c38",
+      "renderer/leon-vasari-effects.css": "b606a9931448f2e539aa577d48715f477a1737bba5362570e2c87001d06dbe08",
+      "renderer/leon-vasari-effects.js": "5d6c21a95233a40b8154ca774fbc9eb7efcbb9624bf4540795cfd0cfd5474cc7",
+      "renderer/panelui-components.css": "6942238e5ecf89281b60a300b92fe5610006d4e00af9027aaf16833f59b3f63c",
+      "renderer/panelui.js": "95a823ed3687b45ed4329be45a3e9e70d436426cce8256524b961ac056125432",
+      "test/pageturn-contract.test.js": "d740272b66a1e5da3ec78d57c215968d9b33e8e34078e61dbe26cc7d22db50ff",
+      "test/pageturn-ui.test.js": "b67a1ee9810b2bcd6f6f2f1d27aae237d8fa1316f3235e0bced83e71a9e9addb",
+      "test/leon-vasari-effects.test.js": "e019e05add2f7a963bb8b586e5f2ad314e3ec5099a7fd80750691581936111b8"
+    },
+    "allMatchHead": true
+  },
+  "loadSmoke": {
+    "stubCommand": { "exit": 1, "error": "Error: stub at main/pk/service.js:51", "expected": true },
+    "inMemoryScript": {
+      "exit": 0,
+      "statusOk": true,
+      "namespace": "pk",
+      "version": 6,
+      "featureCount": 14,
+      "allFeaturesTrue": true,
+      "features": ["graph", "profile", "ideas", "timeline", "assistant", "recall", "projects", "evidence", "gaps", "connections", "dashboard", "privacy", "background", "telemetry"],
+      "failureCount": 0,
+      "countsAllZero": true,
+      "dashboardOk": true,
+      "dashboardKeys": ["ok", "generatedAt", "tiles", "caveats", "errors"]
+    }
+  },
+  "requiredFixes": [
+    "Fix test/pk-integrity.test.js findFile() to use exact paths instead of first basename match in repo walk",
+    "Assert IF NOT EXISTS against main/pk/schema.js source text, not sqlite_master.sql",
+    "Resolve PK store roundtrip failures: fixture vocabulary, store.assistant.history API, nested undefined values",
+    "Add test:pageturn:ui script or update callers/docs to test:pageturn",
+    "Triage library_state and IF multi-shape blockers in main/pk/migrations.js"
+  ],
+  "residualRisks": [
+    "Audit generatedAt is a previous-day UTC snapshot",
+    "Baseline failure names unavailable; new-failure attribution inferred from file provenance",
+    "PK CSS not validated by a CSS-aware parser",
+    "npm exit 0 masks failed TAP root in test:pageturn; CI keyed on exit code will miss it",
+    "Temp captures were wiped by a server restart; page-turn UI failure detail recovered by a labelled re-run"
+  ]
+}

@@ -1042,3 +1042,89 @@
 :root[data-theme='dark'] .set-modal__footer {
   border-top-color: rgba(255, 255, 255, 0.08);
 }
+
+/* ---------------------------------------------------------------- About ---
+   Release notes in the About panel. The depth is `about.changelog.window`:
+   one release with its headlines, or every release in full.
+   ------------------------------------------------------------------------ */
+
+.set-about-changelog {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+}
+
+.set-about-changelog__title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-secondary, rgba(60, 60, 67, 0.6));
+  margin-bottom: 10px;
+}
+
+.set-about-changelog__body {
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.set-about-changelog__note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-secondary, rgba(60, 60, 67, 0.6));
+}
+
+.set-about-release + .set-about-release {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.06));
+}
+
+.set-about-release__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.set-about-release__version {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-primary, #1c1c1e);
+}
+
+.set-about-release__groups {
+  font-size: 11px;
+  color: var(--fg-secondary, rgba(60, 60, 67, 0.55));
+}
+
+.set-about-release__lines {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.set-about-release__lines li {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-primary, #1c1c1e);
+}
+
+:root[data-theme='dark'] .set-about-changelog,
+:root[data-theme='dark'] .set-about-release + .set-about-release {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .set-about-changelog__title,
+:root[data-theme='dark'] .set-about-changelog__note,
+:root[data-theme='dark'] .set-about-release__groups {
+  color: rgba(235, 235, 245, 0.6);
+}
+
+:root[data-theme='dark'] .set-about-release__version,
+:root[data-theme='dark'] .set-about-release__lines li {
+  color: rgba(235, 235, 245, 0.92);
+}

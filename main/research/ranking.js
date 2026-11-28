@@ -464,6 +464,15 @@ function createRankingEngine(options = {}) {
       });
     }
 
+    // An exclusion is evidence too. Reporting it as 0 made an explicitly
+    // unwanted topic indistinguishable from a merely unmentioned one; the
+    // signal must carry a signed penalty so callers can explain the drop and
+    // so the weighted mean actually pushes the paper down.
+    if (matchedExcluded.length > 0) {
+      const strength = clamp01((matchedExcluded.length / Math.max(1, exclTopics.length)) * 1.6);
+      userTopicsVal = -(0.35 + 0.65 * strength);
+    }
+
     const signals = {
       semantic: { value: semanticResult.value, lexical: semanticResult.lexical !== false },
       topic: { value: topics > 0 ? clamp01(topics * 1.6) : (topicSet(candidate).size ? 0 : null) },
@@ -500,11 +509,10 @@ function createRankingEngine(options = {}) {
       totalWeight += weight;
     }
 
+    // The exclusion penalty is already a signed userTopics signal and is part
+    // of the weighted mean. Applying a second multiplier here would penalise
+    // the same evidence twice while the explanation reports only one reason.
     let raw = totalWeight > 0 ? weighted / totalWeight : 0;
-    // Penalty if paper matches excluded topics
-    if (matchedExcluded.length > 0) {
-      raw *= 0.2;
-    }
     const scoreValue = Number(clamp01(raw).toFixed(4));
 
     return {
@@ -548,8 +556,12 @@ function createRankingEngine(options = {}) {
     if (signals.savedDocuments && signals.savedDocuments.value !== null && signals.savedDocuments.value >= 0.25) {
       add('savedDocuments', (BASE_WEIGHTS.savedDocuments || 0.05) * signals.savedDocuments.value, 'Related to documents in your saved collections.');
     }
-    if (signals.userTopics && signals.userTopics.preferred && signals.userTopics.preferred.length) {
-      add('userTopics', (BASE_WEIGHTS.userTopics || 0.07) * (signals.userTopics.value || 1), `Matches your preferred research topic (${signals.userTopics.preferred.slice(0, 2).join(', ')}).`);
+    if (signals.userTopics && signals.userTopics.preferred && signals.userTopics.preferred.length && signals.userTopics.value > 0) {
+      add('userTopics', (BASE_WEIGHTS.userTopics || 0.07) * signals.userTopics.value, `Matches your preferred research topic (${signals.userTopics.preferred.slice(0, 2).join(', ')}).`);
+    }
+    if (signals.userTopics && signals.userTopics.excluded && signals.userTopics.excluded.length) {
+      const penalty = (BASE_WEIGHTS.userTopics || 0.07) * Math.abs(signals.userTopics.value);
+      add('userTopics', -penalty, `Excluded by your topic preferences (${signals.userTopics.excluded.slice(0, 2).join(', ')}).`);
     }
 
     if (signals.topic.value !== null && signals.topic.value >= 0.35) {

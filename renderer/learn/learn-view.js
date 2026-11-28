@@ -142,6 +142,11 @@
     const s = state();
     const surface = s.learnSurface || 'home';
     host.classList.add('content--learn');
+    if (surface === 'batch3') {
+      if (window.Learn3 && typeof window.Learn3.mount === 'function') window.Learn3.mount(host);
+      else host.replaceChildren(errorPanel(new Error('Advanced learning module is unavailable.')));
+      return;
+    }
     host.replaceChildren(skeleton());
     const token = ++requestId;
     try {
@@ -181,6 +186,13 @@
       else node = window.LearnDashboard.renderCategory(data.category, data.detail);
     } else {
       node = window.LearnDashboard.renderDashboard(data.snapshot);
+      // Additive entry point: the existing dashboard is untouched apart from
+      // one button that opens the Batch 3 learning university surface.
+      if (node && typeof node.prepend === 'function') {
+        const open3 = button('Advanced learning →', { cls: 'btn btn--quiet' });
+        open3.addEventListener('click', () => open('batch3'));
+        node.prepend(open3);
+      }
     }
     host.replaceChildren(node);
     void host.offsetWidth;
@@ -191,6 +203,10 @@
     if (!host) host = document.getElementById('content');
     if (state().view !== 'learn' || !host) return;
     const surface = state().learnSurface || 'home';
+    if (surface === 'batch3') {
+      if (window.Learn3 && typeof window.Learn3.mount === 'function') window.Learn3.mount(host);
+      return;
+    }
     try {
       const data = await fetchSurface(surface, state());
       paintSurface(data);

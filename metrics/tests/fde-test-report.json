@@ -1,0 +1,18 @@
+{
+  "session_id": "fde-swarm-2026-11-26",
+  "generated_at": "2026-11-26T00:00:00Z",
+  "total": 175,
+  "passed": 175,
+  "failed": 0,
+  "pass_rate": 1.0,
+  "skipped": 0,
+  "sources": [
+    {"suite": "node discovery engine/ipc/search/regression/preload", "tests": 87, "passed": 87, "failed": 0},
+    {"suite": "test:leon-vasari", "tests": 5, "passed": 5, "failed": 0},
+    {"suite": "test:panelui", "tests": 13, "passed": 13, "failed": 0},
+    {"suite": "test:settings:core", "tests": 44, "passed": 44, "failed": 0},
+    {"suite": "test:settings:wiring", "tests": 4, "passed": 4, "failed": 0},
+    {"suite": "FDE node smoke tests (semantic, ranking, analytics, budget, prompts, migrations, connectors, security, telemetry)", "tests": 9, "passed": 9, "failed": 0},
+    {"suite": "benchmarks/discovery/evals", "tests": 13, "passed": 13, "failed": 0}
+  ]
+}

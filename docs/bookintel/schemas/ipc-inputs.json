@@ -1,0 +1,774 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flipbook.local/schemas/bookintel/ipc-inputs.json",
+  "title": "Book Intelligence IPC argument contracts",
+  "description": "Draft 2020-12 validation of the argument tuples sent to every channel in main/bookintel/contracts.js CH. Channels are keyed by the exact wire strings from that map. Each channel value validates the array of arguments after the IPC event object, exactly as passed to ipcRenderer.invoke and received by ipcMain.handle(event, ...args). Input object shapes live in $defs so feature modules can validate the same payloads before dispatch.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["channels"],
+  "properties": {
+    "channels": {
+      "type": "object",
+      "description": "channel wire name -> schema for its arguments array. Tuple arity is exact except where an options argument is explicitly optional; that is encoded with a lower minItems.",
+      "additionalProperties": false,
+      "required": [
+        "bookintel:status",
+        "bookintel:scan",
+        "bookintel:scan:batch",
+        "bookintel:metadata:get",
+        "bookintel:metadata:correct",
+        "bookintel:metadata:history",
+        "bookintel:relations:list",
+        "bookintel:relations:infer",
+        "bookintel:relations:set",
+        "bookintel:dna:get",
+        "bookintel:dna:rebuild",
+        "bookintel:dna:correct",
+        "bookintel:structure:get",
+        "bookintel:structure:rebuild",
+        "bookintel:structure:search",
+        "bookintel:passages:search",
+        "bookintel:passages:index",
+        "bookintel:figures:list",
+        "bookintel:figures:search",
+        "bookintel:figures:compare",
+        "bookintel:equations:list",
+        "bookintel:equations:search",
+        "bookintel:equations:related",
+        "bookintel:citations:list",
+        "bookintel:citations:resolve",
+        "bookintel:citations:network",
+        "bookintel:analytics:overview",
+        "bookintel:analytics:heatmap",
+        "bookintel:analytics:journey",
+        "bookintel:analytics:configure",
+        "bookintel:compare:run",
+        "bookintel:compare:save",
+        "bookintel:compare:list",
+        "bookintel:jobs:list",
+        "bookintel:jobs:pause",
+        "bookintel:jobs:resume",
+        "bookintel:jobs:cancel",
+        "bookintel:jobs:retry",
+        "bookintel:settings:get",
+        "bookintel:settings:set"
+      ],
+      "properties": {
+        "bookintel:status": {
+          "type": "array",
+          "maxItems": 0,
+          "description": "status() — no arguments."
+        },
+        "bookintel:scan": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/scanOptions" }
+          ],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "scan(bookId, opts?)"
+        },
+        "bookintel:scan:batch": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/idList" },
+            { "$ref": "#/$defs/scanOptions" }
+          ],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "scanBatch(bookIds, opts?)"
+        },
+        "bookintel:metadata:get": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:metadata:correct": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/metadataPatch" }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bookintel:metadata:history": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:relations:list": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:relations:infer": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/idList" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:relations:set": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/relationType" },
+            { "$ref": "#/$defs/relationStatus" }
+          ],
+          "items": false,
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "relationsSet(a, b, type, status)"
+        },
+        "bookintel:dna:get": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:dna:rebuild": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:dna:correct": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/dnaCorrection" }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bookintel:structure:get": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:structure:rebuild": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:structure:search": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/query" }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bookintel:passages:search": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/query" },
+            { "$ref": "#/$defs/passageSearchFilters" }
+          ],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 2,
+          "description": "passagesSearch(q, filters?)"
+        },
+        "bookintel:passages:index": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:figures:list": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/figureFilters" }],
+          "items": false,
+          "minItems": 0,
+          "maxItems": 1,
+          "description": "figuresList(filters?)"
+        },
+        "bookintel:figures:search": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/query" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:figures:compare": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/id" },
+            { "$ref": "#/$defs/id" }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bookintel:equations:list": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/equationFilters" }],
+          "items": false,
+          "minItems": 0,
+          "maxItems": 1,
+          "description": "equationsList(filters?)"
+        },
+        "bookintel:equations:search": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/query" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:equations:related": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:citations:list": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:citations:resolve": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:citations:network": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/idList" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:analytics:overview": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/analyticsFilters" }],
+          "items": false,
+          "minItems": 0,
+          "maxItems": 1,
+          "description": "analyticsOverview(filters?)"
+        },
+        "bookintel:analytics:heatmap": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/analyticsFilters" }],
+          "items": false,
+          "minItems": 0,
+          "maxItems": 1
+        },
+        "bookintel:analytics:journey": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:analytics:configure": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/analyticsConfigurePatch" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:compare:run": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/compareInput" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:compare:save": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/comparisonSaveInput" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:compare:list": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "bookintel:jobs:list": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/jobFilters" }],
+          "items": false,
+          "minItems": 0,
+          "maxItems": 1,
+          "description": "jobsList(filters?)"
+        },
+        "bookintel:jobs:pause": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:jobs:resume": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:jobs:cancel": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:jobs:retry": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/id" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:settings:get": {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/settingKey" }],
+          "items": false,
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "bookintel:settings:set": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/settingKey" },
+            { "$ref": "#/$defs/jsonValue" }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "description": "Numeric database id. Numeric strings are accepted because renderer controls and IPC serialization frequently yield strings; handlers coerce with Number().",
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" }
+      ]
+    },
+    "idList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/id" },
+      "minItems": 1,
+      "maxItems": 1000,
+      "uniqueItems": true
+    },
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "\\S"
+    },
+    "isoDate": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2}))?$"
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Matches C.clamp01: finite, clamped to [0,1]."
+    },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+    "offset": { "type": "integer", "minimum": 0 },
+    "jsonValue": {
+      "description": "Any JSON-serializable value; no Buffer, Date object or function may cross IPC.",
+      "type": ["null", "boolean", "number", "string", "array", "object"]
+    },
+    "settingKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "documentKind": { "type": "string", "enum": ["book", "paper", "thesis", "manual", "report", "unknown"] },
+    "structureKind": {
+      "type": "string",
+      "enum": ["chapter", "section", "subsection", "paragraph", "footnote", "endnote", "appendix", "references", "table", "figure", "equation", "frontmatter"]
+    },
+    "passageKind": {
+      "type": "string",
+      "enum": ["paragraph", "definition", "explanation", "example", "proof", "derivation", "table", "caption", "equation", "reference", "abstract"]
+    },
+    "figureKind": {
+      "type": "string",
+      "enum": ["diagram", "schematic", "graph", "chart", "flowchart", "circuit", "map", "plot", "table", "illustration", "setup"]
+    },
+    "equationKind": { "type": "string", "enum": ["math", "physics", "chemistry", "proof", "derivation"] },
+    "relationType": {
+      "type": "string",
+      "enum": ["edition", "translation", "volume", "companion", "solution-manual", "same-work"],
+      "description": "Exactly C.KINDS.relations."
+    },
+    "relationStatus": { "type": "string", "enum": ["suggested", "pending", "confirmed", "rejected"] },
+    "citationTargetType": { "type": "string", "enum": ["paper", "book", "thesis", "website", "report", "unknown"] },
+    "sourceName": {
+      "type": "string",
+      "enum": ["user", "embedded", "api:crossref", "api:openalex", "api:openlibrary", "api:arxiv", "api:arxiv-id", "api:doi", "ocr", "text", "filename", "folder", "inferred", "heuristic"],
+      "description": "Keys of C.RELIABILITY."
+    },
+    "conceptList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+      "maxItems": 200,
+      "uniqueItems": true
+    },
+    "scanOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "opts for scan(bookId, opts) and scanBatch(bookIds, opts).",
+      "properties": {
+        "force": { "type": "boolean", "description": "Rescan even when fingerprint is unchanged." },
+        "reindex": { "type": "boolean" },
+        "deep": { "type": "boolean", "description": "Enable OCR / figure / equation extraction passes." },
+        "includeOcr": { "type": "boolean" },
+        "includeFigures": { "type": "boolean" },
+        "includeEquations": { "type": "boolean" },
+        "includeCitations": { "type": "boolean" },
+        "maxPages": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "fromPage": { "type": "integer", "minimum": 1 },
+        "toPage": { "type": "integer", "minimum": 1 },
+        "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
+    },
+    "scanBatchInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bookIds"],
+      "properties": {
+        "bookIds": { "$ref": "#/$defs/idList" },
+        "opts": { "$ref": "#/$defs/scanOptions" }
+      }
+    },
+    "metadataPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "User-authored corrections. Never overwrite bi_documents.user_overrides_json or original_metadata_json wholesale; merge field by field.",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "subtitle": { "type": "string", "maxLength": 1000 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "authors": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "maxItems": 100 },
+        "publisher": { "type": "string", "maxLength": 500 },
+        "series": { "type": "string", "maxLength": 500 },
+        "edition": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 500 },
+        "subjects": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "maxItems": 100 },
+        "language": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Za-z][A-Za-z-]*$" },
+        "description": { "type": "string", "maxLength": 20000 },
+        "year": { "type": "integer", "minimum": 0, "maximum": 3000 },
+        "pageCount": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "isbn": { "type": "string", "minLength": 9, "maxLength": 17, "pattern": "^[0-9Xx-]+$" },
+        "doi": { "type": "string", "minLength": 3, "maxLength": 256, "pattern": "^10\\.\\S+$" },
+        "externalId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "identifiers": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "maxLength": 256 },
+          "maxProperties": 50
+        },
+        "clear": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["title", "subtitle", "author", "authors", "publisher", "series", "edition", "subject", "subjects", "language", "description", "year", "pageCount", "isbn", "doi", "externalId", "identifiers"] },
+          "uniqueItems": true,
+          "maxItems": 20
+        },
+        "source": { "$ref": "#/$defs/sourceName" },
+        "note": { "type": "string", "maxLength": 2000 },
+        "confidence": { "$ref": "#/$defs/confidence" }
+      }
+    },
+    "metadataLookupInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "doi": { "type": "string", "minLength": 3, "maxLength": 256, "pattern": "^10\\.\\S+$" },
+        "isbn": { "type": "string", "minLength": 9, "maxLength": 17, "pattern": "^[0-9Xx-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "relationSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["a", "b", "type", "status"],
+      "properties": {
+        "a": { "$ref": "#/$defs/id" },
+        "b": { "$ref": "#/$defs/id" },
+        "type": { "$ref": "#/$defs/relationType" },
+        "status": { "$ref": "#/$defs/relationStatus" },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["quote"],
+            "properties": {
+              "quote": { "type": "string", "minLength": 1, "maxLength": 4000 },
+              "sourceLocation": { "type": "string", "maxLength": 500 },
+              "explanation": { "type": "string", "maxLength": 2000 },
+              "confidence": { "$ref": "#/$defs/confidence" }
+            }
+          },
+          "maxItems": 100
+        }
+      }
+    },
+    "dnaCorrection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One user correction to a DNA profile. Supply either a single value/path or a batch of values.",
+      "anyOf": [
+        { "required": ["value"] },
+        { "required": ["values"] }
+      ],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "field": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "value": { "$ref": "#/$defs/jsonValue" },
+        "values": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/jsonValue" } },
+        "note": { "type": "string", "maxLength": 2000 },
+        "source": { "type": "string", "enum": ["user", "embedded", "api", "ocr", "text", "filename", "inferred", "heuristic"] },
+        "replace": { "type": "boolean", "description": "true replaces the field, false merges it (default).", "default": false }
+      }
+    },
+    "structureSearchInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bookId", "query"],
+      "properties": {
+        "bookId": { "$ref": "#/$defs/id" },
+        "query": { "$ref": "#/$defs/query" },
+        "nodeId": { "$ref": "#/$defs/id" },
+        "pageFrom": { "type": "integer", "minimum": 1 },
+        "pageTo": { "type": "integer", "minimum": 1 },
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/structureKind" }, "uniqueItems": true, "maxItems": 12 },
+        "limit": { "$ref": "#/$defs/limit" },
+        "offset": { "$ref": "#/$defs/offset" }
+      }
+    },
+    "passageSearchFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "filters for passagesSearch(q, filters) and queries.searchPassages / searchFallback.",
+      "properties": {
+        "bookIds": { "$ref": "#/$defs/idList" },
+        "nodeIds": { "$ref": "#/$defs/idList" },
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/passageKind" }, "uniqueItems": true, "maxItems": 11 },
+        "concepts": { "$ref": "#/$defs/conceptList" },
+        "pageFrom": { "type": "integer", "minimum": 1 },
+        "pageTo": { "type": "integer", "minimum": 1 },
+        "minConfidence": { "$ref": "#/$defs/confidence" },
+        "limit": { "$ref": "#/$defs/limit" },
+        "offset": { "$ref": "#/$defs/offset" },
+        "sort": { "type": "string", "enum": ["relevance", "page", "book", "recent"] },
+        "includeEmbedding": { "type": "boolean" },
+        "fallback": { "type": "boolean", "description": "Allow the LIKE fallback when FTS5 is unavailable." }
+      }
+    },
+    "figureFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bookIds": { "$ref": "#/$defs/idList" },
+        "nodeId": { "$ref": "#/$defs/id" },
+        "page": { "type": "integer", "minimum": 1 },
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/figureKind" }, "uniqueItems": true, "maxItems": 11 },
+        "concepts": { "$ref": "#/$defs/conceptList" },
+        "hasOcr": { "type": "boolean" },
+        "hasCaption": { "type": "boolean" },
+        "minConfidence": { "$ref": "#/$defs/confidence" },
+        "limit": { "$ref": "#/$defs/limit" },
+        "offset": { "$ref": "#/$defs/offset" }
+      }
+    },
+    "figureSearchInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "properties": {
+        "query": { "$ref": "#/$defs/query" },
+        "filters": { "$ref": "#/$defs/figureFilters" }
+      }
+    },
+    "figureCompareInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["a", "b"],
+      "properties": {
+        "a": { "$ref": "#/$defs/id" },
+        "b": { "$ref": "#/$defs/id" }
+      }
+    },
+    "equationFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bookIds": { "$ref": "#/$defs/idList" },
+        "nodeId": { "$ref": "#/$defs/id" },
+        "page": { "type": "integer", "minimum": 1 },
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/equationKind" }, "uniqueItems": true, "maxItems": 5 },
+        "variables": { "$ref": "#/$defs/conceptList" },
+        "hasLatex": { "type": "boolean" },
+        "minConfidence": { "$ref": "#/$defs/confidence" },
+        "limit": { "$ref": "#/$defs/limit" },
+        "offset": { "$ref": "#/$defs/offset" }
+      }
+    },
+    "equationSearchInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "properties": {
+        "query": { "$ref": "#/$defs/query" },
+        "filters": { "$ref": "#/$defs/equationFilters" }
+      }
+    },
+    "citationFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Filters for citation lists and network queries; bookId is passed positionally by citationsList.",
+      "properties": {
+        "bookId": { "$ref": "#/$defs/id" },
+        "bookIds": { "$ref": "#/$defs/idList" },
+        "targetType": { "$ref": "#/$defs/citationTargetType" },
+        "resolved": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "doi": { "type": "string", "minLength": 3, "maxLength": 256 },
+        "venue": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "yearFrom": { "type": "integer", "minimum": 0, "maximum": 3000 },
+        "yearTo": { "type": "integer", "minimum": 0, "maximum": 3000 },
+        "minMatchConfidence": { "$ref": "#/$defs/confidence" },
+        "limit": { "$ref": "#/$defs/limit" },
+        "offset": { "$ref": "#/$defs/offset" },
+        "page": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "analyticsFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bookIds": { "$ref": "#/$defs/idList" },
+        "from": { "$ref": "#/$defs/isoDate" },
+        "to": { "$ref": "#/$defs/isoDate" },
+        "eventTypes": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["open", "page-turn", "select", "search", "dwell", "close", "scan", "compare"] },
+          "uniqueItems": true,
+          "maxItems": 20
+        },
+        "concepts": { "$ref": "#/$defs/conceptList" },
+        "granularity": { "type": "string", "enum": ["hour", "day", "week", "month"] },
+        "groupBy": { "type": "string", "enum": ["book", "concept", "page", "eventType", "none"] },
+        "limit": { "$ref": "#/$defs/limit" }
+      }
+    },
+    "analyticsConfigurePatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Only local, opt-in switches. Network and history upload are never enabled implicitly.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "trackReading": { "type": "boolean" },
+        "trackSearch": { "type": "boolean" },
+        "retentionDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
+        "sampleRate": { "$ref": "#/$defs/confidence" },
+        "excludedBooks": { "type": "array", "items": { "$ref": "#/$defs/id" }, "uniqueItems": true, "maxItems": 10000 },
+        "networkOptIn": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "compareInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["a", "b"],
+      "description": "run({a, b, mode, nodeA, nodeB}) — mode defaults to 'structure' when omitted.",
+      "properties": {
+        "a": { "$ref": "#/$defs/id" },
+        "b": { "$ref": "#/$defs/id" },
+        "mode": { "type": "string", "enum": ["structure", "semantic", "dna", "passages", "figures", "equations", "metadata", "side-by-side"] },
+        "nodeA": { "$ref": "#/$defs/id" },
+        "nodeB": { "$ref": "#/$defs/id" },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": { "$ref": "#/$defs/limit" },
+            "minConfidence": { "$ref": "#/$defs/confidence" },
+            "maxCharsPerPassage": { "type": "integer", "minimum": 100, "maximum": 100000 }
+          }
+        }
+      }
+    },
+    "comparisonSaveInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "documentA", "documentB", "result"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9-]*$" },
+        "documentA": { "$ref": "#/$defs/id" },
+        "documentB": { "$ref": "#/$defs/id" },
+        "nodeA": { "$ref": "#/$defs/id" },
+        "nodeB": { "$ref": "#/$defs/id" },
+        "result": { "$ref": "#/$defs/jsonValue" },
+        "savedToNotebook": { "type": "boolean", "default": false }
+      }
+    },
+    "jobFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "jobs.list({status, type, limit}) plus optional pagination.",
+      "properties": {
+        "status": { "type": "string", "enum": ["queued", "running", "retrying", "paused", "completed", "failed", "cancelled"] },
+        "type": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-z][a-z0-9:._-]*$" },
+        "documentId": { "$ref": "#/$defs/id" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+        "offset": { "$ref": "#/$defs/offset" }
+      }
+    },
+    "settingsInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "$ref": "#/$defs/settingKey" },
+        "value": { "$ref": "#/$defs/jsonValue" }
+      }
+    }
+  }
+}

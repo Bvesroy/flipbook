@@ -252,6 +252,25 @@ function buildGraph(input = {}, options = {}) {
   const folderById = new Map((input.folders || []).map((folder) => [Number(folder.id), folder]));
   const folderIsCollection = (folder) => folder && (folder.kind || 'collection') === 'collection';
 
+  // A declared collection is a node even when no book has been filed into it
+  // yet: the explorer must be able to show the user's own organisation, and an
+  // empty folder is a real thing they can open.
+  for (const folder of input.folders || []) {
+    if (!folderIsCollection(folder)) continue;
+    addNode(`collection:${folder.id}`, 'collection', folder.name || 'Collection', {
+      ref: String(folder.id),
+      meta: { folderId: Number(folder.id), name: labelOf(folder.name) }
+    });
+  }
+
+  // Sources disagree on affiliation cardinality: catalogues use a plural list,
+  // while a local publication record often carries one `institution` string.
+  // Both are declarations, so both become evidence-backed edges.
+  const institutionsFor = (record) => [
+    ...(Array.isArray(record.institutions) ? record.institutions : []),
+    ...(record.institution ? [record.institution] : [])
+  ];
+
   const categoryConcept = (name) => addNode(`concept:${slug(name)}`, 'concept', labelOf(name), {
     meta: { source: 'category' }
   });
@@ -295,7 +314,7 @@ function buildGraph(input = {}, options = {}) {
       if (seen.has(id)) continue;
       seen.add(id);
       addNode(id, 'author', name, { meta: { source } });
-      addEdge({ from: docId, to: id, kind: 'same-author', origin: 'metadata', confidence: 1, evidence: `Author: ${name} (${source}).` });
+      addEdge({ from: docId, to: id, kind: 'authored-by', origin: 'metadata', confidence: 1, evidence: `Author: ${name} (${source}).` });
     }
   };
 
@@ -503,7 +522,10 @@ function buildGraph(input = {}, options = {}) {
   // already has.
   const paperNodeById = new Map();
   const paperByKey = new Map();
-  for (const paper of input.researchPapers || []) {
+  const paperRecords = (Array.isArray(input.researchPapers) && input.researchPapers.length)
+    ? input.researchPapers
+    : (Array.isArray(input.papers) ? input.papers : []);
+  for (const paper of paperRecords) {
     if (!paper || !paper.canonicalKey) continue;
     paperByKey.set(paper.canonicalKey, paper);
     const ownedId = ownedKeyToBook.get(paper.canonicalKey)
@@ -523,7 +545,7 @@ function buildGraph(input = {}, options = {}) {
       addAuthorEdges(ownedId, paper.authors || [], 'catalogue record');
       addConceptEdges(ownedId, paper.concepts || [], 'catalogue concept');
       addConceptEdges(ownedId, paper.keywords || [], 'catalogue keyword');
-      for (const inst of (paper.institutions || [])) {
+      for (const inst of institutionsFor(paper)) {
         const instName = typeof inst === 'string' ? inst : (inst && inst.name);
         if (instName) {
           const instId = `institution:${slug(instName)}`;
@@ -571,7 +593,7 @@ function buildGraph(input = {}, options = {}) {
     addAuthorEdges(id, paper.authors || [], 'catalogue record');
     addConceptEdges(id, paper.concepts || [], 'catalogue concept');
     addConceptEdges(id, paper.keywords || [], 'catalogue keyword');
-    for (const inst of (paper.institutions || [])) {
+    for (const inst of institutionsFor(paper)) {
       const instName = typeof inst === 'string' ? inst : (inst && inst.name);
       if (instName) {
         const instId = `institution:${slug(instName)}`;

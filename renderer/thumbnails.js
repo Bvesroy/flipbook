@@ -116,10 +116,43 @@
     return observer;
   }
 
+  function scheduleInitialCheck(state) {
+    if (state.rafId != null || state.initTimer != null) return;
+    const check = () => {
+      state.rafId = null;
+      state.initTimer = null;
+      if (state.destroyed || state.requested || (state.painted && !state.needsUpgrade) || !state.identity) return;
+      const host = state.host;
+      if (!host || !host.isConnected) return;
+      const rect = typeof host.getBoundingClientRect === 'function' ? host.getBoundingClientRect() : null;
+      const hasLayout = Boolean(rect && (rect.width > 0 || rect.height > 0));
+      const inActiveView = !host.closest || !host.closest('[hidden], .is-hidden');
+      if (!hasLayout && !inActiveView) return;
+      if (rect && hasLayout) {
+        const height = window.innerHeight || 0;
+        const onScreen = rect.bottom > 0 && rect.top < height;
+        state.onScreen = onScreen;
+        if (onScreen && state.priority > PRIORITY.visible) {
+          state.priority = PRIORITY.visible;
+        } else if (state.priority > PRIORITY.near) {
+          state.priority = PRIORITY.near;
+        }
+      }
+      ensureRequested(state);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      state.rafId = requestAnimationFrame(check);
+    } else {
+      state.initTimer = setTimeout(check, 0);
+    }
+  }
+
   function watch(state) {
     const io = ensureObserver();
-    if (io) io.observe(state.host);
-    else {
+    if (io) {
+      io.observe(state.host);
+      scheduleInitialCheck(state);
+    } else {
       // No IntersectionObserver (very old runtime): treat everything as visible
       // once, which is the pre-existing behaviour rather than a broken one.
       state.onScreen = true;
@@ -129,6 +162,14 @@
   }
 
   function unwatch(state) {
+    if (state.rafId != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = null;
+    }
+    if (state.initTimer != null) {
+      clearTimeout(state.initTimer);
+      state.initTimer = null;
+    }
     if (observer) {
       try {
         observer.unobserve(state.host);
@@ -421,6 +462,8 @@
       needsUpgrade: false,
       onScreen: false,
       priority: PRIORITY.library,
+      rafId: null,
+      initTimer: null,
       mountedAt: performance.now(),
       retried: 0,
       failed: false,

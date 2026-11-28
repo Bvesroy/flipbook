@@ -407,13 +407,13 @@
       window.ShortcutRegistry.register('nav.commandPalette', {
         label:   'Command Palette',
         group:   'Navigation',
-        shortcut: 'Meta+K',
+        shortcut: 'Meta+Shift+K',
         handler: open
       });
     } else {
       // Fallback: wire directly
       document.addEventListener('keydown', (e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
           if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
           e.preventDefault();
           toggle();

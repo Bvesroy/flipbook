@@ -52,11 +52,22 @@
 .journals__tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .journals__search {
   width: 220px;
+}
+
+.journals__sort {
+  width: auto;
+  min-width: 104px;
+  cursor: pointer;
+}
+
+.journals__tools .jbtn {
+  white-space: nowrap;
 }
 
 /* --------------------------------- shelf --------------------------------- */

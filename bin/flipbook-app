@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Open the installed FlipBook build directly, bypassing Finder's Gatekeeper
+# assessment of the ad-hoc signature. This is for local development builds.
+set -euo pipefail
+
+APP="/Applications/FlipBook.app/Contents/MacOS/FlipBook"
+if [[ ! -x "$APP" ]]; then
+  APP="/Users/bves/Developer/Projects/flipbook/dist/mac-arm64/FlipBook.app/Contents/MacOS/FlipBook"
+fi
+if [[ ! -x "$APP" ]]; then
+  echo "No FlipBook executable found." >&2
+  exit 1
+fi
+
+exec "$APP" "$@"

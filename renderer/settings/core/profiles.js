@@ -194,7 +194,12 @@
     }
 
     function active() {
-      return get(store.ui.profileId) || get('reading');
+      // The settings bootstrap reads this during DOMContentLoaded. If the
+      // store failed to construct (a partial namespace migration), `store`
+      // is null — fall back to the built-in Reading profile instead of
+      // throwing and aborting the whole renderer boot chain.
+      const profileId = store && store.ui ? store.ui.profileId : null;
+      return get(profileId) || get('reading');
     }
 
     function uniqueId(name) {

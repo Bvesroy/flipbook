@@ -3,20 +3,24 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb: flipbook-paper:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: blob: flipbook-thumb: flipbook-paper: https://upload.wikimedia.org https://*.wikimedia.org https://arxiv.org https://*.arxiv.org https://ar5iv.org https://*.ar5iv.org; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:">
 <title>Flipbook</title>
 <link rel="stylesheet" href="shelf.css">
 <link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="settings/settings.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="collection-dialogs.css">
+<link rel="stylesheet" href="allbooks-explorer.css">
 <!-- AGENT 2: navigation system -->
 <link rel="stylesheet" href="nav/nav.css">
+<link rel="stylesheet" href="nav/search-panel.css">
 <link rel="stylesheet" href="shelf.css">
 <link rel="stylesheet" href="archive.css">
 <link rel="stylesheet" href="research.css">
 <link rel="stylesheet" href="discovery.css">
 <link rel="stylesheet" href="discovery-hub.css">
+    <link rel="stylesheet" href="discovery-v2/discovery-v2.css">
 <link rel="stylesheet" href="finder.css">
 <link rel="stylesheet" href="quelle.css">
 <link rel="stylesheet" href="annas.css">
@@ -45,10 +49,39 @@
 <!-- knowledge evolution -->
 <link rel="stylesheet" href="knowledge/knowledge.css">
 <!-- /knowledge evolution -->
+<!-- batch 1: knowledge intelligence foundation (additive overlay) -->
+<link rel="stylesheet" href="kintel/kintel.css">
+<!-- /batch 1 -->
+<!-- Batch 6 personal knowledge (additive, all selectors scoped under .pk-) -->
+<link rel="stylesheet" href="pk/pk.css">
+<!-- /batch 6 -->
 <link rel="stylesheet" href="panelui-components.css">
 <link rel="stylesheet" href="learn/learn.css">
+<!-- Batch 3 advanced learning (additive, all selectors scoped under .l3-) -->
+<link rel="stylesheet" href="learn/batch3/learn3.css">
 <link rel="stylesheet" href="learn/learn-detail.css">
 <link rel="stylesheet" href="nav/nav-motion.css">
+<!-- Research Lab (Batch 2). Scoped under .rl-; the Leon Vasari effects remain last. -->
+<link rel="stylesheet" href="research-lab/lab.css">
+<!-- Batch 4 Book Intelligence (Features 31-40). Additive, scoped under .bookintel. -->
+<link rel="stylesheet" href="bookintel/bookintel.css">
+<link rel="stylesheet" href="bookintel/scanner.css">
+<link rel="stylesheet" href="bookintel/citations.css">
+<link rel="stylesheet" href="bookintel/figures.css">
+<!-- Batch 5 (Features 41-50). Scoped under [data-b5], additive only. -->
+<link rel="stylesheet" href="batch5/contract.css">
+<link rel="stylesheet" href="batch5/workspace-tabs/workspace-tabs.css">
+<link rel="stylesheet" href="batch5/split-view/split-view.css">
+<link rel="stylesheet" href="batch5/drawing-studio/drawing-studio.css">
+<link rel="stylesheet" href="batch5/sticky-notes/sticky-notes.css">
+<link rel="stylesheet" href="batch5/selection-toolbar/selection-toolbar.css">
+<link rel="stylesheet" href="batch5/cross-links/cross-links.css">
+<link rel="stylesheet" href="batch5/ai-assistant/ai-assistant.css">
+<link rel="stylesheet" href="batch5/bookmarks/bookmarks.css">
+<link rel="stylesheet" href="batch5/handwriting/handwriting.css">
+<link rel="stylesheet" href="batch5/reading-trails/reading-trails.css">
+<link rel="stylesheet" href="tag-picker.css">
+<link rel="stylesheet" href="home-recommendations.css">
 <link rel="stylesheet" href="leon-vasari-effects.css">
 </head>
 <body>
@@ -71,16 +104,6 @@
         </span>
         <span class="brandtoggle__label">Flipbook</span>
       </button>
-      <!-- Mode switcher pill: General ↔ Journal -->
-      <button class="mode-switcher" id="modeSwitcher" type="button"
-              aria-label="Switch to Journal mode" title="Switch to Journal mode (⌘⇧J)"
-              data-mode="general">
-        <span class="mode-switcher__track" aria-hidden="true">
-          <span class="mode-switcher__thumb"></span>
-        </span>
-        <span class="mode-switcher__label mode-switcher__label--general">General</span>
-        <span class="mode-switcher__label mode-switcher__label--journal">Journal</span>
-      </button>
     </div>
 
     <nav class="sidebar__scroll" id="sidebarNav">
@@ -92,6 +115,10 @@
         <button class="navitem navitem--learn" data-view="learn" title="Learn: courses, folders and reading paths through your library">
           <span class="navitem__icon" data-icon="graduation"></span>
           <span class="navitem__label">Learn</span>
+        </button>
+        <button class="navitem" data-view="bookintel" title="Book Intelligence: scan, profile, explore and compare your books">
+          <span class="navitem__icon" data-icon="sparkles"></span>
+          <span class="navitem__label">Book Intelligence</span>
         </button>
         <button class="navitem" data-view="all">
           <span class="navitem__icon" data-icon="books"></span>
@@ -111,11 +138,6 @@
           <span class="navitem__label">Archives</span>
           <span class="navitem__count" id="countArchives"></span>
         </button>
-        <button class="navitem" data-view="journal" title="Journals: notebooks that turn like books">
-          <span class="navitem__icon" data-icon="note"></span>
-          <span class="navitem__label">Journals</span>
-          <span class="navitem__count" id="countJournals"></span>
-        </button>
         <button class="navitem" data-view="analytics">
           <span class="navitem__icon" data-icon="clock"></span>
           <span class="navitem__label">Analytics</span>
@@ -134,19 +156,59 @@
           <span class="navitem__icon" data-icon="route"></span>
           <span class="navitem__label">Knowledge Evolution</span>
         </button>
+        <button class="navitem" id="kintelNavBtn" type="button" title="Knowledge Intelligence: hybrid search, connected knowledge, gaps, discoveries, timelines and dependencies">
+          <span class="navitem__icon" data-icon="sparkles"></span>
+          <span class="navitem__label">Knowledge Intelligence</span>
+        </button>
+        <button class="navitem" data-view="personal-knowledge" title="Second Brain: personal knowledge graph, interests, ideas, timeline, recall, projects, evidence, gaps and connections">
+          <span class="navitem__icon" data-icon="tree"></span>
+          <span class="navitem__label">Second Brain</span>
+        </button>
       </div>
 
-      <div class="navgroup" id="discoveryGroup">
+      <div class="navgroup" id="discoveryGroup" role="group" aria-label="Discovery">
         <div class="navgroup__header">
           <span class="navgroup__title">Discovery</span>
         </div>
+        <button class="navitem" data-view="unified-discovery" title="Federated search across all knowledge sources, your library, graph and recommendations">
+          <span class="navitem__icon" data-icon="search"></span>
+          <span class="navitem__label">Unified Discovery</span>
+        </button>
         <button class="navitem" data-view="discovery" data-discovery="search" title="Search arXiv and Anna’s Archive in one list">
           <span class="navitem__icon" data-icon="search"></span>
-          <span class="navitem__label">Search Everything</span>
+          <span class="navitem__label">Explore</span>
+        </button>
+        <button class="navitem navitem--discovery-export" data-view="discovery" data-discovery="export" title="Export recent research papers matched to your interests">
+          <span class="navitem__icon" data-icon="download"></span>
+          <span class="navitem__label">Research Export</span>
         </button>
         <button class="navitem" data-view="discovery" data-discovery="browse" title="Browse the open web in a sandboxed window">
           <span class="navitem__icon" data-icon="compass"></span>
           <span class="navitem__label">Web Browser</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="engines" title="Free search engines: arXiv, PubMed, Semantic Scholar, Wikipedia, SearXNG, GitHub, Elasticsearch, Wayback, URL fetching, The Guardian, Wikinews">
+          <span class="navitem__icon" data-icon="flask"></span>
+          <span class="navitem__label">Free Search Engines</span>
+        </button>
+        <button class="navitem" data-view="discovery" data-discovery="wiki" title="Search Wikipedia and import any article as a PDF into your library">
+          <span class="navitem__icon" data-icon="book"></span>
+          <span class="navitem__label">Wikipedia</span>
+        </button>
+        <button class="navitem" data-view="ldr" data-ldr-engine="arxiv" title="Search arXiv preprints directly through Local Deep Research">
+          <span class="navitem__icon" data-icon="doc"></span>
+          <span class="navitem__label">arXiv</span>
+        </button>
+        <button class="navitem" data-view="ldr" data-ldr-engine="pubmed" title="Search PubMed directly through Local Deep Research">
+          <span class="navitem__icon" data-icon="heart"></span>
+          <span class="navitem__label">PubMed</span>
+        </button>
+        <button class="navitem" data-view="ldr" data-ldr-engine="semantic-scholar" title="Search Semantic Scholar directly through Local Deep Research">
+          <span class="navitem__icon" data-icon="graduationcap"></span>
+          <span class="navitem__label">Semantic Scholar</span>
+        </button>
+        <button class="navitem" data-view="ldr" data-ldr-engine="searxng" title="Search SearXNG directly through Local Deep Research">
+          <span class="navitem__icon" data-icon="magnifyingglass"></span>
+          <span class="navitem__label">SearXNG</span>
         </button>
         <button class="navitem" data-view="discovery" data-discovery="papers" title="arXiv preprints and open PDFs">
           <span class="navitem__icon" data-icon="note"></span>
@@ -164,6 +226,28 @@
           <span class="navitem__icon" data-icon="download"></span>
           <span class="navitem__label">Downloads</span>
           <span class="navitem__count" id="countHubDownloads"></span>
+        </button>
+      </div>
+
+      <div class="navgroup" id="openlibExtendedGroup" role="group" aria-label="OpenlibExtended">
+        <div class="navgroup__header">
+          <span class="navgroup__title">OpenlibExtended</span>
+        </div>
+        <button class="navitem" data-view="research" data-research="annas" title="Search books through Flipbook’s native Anna’s Archive integration">
+          <span class="navitem__icon" data-icon="book"></span>
+          <span class="navitem__label">Search Books</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="annas-saved" title="View saved Anna’s Archive records">
+          <span class="navitem__icon" data-icon="bookmark"></span>
+          <span class="navitem__label">Saved Books</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="annas-downloads" title="View Anna’s Archive downloads">
+          <span class="navitem__icon" data-icon="download"></span>
+          <span class="navitem__label">Downloads</span>
+        </button>
+        <button class="navitem" data-view="research" data-research="annas-settings" title="Configure Anna’s Archive access and download settings">
+          <span class="navitem__icon" data-icon="gear"></span>
+          <span class="navitem__label">Settings</span>
         </button>
       </div>
 
@@ -227,6 +311,9 @@
           <button class="iconbtn iconbtn--xs" id="addFolderBtn" title="Add a Folder (⌘⇧D)" aria-label="Add a folder">
             <span data-icon="plus"></span>
           </button>
+          <button class="navgroup__action" id="extractFolderBooksBtn" title="Extract every PDF from your folders into the library" aria-label="Extract folder books into library">
+            <span data-icon="download" aria-hidden="true"></span><span>Extract all</span>
+          </button>
         </div>
         <div id="folderList"></div>
       </div>
@@ -270,8 +357,8 @@
       <div class="toolbar__trailing">
         <div class="search" id="searchWrap">
           <span class="search__icon" data-icon="search"></span>
-          <input type="text" id="searchInput" class="search__input" placeholder="Search library" aria-label="Search library" spellcheck="false">
-          <kbd class="search__hint" id="searchHint">⌘F</kbd>
+          <input type="text" id="searchInput" class="search__input" placeholder="Search everything" aria-label="Search everything" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="searchPanelList" aria-autocomplete="list">
+          <kbd class="search__hint" id="searchHint">⌘K</kbd>
           <button class="search__clear" id="searchClear" aria-label="Clear search" hidden>
             <span data-icon="xmark"></span>
           </button>
@@ -297,6 +384,15 @@
 
         <button class="iconbtn" id="sortBtn" title="Sort and filter" aria-label="Sort and filter" aria-expanded="false">
           <span data-icon="sort"></span>
+        </button>
+
+        <button class="iconbtn" id="allbooksExploreBtn" title="Visual Knowledge Explorer" aria-label="Open visual knowledge explorer" aria-expanded="false">
+          <span data-icon="compass"></span>
+        </button>
+
+        <button class="btn btn--quiet btn--sm" id="windowSwitcherBtn" type="button" aria-label="Open Journal window" title="Open Journal window (⌘⇧J)">
+          <span class="btn__icon" data-icon="book"></span>
+          <span id="windowSwitcherLabel">Journal</span>
         </button>
 
         <button class="btn btn--primary" id="importBtn" title="Import Books (⌘O)">
@@ -717,12 +813,19 @@
     <div class="menu" id="sortMenu">
       <button class="menuitem" data-sort="created_at">Date Added</button>
       <button class="menuitem" data-sort="title">Title</button>
+      <button class="menuitem" data-sort="category">Category</button>
       <button class="menuitem" data-sort="author">Author</button>
       <button class="menuitem" data-sort="last_opened_at">Recently Opened</button>
       <button class="menuitem" data-sort="modified_at">Last Modified</button>
       <button class="menuitem" data-sort="format">File Type</button>
       <button class="menuitem" data-sort="page_count">Length</button>
       <button class="menuitem" data-sort="size_bytes">File Size</button>
+      <button class="menuitem" data-sort="published_at">Publication Year</button>
+      <button class="menuitem" data-sort="subcategory">Subcategory</button>
+      <button class="menuitem" data-sort="reading_progress">Reading Progress</button>
+      <button class="menuitem" data-sort="most_opened">Most Opened</button>
+      <button class="menuitem" data-sort="interest">Interest Relevance</button>
+      <button class="menuitem" data-sort="relevance">Search Relevance</button>
     </div>
   </div>
   <div class="popover__section">
@@ -810,6 +913,7 @@
 <script src="nav/theme.js"></script>
 <script src="nav/sidebar-resize.js"></script>
 <script src="nav/command-palette.js"></script>
+<script src="nav/search-panel.js"></script>
 <script src="nav/universal-search.js"></script>
 <script src="nav/section-switcher.js"></script>
 <script src="nav/favorites.js"></script>
@@ -830,6 +934,7 @@
 <script src="journal/view-modes.js"></script>
 <script src="journal/nav.js"></script>
 <script src="journal/view.js"></script>
+<script src="journal/window-policy.js"></script>
 <script src="tabs/tab-bar.js"></script>
 <script src="virtual-list.js"></script>
 <script src="thumbnails.js"></script>
@@ -839,6 +944,8 @@
 <script src="graph/canvas.js"></script>
 <script src="graph/view.js"></script>
 <script src="shelves.js"></script>
+<script src="tag-picker.js"></script>
+<script src="home-recommendations.js"></script>
 <script src="library.js"></script>
 <script src="open-effect.js"></script>
 <script src="shelf.js"></script>
@@ -894,7 +1001,10 @@
 <script src="spaces/snapshots.js"></script>
 <script src="spaces/research.js"></script>
 <script src="discovery.js"></script>
+<script src="discovery-recommendations.js"></script>
 <script src="discovery-hub.js"></script>
+  <script src="discovery-v2/fde-bundle.js"></script>
+  <script src="discovery-v2/adapter.js"></script>
 <script src="librarian.js"></script>
 <script src="panel.js"></script>
 <script src="editor.js"></script>
@@ -938,6 +1048,13 @@
 <script src="reading/dashboard.js"></script>
 <!-- /reading intelligence -->
 <script src="deep-research.js"></script>
+<!-- Local Deep Research bridge: panel and string bundle. The panel loads its
+     own scoped CSS (renderer/ldr/ldr.css) so the Leon Vasari effects and the
+     page-flip engine are never touched. -->
+<script src="ldr/i18n.js"></script>
+<script src="ldr/ldr.js"></script>
+<script src="ldr/shortcuts.js"></script>
+<script src="ldr/nav-entry.js"></script>
 <!-- knowledge evolution -->
 <script src="knowledge/knowledge.js"></script>
 <script src="knowledge/knowledge-graph.js"></script>
@@ -956,6 +1073,7 @@
 <script src="explorer/interactions.js"></script>
 <script src="explorer/shell.js"></script>
 <script src="explorer/entry.js"></script>
+<script src="allbooks-explorer.js"></script>
 <script src="panelui.js"></script>
 <!-- Learn: courses, folders and reading paths over the existing library -->
 <script src="learn/learn-core.js"></script>
@@ -964,8 +1082,68 @@
 <script src="learn/learn-folders.js"></script>
 <script src="learn/learn-courses.js"></script>
 <script src="learn/learn-view.js"></script>
+<!-- Batch 3 advanced learning: mounted by LearnView for the `batch3` surface -->
+<script src="learn/batch3/learn3.js"></script>
+<!-- Batch 4 Book Intelligence: shell first, then the ten feature panels. -->
+<script src="bookintel/bookintel-view.js"></script>
+<script src="bookintel/scanner.js"></script>
+<script src="bookintel/relations.js"></script>
+<script src="bookintel/dna.js"></script>
+<script src="bookintel/structure.js"></script>
+<script src="bookintel/passages.js"></script>
+<script src="bookintel/figures.js"></script>
+<script src="bookintel/equations.js"></script>
+<script src="bookintel/citations.js"></script>
+<script src="bookintel/analytics.js"></script>
+<script src="bookintel/compare.js"></script>
 <script src="nav/nav-motion.js"></script>
 <script src="leon-vasari-effects.js"></script>
+<!-- Research Lab (Batch 2): classic IIFEs, loaded before the app dispatcher. -->
+<script src="research-lab/lab-core.js"></script>
+<script src="research-lab/lab-view.js"></script>
+<script src="research-lab/lab-agents.js"></script>
+<script src="research-lab/lab-evidence.js"></script>
+<script src="research-lab/lab-compare.js"></script>
+<script src="research-lab/lab-graph.js"></script>
+<script src="research-lab/lab-chat.js"></script>
+<script src="research-lab/lab-notebook.js"></script>
+<script src="research-lab/lab-entry.js"></script>
+<!-- batch 1: knowledge intelligence overlay (additive; no nav/layout changes) -->
+<script src="kintel/kintel.js"></script>
+<script src="kintel/kintel-launch.js"></script>
+<!-- /batch 1 -->
+<!-- Batch 5 (Features 41-50). Loaded before app.js so boot() can start them. -->
+<script src="batch5/contract.js"></script>
+<script src="batch5/workspace-tabs/workspace-tabs.js"></script>
+<script src="batch5/split-view/index.js"></script>
+<script src="batch5/drawing-studio/core.js"></script>
+<script src="batch5/drawing-studio/index.js"></script>
+<script src="batch5/sticky-notes/index.js"></script>
+<script src="batch5/selection-toolbar/index.js"></script>
+<script src="batch5/cross-links/index.js"></script>
+<script src="batch5/ai-assistant/ai-assistant.js"></script>
+<script src="batch5/bookmarks/index.js"></script>
+<script src="batch5/handwriting/fonts.js"></script>
+<script src="batch5/handwriting/index.js"></script>
+<script src="batch5/reading-trails/reading-trails.js"></script>
+<script src="batch5/bootstrap.js"></script>
+<!-- Batch 6 personal knowledge. Load order is load-bearing: i18n/a11y first,
+     pk-core creates window.PK, views register into window.PK.Views, dashboard last. -->
+<script src="pk/i18n.js"></script>
+<script src="pk/a11y.js"></script>
+<script src="pk/pk-core.js"></script>
+<script src="pk/graph-view.js"></script>
+<script src="pk/profile-view.js"></script>
+<script src="pk/ideas-view.js"></script>
+<script src="pk/timeline-view.js"></script>
+<script src="pk/recall-view.js"></script>
+<script src="pk/assistant-view.js"></script>
+<script src="pk/projects-view.js"></script>
+<script src="pk/evidence-view.js"></script>
+<script src="pk/gaps-view.js"></script>
+<script src="pk/connections-view.js"></script>
+<script src="pk/dashboard.js"></script>
+<script src="collection-dialogs.js"></script>
 <script src="app.js"></script>
 <!-- AGENT 2: nav index (runs after app.js so Library/Settings/Reader are defined) -->
 <script src="nav/index.js"></script>

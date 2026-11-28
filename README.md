@@ -51,6 +51,8 @@ A public Google Drive *folder* link can be added as a whole: every PDF and subfo
 
 **Folder Links & Live Directory Browsing.** Point Flipbook at any local directory on this Mac (`⌘⇧D`). Flipbook tracks the folder in place using macOS security-scoped bookmarks, resolves real filesystem contents dynamically on demand, and supports unlimited recursive subfolder nesting with responsive breadcrumb navigation and Finder integration.
 
+**Agent Access (MCP).** The whole library is programmable. Flipbook runs an MCP server on loopback (`127.0.0.1:7333/mcp`) next to a REST mirror (`/v1`) and a stdio bridge, so Claude Code, Codex, OpenCode, Cursor or any other MCP client can list books, import a PDF from an approved folder, read page 300, search a phrase, highlight it, fill a course, write a journal page, check SQLite integrity, export the library and undo what it did — **without a screenshot, a mouse coordinate, an OCR pass or a window being open**. Sixty-six tools and nine read-only resources, described with JSON schemas and structured errors so an agent can act on a failure instead of guessing. Read-only by default; writes need a capability the window grants; `delete_book`, `undo_operation`, `cancel_task` and `revoke_session` need a single-use confirmation token bound to the exact arguments; every path is resolved through `realpath` and confined to allowed roots; every call lands in an audit trail with the inverse needed to undo it. Details in [`docs/mcp-agent-access.md`](docs/mcp-agent-access.md).
+
 **Online-Only Status Indicators.** Files requiring an internet connection display a small green status indicator directly at the end of their filename across all views (shelf, grid, list, inspector, and search results).
 
 Editing is real page manipulation on the PDF, written atomically so a failed operation doesn't leave a half-written file: rotate, delete, reorder, extract a subset, merge two documents, insert text, and pull text out of a page.
@@ -105,6 +107,8 @@ Flipbook is tested with Node's built-in test runner — the store, folder resolu
 ```bash
 npm test
 ```
+
+MCP: `npm run test:mcp` covers every tool and both transports (18 tests).
 
 The window-dependent suites drive a real `BrowserWindow`, so they are run separately: `npm run test:ui` (reader), `npm run test:ai` (AI panel), `npm run test:discovery` (discovery surfaces and settings), `npm run test:workspace` (the split view, two real PDFs in one window), `npm run test:tabs` (the tab strip), and `npm run test:discovery:live` (a real document through the real academic sources — needs the network).
 

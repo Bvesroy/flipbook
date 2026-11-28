@@ -32,23 +32,74 @@
 
   const PANES = [
     { id: 'search', label: 'Search', icon: 'search', hint: 'Both catalogues, one query' },
+    { id: 'export', label: 'Export', icon: 'download', hint: 'Recent papers matched to your interests' },
     { id: 'browse', label: 'Browse', icon: 'compass', hint: 'The open web' },
+    { id: 'engines', label: 'Free Search Engines', icon: 'flask', hint: 'Ten free sources, one query each' },
+    { id: 'wiki', label: 'Wikipedia', icon: 'book', hint: 'Search any article and import it as a PDF' },
     { id: 'papers', label: 'Papers', icon: 'note', hint: 'arXiv' },
     { id: 'books', label: 'Books', icon: 'book', hint: 'Anna’s Archive' },
     { id: 'ai', label: 'Assistant', icon: 'sparkles', hint: 'Questions about this page of results' },
     { id: 'downloads', label: 'Downloads', icon: 'download', hint: 'The parallel queue' }
   ];
 
-  const TRENDING_TOPICS = [
-    { id: 't1', icon: '🧠', title: 'LLM Reasoning & Test-Time Compute', domain: 'Artificial Intelligence', count: '3.4k papers', query: 'large language model reasoning test-time compute' },
-    { id: 't2', icon: '⚛️', title: 'Fault-Tolerant Quantum Computing', domain: 'Quantum Physics', count: '1.8k papers', query: 'fault tolerant quantum computing surface code' },
-    { id: 't3', icon: '🌌', title: 'JWST Cosmic Dawn & Early Galaxies', domain: 'Astrophysics', count: '2.1k papers', query: 'James Webb Space Telescope cosmic dawn early galaxy' },
-    { id: 't4', icon: '🧬', title: 'Precision Epigenome & Base Editing', domain: 'Genomics & CRISPR', count: '980 papers', query: 'CRISPR base editing epigenome engineering' },
-    { id: 't5', icon: '🔬', title: 'Mechanistic Interpretability & Circuits', domain: 'Deep Learning', count: '1.4k papers', query: 'mechanistic interpretability transformer circuits' },
-    { id: 't6', icon: '🦾', title: 'Embodied Spatial Intelligence', domain: 'Robotics', count: '2.7k papers', query: 'embodied AI generalist robot spatial intelligence' },
-    { id: 't7', icon: '📐', title: 'Geometric Deep Learning & Symmetries', domain: 'Mathematics & ML', count: '1.1k papers', query: 'geometric deep learning Lie group equivariant' },
-    { id: 't8', icon: '🔒', title: 'Post-Quantum Lattice Cryptography', domain: 'Security & Crypto', count: '840 papers', query: 'post-quantum cryptography lattice learning with errors' }
+  /*
+     Free search engines, grouped the way the sidebar and this pane present
+     them. Ids are the LDR engine vocabulary (main/ldr/contracts.js ENGINES), so
+     a chip here is a chip main will accept; at paint time the list is checked
+     against the descriptors main reports and anything this build does not ship
+     is dropped rather than offered and then refused. `needs` is the one thing
+     an engine asks for; no `needs` means it works with nothing configured.
+  */
+  const ENGINE_GROUPS = [
+    {
+      id: 'academic',
+      title: 'Academic',
+      hint: 'Preprints, biomedical literature and citation graphs',
+      engines: [
+        { id: 'arxiv', label: 'arXiv', hint: 'Preprints in physics, maths, computer science and biology' },
+        { id: 'pubmed', label: 'PubMed', hint: 'Biomedical and life-sciences abstracts' },
+        { id: 'semantic-scholar', label: 'Semantic Scholar', hint: 'Papers with a one-sentence TLDR and a citation graph' }
+      ]
+    },
+    {
+      id: 'general',
+      title: 'General',
+      hint: 'An encyclopedia and a meta search',
+      engines: [
+        { id: 'wikipedia', label: 'Wikipedia', hint: 'Encyclopedia articles, summary first' },
+        { id: 'searxng', label: 'SearXNG', hint: 'Meta search across an instance you trust', needs: 'an instance URL' }
+      ]
+    },
+    {
+      id: 'technical',
+      title: 'Technical',
+      hint: 'Code, issues and your own index',
+      engines: [
+        { id: 'github', label: 'GitHub', hint: 'Repositories, issues and code' },
+        { id: 'elasticsearch', label: 'Elasticsearch', hint: 'An index you host yourself', needs: 'a host and an index' }
+      ]
+    },
+    {
+      id: 'archived',
+      title: 'Archived pages',
+      hint: 'What the live web no longer serves',
+      urlFetch: true,
+      engines: [
+        { id: 'wayback', label: 'Wayback Machine', hint: 'Snapshots of a URL or host the live web no longer serves', takesUrl: true }
+      ]
+    },
+    {
+      id: 'news',
+      title: 'News',
+      hint: 'Reporting and Wikinews',
+      engines: [
+        { id: 'guardian', label: 'The Guardian', hint: 'Guardian articles', needs: 'an API key' },
+        { id: 'wikinews', label: 'Wikinews', hint: 'Free news articles' }
+      ]
+    }
   ];
+
+  const TRENDING_TOPICS = [];
 
   const POPULAR_CATEGORIES = [
     { id: 'cs', icon: '💻', title: 'Computer Science & AI', desc: 'Machine learning, systems, cryptography, vision, language models, robotics', subtopics: ['Machine Learning', 'Systems Architecture', 'Cryptography', 'Computer Vision', 'Natural Language', 'Algorithms'] },
@@ -69,105 +120,14 @@
   ];
 
   const FEATURED_COLLECTIONS = [
-    { id: 'c1', count: '24 landmark papers', title: 'Foundations of Computer Architecture', query: 'computer architecture RISC cache coherence superscalar', desc: 'Seminal papers on pipelining, cache hierarchies, memory consistency, and branch prediction.' },
-    { id: 'c2', count: '18 papers', title: 'Modern Deep Learning & Reasoning', query: 'deep residual learning attention transformer reasoning chain of thought', desc: 'The transformative works establishing modern transformer architectures and latent reasoning.' },
-    { id: 'c3', count: '15 papers', title: 'Quantum Information & Bell Nonlocality', query: 'Bell inequality quantum entanglement teleportation error correction', desc: 'Classic and modern breakthroughs in quantum state tomography, entanglement, and fault tolerance.' },
-    { id: 'c4', count: '20 papers', title: 'Molecular Biology & Epigenome Editing', query: 'CRISPR Cas9 base editing prime editing DNA repair epigenetics', desc: 'Fundamental discoveries in targeted genome editing and macromolecular structure determination.' }
+    { id: 'c1', count: 'Live search', title: 'Computer architecture', query: 'computer architecture RISC cache coherence superscalar', desc: 'Search current research on processors, memory systems and parallel computing.' },
+    { id: 'c2', count: 'Live search', title: 'Deep learning and reasoning', query: 'deep learning attention transformer reasoning', desc: 'Search current work on neural networks, language models and reasoning.' },
+    { id: 'c3', count: 'Live search', title: 'Quantum information', query: 'quantum information entanglement teleportation error correction', desc: 'Search current work on quantum states, communication and error correction.' },
+    { id: 'c4', count: 'Live search', title: 'Molecular biology', query: 'CRISPR base editing genome editing molecular biology', desc: 'Search current work on genome editing and molecular biology.' }
   ];
 
-  const RECOMMENDED_RESEARCH = [
-    {
-      id: 'rec-1', kind: 'paper', source: 'arxiv',
-      title: 'Attention Is All You Need',
-      authors: ['Ashish Vaswani', 'Noam Shazeer', 'Niki Parmar', 'Jakob Uszkoreit', 'Llion Jones', 'Aidan N. Gomez', 'Lukasz Kaiser', 'Illia Polosukhin'],
-      year: 2017,
-      journal: 'Advances in Neural Information Processing Systems (NeurIPS)',
-      abstract: 'The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms.',
-      pdfUrl: 'https://arxiv.org/pdf/1706.03762',
-      landingUrl: 'https://arxiv.org/abs/1706.03762',
-      citationCount: 128450,
-      openAccess: true,
-      peerReviewed: true
-    },
-    {
-      id: 'rec-2', kind: 'paper', source: 'arxiv',
-      title: 'Deep Residual Learning for Image Recognition',
-      authors: ['Kaiming He', 'Xiangyu Zhang', 'Shaoqing Ren', 'Jian Sun'],
-      year: 2016,
-      journal: 'IEEE Conference on Computer Vision and Pattern Recognition (CVPR)',
-      abstract: 'Deeper neural networks are more difficult to train. We present a residual learning framework to ease the training of networks that are substantially deeper than those used previously. We explicitly reformulate the layers as learning residual functions.',
-      pdfUrl: 'https://arxiv.org/pdf/1512.03385',
-      landingUrl: 'https://arxiv.org/abs/1512.03385',
-      citationCount: 215600,
-      openAccess: true,
-      peerReviewed: true
-    },
-    {
-      id: 'rec-3', kind: 'paper', source: 'arxiv',
-      title: 'Quantum Computational Advantage Using Photons',
-      authors: ['Han-Sen Zhong', 'Hui Wang', 'Yu-Hao Deng', 'Ming-Cheng Chen', 'et al.'],
-      year: 2020,
-      journal: 'Science',
-      abstract: 'Quantum computers promise to perform certain tasks that are exponentially faster than classical computers. We demonstrate quantum computational advantage using 76 output photon clicks in a Gaussian boson sampling experiment.',
-      pdfUrl: 'https://arxiv.org/pdf/2012.01625',
-      landingUrl: 'https://arxiv.org/abs/2012.01625',
-      citationCount: 1420,
-      openAccess: true,
-      peerReviewed: true
-    },
-    {
-      id: 'rec-4', kind: 'paper', source: 'arxiv',
-      title: 'Direct Preference Optimization: Your Language Model is Secretly a Reward Model',
-      authors: ['Rafael Rafailov', 'Archit Sharma', 'Eric Mitchell', 'Stefano Ermon', 'Christopher D. Manning', 'Chelsea Finn'],
-      year: 2023,
-      journal: 'NeurIPS',
-      abstract: 'While large-scale language models show remarkable capabilities, controlling their behavior typically requires reinforcement learning from human feedback (RLHF). We introduce Direct Preference Optimization, which implicitly optimizes the same objective as RLHF without a separate reward model.',
-      pdfUrl: 'https://arxiv.org/pdf/2305.18290',
-      landingUrl: 'https://arxiv.org/abs/2305.18290',
-      citationCount: 3950,
-      openAccess: true,
-      peerReviewed: true
-    }
-  ];
-
-  const RECENT_PUBLISHED = [
-    {
-      id: 'pub-1', kind: 'paper', source: 'arxiv',
-      title: 'Test-Time Computing Dynamics in Deep Generative Reasoners',
-      authors: ['Elena Rostova', 'Marcus Vance', 'David Chen'],
-      year: 2026,
-      journal: 'arXiv preprint (cs.AI)',
-      abstract: 'We formalize test-time compute scaling laws for non-autoregressive latent planners, providing exact convergence bounds for verified reasoning tasks.',
-      pdfUrl: 'https://arxiv.org/pdf/2401.00001',
-      landingUrl: 'https://arxiv.org/abs/2401.00001',
-      openAccess: true,
-      peerReviewed: false
-    },
-    {
-      id: 'pub-2', kind: 'paper', source: 'arxiv',
-      title: 'Surface Code Thresholds Under Biased Transmon Noise',
-      authors: ['Alina Berg', 'Tariq Al-Mansoor', 'Julian Thorne'],
-      year: 2026,
-      journal: 'Physical Review Letters',
-      abstract: 'We demonstrate threshold improvements in topological surface codes under asymmetric phase-flip biased noise architectures.',
-      pdfUrl: 'https://arxiv.org/pdf/2401.00002',
-      landingUrl: 'https://arxiv.org/abs/2401.00002',
-      openAccess: true,
-      peerReviewed: true
-    },
-    {
-      id: 'pub-3', kind: 'paper', source: 'arxiv',
-      title: 'Equivariant Neural Operators for High-Dimensional PDEs',
-      authors: ['Siddharth Rao', 'Chloe Martin', 'Henri Poincaré'],
-      year: 2025,
-      journal: 'Journal of Computational Physics',
-      abstract: 'A unified mathematical framework establishing symmetry-preserving Fourier neural operators for turbulent fluid dynamics simulations.',
-      pdfUrl: 'https://arxiv.org/pdf/2401.00003',
-      landingUrl: 'https://arxiv.org/abs/2401.00003',
-      openAccess: true,
-      peerReviewed: true
-    }
-  ];
+  const RECOMMENDED_RESEARCH = [];
+  const RECENT_PUBLISHED = [];
 
   const state = {
     ready: false,
@@ -177,6 +137,33 @@
     host: null,
     overview: null,
     query: { search: '', papers: '', books: '' },
+    engines: {
+      query: '',
+      active: null,
+      limit: 10,
+      loading: false,
+      results: null,
+      error: null,
+      tookMs: 0,
+      descriptors: null,
+      fetch: { url: '', loading: false, title: '', text: '', error: null, chars: 0 }
+    },
+    /*
+       The Wikipedia pane. `preview` is the article main fetched for reading
+       before import; `imported` remembers, per title, the book id the import
+       returned so the row can offer "Read" instead of a second import.
+    */
+    wiki: {
+      query: '',
+      loading: false,
+      results: null,
+      error: null,
+      tookMs: 0,
+      preview: null,
+      previewLoading: false,
+      importing: null,
+      imported: {}
+    },
     sources: { search: null, papers: ['arxiv'], books: ['annas'] },
     sort: { search: 'relevance', papers: 'relevance', books: 'relevance' },
     results: { search: null, papers: null, books: null },
@@ -195,13 +182,20 @@
     savedSearches: [],
     savedItems: [],
     recentlyViewed: [],
-    recentSearches: [
-      'Transformer Latent Spaces',
-      'Quantum Teleportation & Error Correction',
-      'CRISPR Base Editing',
-      'Mechanistic Interpretability',
-      'Geometric Deep Learning'
-    ],
+    recentSearches: [],
+    activityLog: [],
+    explore: {
+      loading: false,
+      error: null,
+      profile: null,
+      profileKey: '',
+      query: '',
+      reading: [],
+      papers: [],
+      articles: [],
+      fetchedAt: 0,
+      generation: 0
+    },
     filters: {
       yearFrom: '',
       yearTo: '',
@@ -237,6 +231,17 @@
       const r = localStorage.getItem('flipbook.discovery.recentSearches');
       if (r) state.recentSearches = JSON.parse(r);
     } catch (_) {}
+    try {
+      const a = localStorage.getItem('flipbook.discovery.activity');
+      if (a) state.activityLog = JSON.parse(a);
+    } catch (_) {}
+    try {
+      const c = localStorage.getItem('flipbook.discovery.exploreCache');
+      if (c) {
+        const cached = JSON.parse(c);
+        if (cached && typeof cached === 'object') Object.assign(state.explore, cached);
+      }
+    } catch (_) {}
   }
 
   function saveStorageData() {
@@ -244,7 +249,34 @@
       localStorage.setItem('flipbook.discovery.savedItems', JSON.stringify(state.savedItems || []));
       localStorage.setItem('flipbook.discovery.recentlyViewed', JSON.stringify(state.recentlyViewed || []));
       localStorage.setItem('flipbook.discovery.recentSearches', JSON.stringify(state.recentSearches || []));
+      localStorage.setItem('flipbook.discovery.activity', JSON.stringify((state.activityLog || []).slice(0, 120)));
     } catch (_) {}
+  }
+
+  function saveExploreCache() {
+    try {
+      const { profile, profileKey, query, reading, papers, articles, fetchedAt } = state.explore;
+      localStorage.setItem('flipbook.discovery.exploreCache', JSON.stringify({
+        profile, profileKey, query, reading, papers, articles, fetchedAt
+      }));
+    } catch (_) {}
+  }
+
+  function recordActivity(kind, item = {}) {
+    const value = item && typeof item === 'object' ? item : { query: item };
+    const event = {
+      kind,
+      title: String(value.title || '').slice(0, 240),
+      query: String(value.query || '').slice(0, 240),
+      subject: value.subject || value.domain || null,
+      category: value.category || value.primaryCategory || null,
+      categories: value.categories || value.subjects || value.tags || [],
+      timestamp: Date.now()
+    };
+    if (!event.title && !event.query && !event.subject && !event.category) return;
+    state.activityLog = [event, ...(state.activityLog || [])].slice(0, 120);
+    saveStorageData();
+    if (kind === 'search' || kind === 'browse') scheduleExploreRefresh();
   }
 
   loadStorageData();
@@ -381,12 +413,95 @@
     return PANES.find((p) => p.id === id) || PANES[0];
   }
 
+  /** Accept the suggestion payload in either shape the main service has used. */
+  function suggestionList(value) {
+    if (Array.isArray(value)) return value.filter((s) => typeof s === 'string' && s.trim());
+    if (!value || typeof value !== 'object') return [];
+    const list = value.suggestions || value.items || value.queries || value.relatedKeywords;
+    return Array.isArray(list) ? list.filter((s) => typeof s === 'string' && s.trim()) : [];
+  }
+
+  /** The typo hint is nested in main's intelligence payload, flat in older ones. */
+  function didYouMeanOf(value) {
+    if (!value || typeof value !== 'object') return null;
+    return value.didYouMean || (value.typos && value.typos.didYouMean) || null;
+  }
+
+  /**
+   * Give a search dropdown keyboard parity with its mouse handlers. Selection
+   * stays in one place: the caller supplies the same action the mousedown uses.
+   */
+  function bindSuggestionKeys(input, box, select) {
+    let active = -1;
+    const rows = () => Array.from(box.querySelectorAll('.hub-suggestion-item'));
+    function mark(index) {
+      active = index;
+      const all = rows();
+      all.forEach((row, i) => row.classList.toggle('is-keyactive', i === active));
+      if (all[active]) input.setAttribute('aria-activedescendant', all[active].id || '');
+      else input.removeAttribute('aria-activedescendant');
+    }
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        box.style.display = 'none';
+        mark(-1);
+        return;
+      }
+      const all = rows();
+      if (box.style.display === 'none' || !all.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const n = all.length;
+        mark(e.key === 'ArrowDown' ? (active + 1) % n : (active <= 0 ? n - 1 : active - 1));
+      } else if (e.key === 'Enter' && active >= 0) {
+        e.preventDefault();
+        const value = all[active].textContent.trim();
+        box.style.display = 'none';
+        mark(-1);
+        if (value) select(value);
+      }
+    });
+  }
+
+  /**
+   * Several exploration cards and chips are divs/spans with a click handler.
+   * Give them the keyboard contract their appearance promises without changing
+   * their markup or the click logic that already works.
+   */
+  function enableKeyboardClicks(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const selector = '.hub-topic-card, .hub-category-card, .hub-subtopic-tag, .hub-recent-chip, .hub-history-row, .hub-history-query, .hub-engine-result__title';
+    root.querySelectorAll(selector).forEach((node) => {
+      if (!node || node.dataset.keyboardReady) return;
+      node.dataset.keyboardReady = '1';
+      if (!node.getAttribute('role')) node.setAttribute('role', 'button');
+      if (!node.getAttribute('tabindex')) node.tabIndex = 0;
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (typeof node.click === 'function') node.click();
+        }
+      });
+    });
+  }
+
   function paint(host, pane) {
     state.host = host || document.getElementById('content');
     if (pane) state.pane = normalizePane(pane);
     if (!state.host) return;
+    // A repaint replaces the entire shell. Keep the reader in the control they
+    // were using — otherwise searching, sorting or downloading drops focus to
+    // the document body and keyboard use starts over from the top.
+    const active = document.activeElement;
+    const focusKey = active && active.dataset ? active.dataset.focusKey : null;
     state.host.replaceChildren(buildShell());
+    if (focusKey) {
+      const next = Array.from(state.host.querySelectorAll('[data-focus-key]'))
+        .find((node) => node.dataset.focusKey === focusKey);
+      if (next && typeof next.focus === 'function') next.focus({ preventScroll: true });
+    }
     state.host.classList.add('hub');
+    enableKeyboardClicks(state.host);
     if (state.pane === 'browse') {
       // Bounds are only meaningful once the slot is in the document.
       requestAnimationFrame(() => syncBrowseSlot());
@@ -412,7 +527,10 @@
       research: 'papers',
       annas: 'books',
       web: 'browse',
-      assistant: 'ai'
+      assistant: 'ai',
+      free: 'engines',
+      'search-engines': 'engines',
+      'web-engines': 'engines'
     };
     if (['journals', 'topics', 'collections', 'saved', 'history', 'discover'].includes(key)) {
       state.subview = key;
@@ -420,8 +538,12 @@
       state.subview = 'papers';
     } else if (key === 'books') {
       state.subview = 'books';
+    } else if (key === 'wiki') {
+      state.subview = 'wiki';
     } else if (key === 'downloads') {
       state.subview = 'downloads';
+    } else if (key === 'export') {
+      state.subview = 'export';
     } else if (key === 'search' && !state.subview) {
       state.subview = 'discover';
     }
@@ -432,8 +554,10 @@
   function buildTopNav() {
     const nav = el('nav', 'hub-top-nav');
     nav.setAttribute('aria-label', 'Research views');
+    nav.setAttribute('role', 'tablist');
     const items = [
       { id: 'discover', label: 'Discover', icon: 'sparkles' },
+      { id: 'export', label: 'Export papers', icon: 'download' },
       { id: 'papers', label: 'Research papers', icon: 'note' },
       { id: 'books', label: 'Books', icon: 'book' },
       { id: 'journals', label: 'Journals', icon: 'books' },
@@ -447,8 +571,13 @@
     for (const item of items) {
       const btn = el('button', 'hub-top-nav__item');
       btn.type = 'button';
-      const isActive = state.subview === item.id;
+      const isActive = item.id === 'export' ? state.pane === 'export' : state.subview === item.id;
       btn.classList.toggle('is-active', isActive);
+      if (item.id === 'export') btn.classList.add('hub-top-nav__item--export');
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.tabIndex = isActive ? 0 : -1;
+      btn.dataset.focusKey = 'top-' + item.id;
       btn.appendChild(icon(item.icon));
       btn.appendChild(el('span', null, item.label));
       if (item.count > 0) {
@@ -460,6 +589,8 @@
           state.pane = 'search';
           state.query.search = '';
           state.results.search = null;
+        } else if (item.id === 'export') {
+          state.pane = 'export';
         } else if (item.id === 'papers') {
           state.pane = 'papers';
         } else if (item.id === 'books') {
@@ -470,10 +601,652 @@
           state.pane = 'search';
         }
         paint(state.host, state.pane);
+        if (item.id === 'discover' || item.id === 'export') void loadExploreRecommendations();
       });
       nav.appendChild(btn);
     }
     return nav;
+  }
+
+  const EXPLORE_CACHE_MS = 20 * 60 * 1000;
+  let exploreRequest = null;
+  let exploreRefreshTimer = null;
+  let lastExploreRefreshAt = 0;
+
+  function responseItems(response, key = 'items') {
+    if (!response || response.ok === false) {
+      throw new Error((response && response.error) || 'The source did not return results.');
+    }
+    const value = response.value || response.data || response;
+    if (Array.isArray(value)) return value;
+    if (Array.isArray(value[key])) return value[key];
+    if (Array.isArray(value.results)) return value.results;
+    return [];
+  }
+
+  function readingBridge() {
+    return window.flipbook && window.flipbook.reading ? window.flipbook.reading : null;
+  }
+
+  async function loadReadingDocuments() {
+    const reading = readingBridge();
+    if (!reading || typeof reading.documents !== 'function') return [];
+    try {
+      const documents = await reading.documents({ limit: 80, order: 'recent' });
+      const rows = Array.isArray(documents)
+        ? documents
+        : documents && Array.isArray(documents.documents)
+          ? documents.documents
+          : documents && Array.isArray(documents.value) ? documents.value : [];
+      return rows.filter((item) => item && (
+        Number(item.sessionCount) > 0 || Number(item.totalActiveMs) > 0 || Number(item.progressPage) > 1 ||
+        item.lastReadAt || (item.status && item.status !== 'unread')
+      ));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function librarySignals() {
+    const books = window.Store && window.Store.state && Array.isArray(window.Store.state.books)
+      ? window.Store.state.books
+      : [];
+    return books.filter((book) => book && (
+      book.favorite || book.isFavorite || book.is_favorite || book.favourite || book.last_opened_at || book.lastOpenedAt
+    )).slice(0, 100).map((book) => ({
+      ...book,
+      title: book.title || book.name,
+      subjects: [book.subject, book.category, book.subcategory, book.genre, book.author].filter(Boolean),
+      savedAt: book.favorite || book.isFavorite || book.is_favorite || book.favourite ? book.created_at || book.createdAt : null,
+      lastReadAt: book.last_opened_at || book.lastOpenedAt || null
+    }));
+  }
+
+  function activityForProfile(reading) {
+    const library = librarySignals();
+    const logSearches = (state.activityLog || []).filter((item) => item && item.kind === 'search');
+    const browsing = (state.activityLog || []).filter((item) => item && item.kind === 'browse');
+    const searches = [
+      ...(state.searchHistory || []),
+      ...(state.recentSearches || []),
+      ...logSearches
+    ];
+    const savedBooks = library.filter((book) => book.favorite || book.isFavorite || book.is_favorite || book.favourite);
+    return {
+      searches,
+      reading,
+      saved: [...(state.savedItems || []), ...savedBooks],
+      viewed: state.recentlyViewed || [],
+      browsing,
+      library
+    };
+  }
+
+  function profileFingerprint(profile) {
+    if (!profile || !Array.isArray(profile.topics)) return '';
+    return `${profile.signalCount}|${profile.topics.slice(0, 8).map((topic) => `${topic.term}:${Number(topic.weight).toFixed(1)}`).join('|')}`;
+  }
+
+  function libraryFingerprint() {
+    return librarySignals().map((book) => [
+      book.id || book.title,
+      book.favorite || book.isFavorite || book.is_favorite || book.favourite ? 'saved' : 'read',
+      book.category || book.subcategory || '',
+      book.last_opened_at || book.lastOpenedAt || ''
+    ].join(':')).join('|');
+  }
+
+  function scheduleExploreRefresh() {
+    const onExplore = state.pane === 'export' || (state.pane === 'search' && state.subview === 'discover');
+    if (!onExplore || state.loading.search || state.results.search) return;
+    if (exploreRefreshTimer) return;
+    const wait = Math.max(1400, 60 * 1000 - (Date.now() - lastExploreRefreshAt));
+    exploreRefreshTimer = setTimeout(() => {
+      exploreRefreshTimer = null;
+      const stillOnExplore = state.pane === 'export' || (state.pane === 'search' && state.subview === 'discover' && !state.results.search && !state.loading.search);
+      if (!stillOnExplore) return;
+      lastExploreRefreshAt = Date.now();
+      void loadExploreRecommendations({ force: true });
+    }, wait);
+  }
+
+  function articleRows(response) {
+    return responseItems(response, 'results').map((row) => ({
+      ...row,
+      id: row.pageid || row.id || row.title,
+      kind: 'article',
+      source: 'wikipedia',
+      abstract: row.extract || row.abstract || '',
+      thumbnailUrl: row.thumbnail || row.thumbnailUrl || null,
+      landingUrl: row.url || row.landingUrl || null
+    }));
+  }
+
+  async function loadExploreRecommendations({ force = false } = {}) {
+    if (exploreRequest && !force) return exploreRequest;
+    if (state.explore.loading && exploreRequest) state.explore.generation += 1;
+    const generation = state.explore.generation + 1;
+    state.explore.generation = generation;
+    lastExploreRefreshAt = Date.now();
+    state.explore.loading = true;
+    state.explore.error = null;
+    if (state.host && (state.pane === 'search' || state.pane === 'export')) paint(state.host, state.pane);
+
+    exploreRequest = (async () => {
+      const reading = await loadReadingDocuments();
+      if (generation !== state.explore.generation) return;
+      const recommender = window.DiscoveryRecommendations;
+      const profile = recommender
+        ? recommender.buildProfile(activityForProfile(reading))
+        : { topics: [], signalCount: 0 };
+      const query = recommender ? recommender.queryFromProfile(profile, 4) : '';
+      const profileKey = profileFingerprint(profile);
+      const cachedProfileKey = state.explore.profileKey;
+      state.explore.profile = profile;
+      state.explore.profileKey = profileKey;
+      state.explore.query = query;
+      state.explore.reading = reading;
+
+      const stillFresh = Date.now() - Number(state.explore.fetchedAt || 0) < EXPLORE_CACHE_MS;
+      if (!force && stillFresh && profileKey === cachedProfileKey && (state.explore.papers.length || state.explore.articles.length)) {
+        state.explore.loading = false;
+        if (state.host && (state.pane === 'search' || state.pane === 'export')) paint(state.host, state.pane);
+        return;
+      }
+
+      const paperQuery = query || 'computer science';
+      const articleQuery = query || 'science and technology';
+      const paperRequest = api.papers({ query: paperQuery, page: 1, limit: 18, sort: 'newest', sources: ['arxiv'] });
+      const wiki = wikiBridge();
+      const articleRequest = wiki
+        ? wiki.search({ query: articleQuery, limit: 12 })
+        : Promise.reject(new Error('Wikipedia is not available in this build.'));
+      const [paperResult, articleResult] = await Promise.allSettled([paperRequest, articleRequest]);
+      if (generation !== state.explore.generation) return;
+
+      const errors = [];
+      let receivedResults = false;
+      if (paperResult.status === 'fulfilled') {
+        try {
+          const papers = responseItems(paperResult.value);
+          state.explore.papers = recommender
+            ? recommender.rankItems(papers, profile, { mode: 'interest' })
+            : papers;
+          receivedResults = true;
+        } catch (error) {
+          errors.push(error.message);
+        }
+      } else {
+        errors.push(paperResult.reason && paperResult.reason.message || 'arXiv could not be reached.');
+      }
+      if (articleResult.status === 'fulfilled') {
+        try {
+          const articles = articleRows(articleResult.value);
+          state.explore.articles = recommender && profile.signalCount
+            ? recommender.rankItems(articles, profile, { mode: 'interest' })
+            : articles;
+          receivedResults = true;
+        } catch (error) {
+          errors.push(error.message);
+        }
+      } else {
+        errors.push(articleResult.reason && articleResult.reason.message || 'Wikipedia could not be reached.');
+      }
+      if (receivedResults) state.explore.fetchedAt = Date.now();
+      state.explore.error = errors.length ? errors.join(' ') : null;
+      state.explore.loading = false;
+      if (receivedResults) saveExploreCache();
+      if (state.host && (state.pane === 'search' || state.pane === 'export')) paint(state.host, state.pane);
+    })().catch((error) => {
+      if (generation !== state.explore.generation) return;
+      state.explore.error = error && error.message || 'Recommendations could not be refreshed.';
+      state.explore.loading = false;
+      if (state.host && (state.pane === 'search' || state.pane === 'export')) paint(state.host, state.pane);
+    }).finally(() => {
+      if (generation === state.explore.generation) exploreRequest = null;
+    });
+    return exploreRequest;
+  }
+
+  function safeThumbnail(item) {
+    const raw = item && (item.thumbnailUrl || item.thumbnail || item.coverUrl);
+    if (!raw) return null;
+    try {
+      const url = new URL(String(raw), window.location.href);
+      const host = url.hostname.toLowerCase();
+      const wikiImage = url.protocol === 'https:' && (host === 'upload.wikimedia.org' || host.endsWith('.wikimedia.org'));
+      const arxivImage = url.protocol === 'https:' && (host === 'arxiv.org' || host.endsWith('.arxiv.org') || host === 'ar5iv.org' || host.endsWith('.ar5iv.org'));
+      const localImage = url.protocol === 'flipbook-thumb:' || url.protocol === 'flipbook-paper:';
+      return wikiImage || arxivImage || localImage ? url.href : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function publishedLabel(item) {
+    const value = item && (item.published || item.publicationDate || item.year);
+    if (!value) return 'Publication date unavailable';
+    if (typeof value === 'number' && value >= 1900 && value <= new Date().getFullYear() + 1) return `Published ${value}`;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : `Published ${date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
+  }
+
+  function paperCategories(item) {
+    const values = [item.categories, item.subjects, item.domains, item.domain, item.category, item.subcategory, item.primaryCategory, item.keywords]
+      .flatMap((value) => Array.isArray(value) ? value : value ? [value] : [])
+      .map((value) => typeof value === 'string' ? value : value && (value.name || value.title || value.category))
+      .filter(Boolean);
+    return Array.from(new Set(values.map((value) => String(value).replace(/^Category:/i, '').trim()).filter(Boolean))).slice(0, 4);
+  }
+
+  function paperTimestamp(item) {
+    const value = item && (item.published || item.publicationDate || item.year);
+    if (typeof value === 'number' && value >= 1900 && value <= new Date().getFullYear() + 1) return Date.parse(`${value}-01-01`);
+    const parsed = Date.parse(String(value || ''));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  function paperIsNew(item) {
+    const published = paperTimestamp(item);
+    return published > 0 && published <= Date.now() && Date.now() - published <= 30 * 24 * 60 * 60 * 1000;
+  }
+
+  function appendCategoryTags(parent, item) {
+    const categories = paperCategories(item);
+    if (!categories.length) return;
+    const tags = el('span', 'hub-explore-card__categories');
+    for (const category of categories) tags.appendChild(el('span', 'hub-explore-card__category', category));
+    parent.appendChild(tags);
+  }
+
+  function exploreCard(item, kind, options = {}) {
+    const card = el('article', `hub-explore-card hub-explore-card--${kind}`);
+    const open = el('button', 'hub-explore-card__open');
+    open.type = 'button';
+    const imageURL = safeThumbnail(item);
+    if (imageURL) {
+      const image = el('img', 'hub-explore-card__image');
+      image.src = imageURL;
+      image.alt = `Illustration for ${item.title}`;
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.referrerPolicy = 'no-referrer';
+      image.addEventListener('error', () => {
+        const fallback = el('span', 'hub-explore-card__cover');
+        fallback.setAttribute('aria-hidden', 'true');
+        fallback.appendChild(icon(kind === 'article' ? 'book' : kind === 'reading' ? 'book' : 'note'));
+        image.replaceWith(fallback);
+      }, { once: true });
+      open.appendChild(image);
+    } else {
+      const cover = el('span', 'hub-explore-card__cover');
+      cover.setAttribute('aria-hidden', 'true');
+      cover.appendChild(icon(kind === 'article' ? 'book' : kind === 'reading' ? 'book' : 'note'));
+      if (item.year || item.published) cover.appendChild(el('span', 'hub-explore-card__year', String(item.year || (item.published && new Date(item.published).getFullYear()) || 'arXiv')));
+      open.appendChild(cover);
+    }
+
+    const body = el('span', 'hub-explore-card__body');
+    const eyebrow = kind === 'article' ? 'Wikipedia' : kind === 'reading' ? 'In your library' : sourceDisplayName(item.source || 'arxiv');
+    const source = el('span', 'hub-explore-card__source', eyebrow);
+    if (kind === 'paper' && paperIsNew(item)) source.appendChild(el('span', 'hub-explore-card__badge hub-explore-card__badge--new', 'New'));
+    if (kind === 'paper' && item.recommendationOverlap > 0.18) source.appendChild(el('span', 'hub-explore-card__badge', 'Recommended'));
+    body.appendChild(source);
+    body.appendChild(el('span', 'hub-explore-card__title', item.title || 'Untitled work'));
+    if (kind === 'reading') {
+      const page = Number(item.progressPage || item.currentPage);
+      const pages = Number(item.pageCount || item.page_count);
+      const percent = Number(item.progressPercent || item.progress_percent || item.progress);
+      const progress = percent > 0 ? `${Math.round(percent <= 1 ? percent * 100 : percent)}% read` : null;
+      body.appendChild(el('span', 'hub-explore-card__meta', [item.author, page && pages ? `Page ${page} of ${pages}` : progress].filter(Boolean).join(' · ') || 'Continue reading'));
+    } else if (kind === 'article') {
+      body.appendChild(el('span', 'hub-explore-card__meta', [wikiWords(item), item.lang ? `${item.lang}.wikipedia.org` : null].filter(Boolean).join(' · ') || 'Encyclopedia article'));
+      appendCategoryTags(body, item);
+      if (item.extract || item.abstract) body.appendChild(el('span', 'hub-explore-card__abstract', item.extract || item.abstract));
+    } else {
+      const meta = [authorsLine(item), item.venue || item.journalOrConference || item.publisher, publishedLabel(item)]
+        .filter(Boolean)
+        .join(' · ');
+      body.appendChild(el('span', 'hub-explore-card__meta', meta));
+      appendCategoryTags(body, item);
+      if (item.abstract) body.appendChild(el('span', 'hub-explore-card__abstract', item.abstract));
+    }
+    if (item.recommendationReason && options.showReason) {
+      body.appendChild(el('span', 'hub-explore-card__reason', item.recommendationReason));
+    }
+    open.appendChild(body);
+    open.setAttribute('aria-label', `Open ${item.title || 'discovery result'}`);
+    open.addEventListener('click', () => {
+      if (kind === 'article') {
+        recordActivity('browse', { title: item.title, categories: item.categories || [] });
+        state.wiki.query = item.title;
+        state.wiki.results = [item];
+        state.wiki.error = null;
+        void openWikiPreview(item);
+      } else if (kind === 'reading') {
+        openBookRow(item.bookId || item.id);
+      } else if (item.landingUrl || item.externalUrl || item.url || item.pdfUrl) {
+        openUrlInHub(item.landingUrl || item.externalUrl || item.url || item.pdfUrl);
+      } else {
+        void readItemInFlipbook(item);
+      }
+    });
+    card.appendChild(open);
+
+    const actions = el('div', 'hub-explore-card__actions');
+    if (kind === 'article') {
+      const importedId = state.wiki.imported[item.title];
+      actions.appendChild(importedId
+        ? button('Read', {
+          className: 'btn btn--primary btn--xs',
+          icon: 'book',
+          onClick: () => openBookRow(importedId)
+        })
+        : button('Import', {
+          className: 'btn btn--primary btn--xs',
+          icon: 'download',
+          title: 'Render this Wikipedia article as a PDF in your library',
+          disabled: !!state.wiki.importing,
+          onClick: () => {
+            state.wiki.query = item.title;
+            state.wiki.results = [item];
+            void importWikiArticle(item);
+          }
+        }));
+      if (item.url) actions.appendChild(button('Open source', {
+        className: 'btn btn--ghost btn--xs',
+        onClick: () => openUrlInHub(item.url)
+      }));
+    } else if (kind === 'reading') {
+      actions.appendChild(button('Continue reading', {
+        className: 'btn btn--primary btn--xs',
+        icon: 'book',
+        onClick: () => openBookRow(item.bookId || item.id)
+      }));
+    } else {
+      const canDownload = Boolean(item.pdfUrl || (item.pdfLocations && item.pdfLocations.length) || item.arxivId || item.doi || item.md5);
+      actions.appendChild(button(options.importLabel || 'Add to Flipbook', {
+        className: 'btn btn--primary btn--xs',
+        icon: 'download',
+        title: canDownload ? 'Download the available paper into your library' : 'No downloadable file is available for this paper',
+        disabled: !canDownload,
+        onClick: () => void enqueue([item])
+      }));
+      actions.appendChild(button(isItemSaved(item.id) ? 'Saved' : 'Save', {
+        className: `btn btn--ghost btn--xs hub-card__star ${isItemSaved(item.id) ? 'is-saved' : ''}`,
+        icon: 'bookmark',
+        title: isItemSaved(item.id) ? 'Remove from saved items' : 'Save this paper for later',
+        onClick: () => toggleSaveItem(item)
+      }));
+    }
+    if (actions.childElementCount) card.appendChild(actions);
+    return card;
+  }
+
+  function exploreSection(title, symbol, items, kind, options = {}) {
+    if (!items || !items.length) return null;
+    const section = el('section', `hub-explore-section ${options.className || ''}`.trim());
+    const head = el('div', 'hub-explore-section__head');
+    const heading = el('h2', 'hub-explore-section__title');
+    heading.appendChild(icon(symbol));
+    heading.appendChild(el('span', null, title));
+    head.appendChild(heading);
+    if (options.note) head.appendChild(el('p', 'hub-explore-section__note', options.note));
+    section.appendChild(head);
+    const grid = el('div', 'hub-explore-grid');
+    for (const item of items) grid.appendChild(exploreCard(item, kind, options));
+    section.appendChild(grid);
+    return section;
+  }
+
+  function exploreSearch() {
+    const wrap = el('div', 'hub-explore-search');
+    const bar = el('form', 'hub-bar hub-search-toolbar');
+    const inputWrap = el('div', 'hub-bar__input-wrap');
+    const input = el('input', 'hub-input');
+    input.type = 'search';
+    input.placeholder = 'Search articles, papers, authors or subjects';
+    input.setAttribute('aria-label', 'Search discovery sources');
+    input.dataset.focusKey = 'search-hero';
+    input.value = state.query.search || '';
+    inputWrap.appendChild(input);
+    bar.appendChild(inputWrap);
+    const submit = button('Search', { className: 'btn btn--primary btn--sm', icon: 'search' });
+    submit.type = 'submit';
+    bar.appendChild(submit);
+    bar.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const query = input.value.trim();
+      if (query.length < 2) return;
+      state.query.search = query;
+      void runSearch('search');
+    });
+    wrap.appendChild(bar);
+    if (state.recentSearches.length) {
+      const recent = el('div', 'hub-explore__recent');
+      recent.appendChild(el('span', 'hub-explore__recent-label', 'Recent'));
+      for (const query of state.recentSearches.slice(0, 4)) {
+        recent.appendChild(button(query, {
+          className: 'hub-recent-chip',
+          onClick: () => {
+            state.query.search = query;
+            void runSearch('search');
+          }
+        }));
+      }
+      wrap.appendChild(recent);
+    }
+    return wrap;
+  }
+
+  function buildExploreDashboard() {
+    const wrap = el('div', 'hub-explore');
+    const head = el('header', 'hub-explore__masthead');
+    const intro = el('div', 'hub-explore__intro');
+    intro.appendChild(el('p', 'hub-explore__eyebrow', 'A reading trail, shaped by you'));
+    intro.appendChild(el('h2', 'hub-explore__title', 'Follow the questions that stay with you.'));
+    intro.appendChild(el('p', 'hub-explore__description', 'Explore fresh research and encyclopedia articles connected to what you read, save and search. Your reading signals stay on this device; only topic queries go to public sources.'));
+    head.appendChild(intro);
+    head.appendChild(button('Research Export', {
+      className: 'btn btn--primary btn--sm hub-explore__export',
+      icon: 'download',
+      onClick: () => {
+        state.pane = 'export';
+        state.subview = 'export';
+        paint(state.host, 'export');
+        void loadExploreRecommendations();
+      }
+    }));
+    wrap.appendChild(head);
+    wrap.appendChild(exploreSearch());
+
+    const profile = state.explore.profile;
+    const topics = profile && Array.isArray(profile.topics) ? profile.topics.slice(0, 6) : [];
+    if (topics.length) {
+      const trail = el('div', 'hub-explore__trail');
+      trail.appendChild(el('span', 'hub-explore__trail-label', 'Your reading trail'));
+      const topicList = el('div', 'hub-explore__topics');
+      for (const topic of topics) {
+        topicList.appendChild(button(topic.term, {
+          className: 'hub-explore__topic',
+          onClick: () => {
+            state.query.search = topic.term;
+            void runSearch('search');
+          }
+        }));
+      }
+      trail.appendChild(topicList);
+      trail.appendChild(el('span', 'hub-explore__signal', `${profile.signalCount} activity signals`));
+      wrap.appendChild(trail);
+    }
+
+    if (state.explore.error) {
+      const notice = el('p', 'hub-explore__notice');
+      notice.setAttribute('role', 'status');
+      notice.textContent = `${state.explore.error} ${state.explore.fetchedAt ? 'Showing the last results available.' : 'Try refreshing when you are back online.'}`;
+      wrap.appendChild(notice);
+    }
+    if (state.explore.loading && !state.explore.papers.length && !state.explore.articles.length) {
+      const loading = el('div', 'hub-explore__loading');
+      loading.setAttribute('role', 'status');
+      loading.setAttribute('aria-live', 'polite');
+      loading.appendChild(el('span', 'hub-explore__loading-mark'));
+      loading.appendChild(el('span', null, 'Tracing your reading interests and checking public sources…'));
+      wrap.appendChild(loading);
+      const skeletons = el('div', 'hub-explore-grid hub-explore-grid--skeleton');
+      for (let index = 0; index < 3; index += 1) {
+        const skeleton = el('div', 'hub-explore-skeleton');
+        skeleton.setAttribute('aria-hidden', 'true');
+        skeletons.appendChild(skeleton);
+      }
+      wrap.appendChild(skeletons);
+    } else if (state.explore.loading) {
+      const updating = el('p', 'hub-explore__loading', 'Updating recommendations from your latest activity…');
+      updating.setAttribute('role', 'status');
+      updating.setAttribute('aria-live', 'polite');
+      wrap.appendChild(updating);
+    }
+
+    const recentReading = state.explore.reading.slice(0, 3);
+    if (recentReading.length) {
+      const section = exploreSection('Continue exploring', 'history', recentReading, 'reading', {
+        note: 'Pick up a book you have already been reading.'
+      });
+      if (section) wrap.appendChild(section);
+    } else if (state.recentlyViewed.length) {
+      const section = exploreSection('Continue exploring', 'history', state.recentlyViewed.slice(0, 3), 'paper');
+      if (section) wrap.appendChild(section);
+    }
+
+    const papers = state.explore.papers || [];
+    const articles = state.explore.articles || [];
+    const hasProfile = Boolean(profile && profile.signalCount);
+    const recommendedPapers = papers.slice(0, 4);
+    if (recommendedPapers.length) {
+      const section = exploreSection(hasProfile ? 'Recommended for you' : 'New from arXiv', 'sparkles', recommendedPapers, 'paper', {
+        showReason: hasProfile,
+        note: hasProfile ? `Matched to ${topics.slice(0, 3).map((topic) => topic.term).join(', ')}.` : 'Live papers from arXiv. Your reading history will personalize this shelf.'
+      });
+      if (section) wrap.appendChild(section);
+    }
+
+    const recommendedIds = new Set(recommendedPapers.map((item) => String(item.id || item.title)));
+    const freshPapers = papers.slice().sort((a, b) => paperTimestamp(b) - paperTimestamp(a))
+      .filter((item) => !recommendedIds.has(String(item.id || item.title))).slice(0, 4);
+    const freshSection = exploreSection(hasProfile ? 'New in your interests' : 'More from arXiv', 'clock', freshPapers, 'paper', {
+      note: hasProfile ? 'Recent results from the same arXiv search, sorted by publication date.' : 'Recent public-source results while Flipbook learns your interests.'
+    });
+    if (freshSection) wrap.appendChild(freshSection);
+
+    if (hasProfile && articles.length) {
+      const recommender = window.DiscoveryRecommendations;
+      const beyond = recommender
+        ? recommender.rankItems(articles, profile, { mode: 'novelty' }).filter((item) => item.recommendationOverlap < 0.35).slice(0, 3)
+        : [];
+      const beyondSection = exploreSection('Explore beyond your usual topics', 'compass', beyond, 'article', {
+        showReason: true,
+        note: 'A lower-overlap path from the same public encyclopedia search.'
+      });
+      if (beyondSection) wrap.appendChild(beyondSection);
+    }
+
+    const articleSection = exploreSection('You might find interesting', 'book', articles.slice(0, 4), 'article', {
+      showReason: hasProfile,
+      note: hasProfile ? 'Wikipedia articles related to your reading trail.' : 'Start with live encyclopedia results, then save or import an article.'
+    });
+    if (articleSection) wrap.appendChild(articleSection);
+
+    if (!topics.length) {
+      const categories = el('section', 'hub-explore-section hub-explore-section--disciplines');
+      const title = el('h2', 'hub-explore-section__title');
+      title.appendChild(icon('grid'));
+      title.appendChild(el('span', null, 'Browse a discipline'));
+      categories.appendChild(title);
+      const list = el('div', 'hub-explore__disciplines');
+      for (const category of POPULAR_CATEGORIES.slice(0, 5)) {
+        list.appendChild(button(`${category.icon}  ${category.title}`, {
+          className: 'hub-explore__discipline',
+          onClick: () => {
+            state.query.search = category.title;
+            void runSearch('search');
+          }
+        }));
+      }
+      categories.appendChild(list);
+      wrap.appendChild(categories);
+    }
+    return wrap;
+  }
+
+  function buildExportPane() {
+    const wrap = el('div', 'hub-export');
+    const head = el('header', 'hub-export__head');
+    const intro = el('div', 'hub-export__intro');
+    intro.appendChild(el('p', 'hub-explore__eyebrow', 'Discovery / Research Export'));
+    intro.appendChild(el('h2', 'hub-export__title', 'Papers worth keeping.'));
+    intro.appendChild(el('p', 'hub-head__sub', 'Recent arXiv papers are matched to your reading trail. Add an individual PDF to the Flipbook queue, or save papers for later.'));
+    head.appendChild(intro);
+    const actions = el('div', 'hub-export__actions');
+    if (state.explore.papers.length) actions.appendChild(button('Add first 8 to Flipbook', {
+      className: 'btn btn--primary btn--sm',
+      icon: 'download',
+      onClick: () => void enqueue(state.explore.papers.slice(0, 8))
+    }));
+    actions.appendChild(button(state.explore.loading ? 'Refreshing…' : 'Refresh papers', {
+      className: 'btn btn--ghost btn--sm',
+      icon: 'refresh',
+      disabled: state.explore.loading,
+      onClick: () => void loadExploreRecommendations({ force: true })
+    }));
+    head.appendChild(actions);
+    wrap.appendChild(head);
+
+    const topic = state.explore.query || 'computer science';
+    const status = el('div', 'hub-export__status');
+    status.appendChild(icon('note'));
+    status.appendChild(el('span', null, `${state.explore.papers.length} papers · arXiv · ${state.explore.profile && state.explore.profile.signalCount ? `matched to ${topic}` : 'live public-source results'}`));
+    if (state.explore.fetchedAt) status.appendChild(el('span', 'hub-export__updated', `Updated ${new Date(state.explore.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
+    wrap.appendChild(status);
+
+    if (state.explore.error) {
+      const notice = el('p', 'hub-explore__notice');
+      notice.setAttribute('role', 'status');
+      notice.textContent = `${state.explore.error} ${state.explore.fetchedAt ? 'Cached results remain available.' : 'Try refreshing when you are back online.'}`;
+      wrap.appendChild(notice);
+    }
+    if (state.explore.loading && !state.explore.papers.length) {
+      const loading = el('p', 'hub-explore__loading', 'Searching arXiv for recent papers…');
+      loading.setAttribute('role', 'status');
+      loading.setAttribute('aria-live', 'polite');
+      wrap.appendChild(loading);
+    }
+    if (state.explore.papers.length) {
+      const grid = el('div', 'hub-explore-grid hub-export__grid');
+      for (const item of state.explore.papers.slice(0, 18)) {
+        grid.appendChild(exploreCard(item, 'paper', { importLabel: 'Import PDF', showReason: true }));
+      }
+      wrap.appendChild(grid);
+    } else if (!state.explore.loading) {
+      wrap.appendChild(emptyState('No papers found yet', 'Refresh to check arXiv again, or search for a subject that interests you.'));
+      wrap.appendChild(button('Search a topic', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'search',
+        onClick: () => {
+          state.pane = 'search';
+          state.subview = 'discover';
+          state.query.search = '';
+          state.results.search = null;
+          paint(state.host, 'search');
+          void loadExploreRecommendations();
+        }
+      }));
+    }
+    const articles = exploreSection('Related reference articles', 'book', state.explore.articles.slice(0, 4), 'article', {
+      showReason: Boolean(state.explore.profile && state.explore.profile.signalCount),
+      note: 'Import a Wikipedia article into your library or open its preview.'
+    });
+    if (articles) wrap.appendChild(articles);
+    return wrap;
   }
 
   function buildJournalsPane() {
@@ -510,27 +1283,29 @@
   function buildTopicsPane() {
     const wrap = el('div', 'hub-dashboard');
     const head = el('div', 'hub-dashboard__hero');
-    head.appendChild(el('h1', 'hub-dashboard__title', 'Research Topics & Taxonomy'));
-    head.appendChild(el('p', 'hub-dashboard__sub', 'Navigate the global scientific knowledge graph across disciplines, trending topics, and active fields.'));
+    head.appendChild(el('h1', 'hub-dashboard__title', 'Your research topics'));
+    head.appendChild(el('p', 'hub-dashboard__sub', 'Topics are inferred on this device from your reading, saved work and recent searches.'));
     wrap.appendChild(head);
 
-    const grid = el('div', 'hub-topics-grid');
-    for (const t of TRENDING_TOPICS) {
-      const card = el('div', 'hub-topic-card');
-      const topRow = el('div', 'hub-topic-card__header');
-      topRow.appendChild(el('span', 'hub-topic-card__icon', t.icon));
-      topRow.appendChild(el('span', 'hub-topic-card__count', t.count));
-      card.appendChild(topRow);
-      card.appendChild(el('div', 'hub-topic-card__title', t.title));
-      card.appendChild(el('div', 'hub-topic-card__domain', t.domain));
-      card.addEventListener('click', () => {
-        state.subview = 'discover';
-        state.query.search = t.query;
-        void runSearch('search');
-      });
-      grid.appendChild(card);
+    const topics = state.explore.profile && state.explore.profile.topics || [];
+    if (!topics.length) {
+      wrap.appendChild(emptyState('Your topic map is just beginning', 'Read, save or search for a subject in Discovery. Flipbook will use those signals to shape this page.'));
+    } else {
+      const grid = el('div', 'hub-topics-grid');
+      for (const topic of topics.slice(0, 18)) {
+        const card = button(topic.term, {
+          className: 'hub-topic-card',
+          onClick: () => {
+            state.subview = 'discover';
+            state.query.search = topic.term;
+            void runSearch('search');
+          }
+        });
+        card.appendChild(el('span', 'hub-topic-card__domain', 'From your reading trail'));
+        grid.appendChild(card);
+      }
+      wrap.appendChild(grid);
     }
-    wrap.appendChild(grid);
     return wrap;
   }
 
@@ -643,6 +1418,10 @@
   }
 
   function buildDiscoveryDashboard() {
+    return buildExploreDashboard();
+  }
+
+  function buildLegacyDiscoveryDashboard() {
     const dash = el('div', 'hub-dashboard');
 
     // 1. Hero Section
@@ -680,6 +1459,7 @@
     input.placeholder = 'Search paper titles, authors, DOIs (10.xxxx), ISBNs, arXiv IDs, abstracts, topics...';
     input.value = state.query.search || '';
     input.setAttribute('aria-label', 'Universal search query');
+    input.dataset.focusKey = 'search-hero';
     inputWrap.appendChild(input);
 
     // Autocomplete dropdown
@@ -688,6 +1468,7 @@
     inputWrap.appendChild(suggBox);
 
     let sTimer = null;
+    let chooseSuggestion = () => {};
     input.addEventListener('input', () => {
       state.query.search = input.value;
       clearTimeout(sTimer);
@@ -698,15 +1479,23 @@
           if (api && typeof api.suggestions === 'function') {
             try {
               const res = await api.suggestions(q);
-              if (res && res.ok && Array.isArray(res.value)) list = res.value;
+              if (res && res.ok) list = suggestionList(res.value);
             } catch (_) {}
           }
           if (!list.length) {
             const qLower = q.toLowerCase();
-            const matchedTopics = TRENDING_TOPICS.filter(t => t.title.toLowerCase().includes(qLower) || t.query.toLowerCase().includes(qLower)).map(t => t.title);
+            const matchedTopics = ((state.explore.profile && state.explore.profile.topics) || [])
+              .map((topic) => topic.term)
+              .filter((term) => term.toLowerCase().includes(qLower));
             const matchedRecents = (state.recentSearches || []).filter(r => r.toLowerCase().includes(qLower));
             list = [...new Set([...matchedRecents, ...matchedTopics])].slice(0, 6);
           }
+          chooseSuggestion = (item) => {
+            input.value = item;
+            state.query.search = item;
+            suggBox.style.display = 'none';
+            void runSearch('search');
+          };
           if (list.length) {
             suggBox.replaceChildren();
             for (const item of list) {
@@ -715,10 +1504,7 @@
               row.appendChild(el('span', null, item));
               row.addEventListener('mousedown', (e) => {
                 e.preventDefault();
-                input.value = item;
-                state.query.search = item;
-                suggBox.style.display = 'none';
-                void runSearch('search');
+                chooseSuggestion(item);
               });
               suggBox.appendChild(row);
             }
@@ -735,6 +1521,7 @@
     input.addEventListener('blur', () => {
       setTimeout(() => { suggBox.style.display = 'none'; }, 200);
     });
+    bindSuggestionKeys(input, suggBox, (item) => chooseSuggestion(item));
 
     bar.appendChild(inputWrap);
 
@@ -970,9 +1757,12 @@
     const pane = el('section', `hub-pane hub-pane--${state.pane}`);
     pane.setAttribute('aria-label', paneById(state.pane).label);
     if (state.pane === 'search') pane.appendChild(buildSearchPane('search'));
+    if (state.pane === 'export') pane.appendChild(buildExportPane());
     if (state.pane === 'papers') pane.appendChild(buildSearchPane('papers'));
     if (state.pane === 'books') pane.appendChild(buildSearchPane('books'));
     if (state.pane === 'browse') pane.appendChild(buildBrowsePane());
+    if (state.pane === 'engines') pane.appendChild(buildEnginesPane());
+    if (state.pane === 'wiki') pane.appendChild(buildWikiPane());
     if (state.pane === 'ai') pane.appendChild(buildAiPane());
     if (state.pane === 'downloads') pane.appendChild(buildDownloadsPane());
     shell.appendChild(pane);
@@ -982,15 +1772,21 @@
   function buildRail() {
     const rail = el('nav', 'hub-rail');
     rail.setAttribute('aria-label', 'Discovery sections');
+    rail.setAttribute('role', 'tablist');
     const head = el('div', 'hub-rail__head');
     head.appendChild(el('h1', 'hub-rail__title', 'Discovery'));
     head.appendChild(el('p', 'hub-rail__sub', 'Search, read and acquire'));
     rail.appendChild(head);
 
     for (const pane of PANES) {
-      const btn = el('button', 'hub-tab');
+      const btn = el('button', `hub-tab ${pane.id === 'export' ? 'hub-tab--export' : ''}`.trim());
       btn.type = 'button';
-      btn.classList.toggle('is-active', pane.id === state.pane);
+      const selected = pane.id === state.pane;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+      btn.dataset.focusKey = 'rail-' + pane.id;
       btn.title = pane.hint;
       btn.appendChild(icon(pane.icon));
       btn.appendChild(el('span', 'hub-tab__label', pane.label));
@@ -1002,12 +1798,20 @@
       btn.addEventListener('click', () => {
         if (pane.id === state.pane) return;
         state.pane = pane.id;
-        if (pane.id === 'search') state.subview = 'discover';
+        if (pane.id === 'search') {
+          state.subview = 'discover';
+          state.query.search = '';
+          state.results.search = null;
+        }
+        else if (pane.id === 'export') state.subview = 'export';
         else if (pane.id === 'papers') state.subview = 'papers';
         else if (pane.id === 'books') state.subview = 'books';
         else if (pane.id === 'downloads') state.subview = 'downloads';
+        else if (pane.id === 'engines') state.subview = 'engines';
+        else if (pane.id === 'wiki') state.subview = 'wiki';
         if (window.Store && typeof window.Store.openDiscovery === 'function') window.Store.openDiscovery(pane.id);
         paint(state.host, pane.id);
+        if (pane.id === 'search' || pane.id === 'export') void loadExploreRecommendations();
       });
       rail.appendChild(btn);
     }
@@ -1098,6 +1902,7 @@
           state.results.search = null;
           state.query.search = '';
           paint(state.host, 'search');
+          void loadExploreRecommendations();
         }
       }));
     }
@@ -1113,6 +1918,7 @@
       : 'Natural query, title, author, DOI, ISBN, arXiv ID, or subject...';
     input.value = state.query[kind] || '';
     input.setAttribute('aria-label', 'Search query');
+    input.dataset.focusKey = 'search-results-' + kind;
     inputWrap.appendChild(input);
 
     // Suggestions container
@@ -1121,7 +1927,14 @@
     inputWrap.appendChild(suggBox);
 
     let suggestTimer = null;
+    let chooseSuggestion = () => {};
     function renderSuggestions(list) {
+      chooseSuggestion = (s) => {
+        input.value = s;
+        state.query[kind] = s;
+        suggBox.style.display = 'none';
+        void runSearch(kind);
+      };
       if (!list || !list.length) {
         suggBox.style.display = 'none';
         suggBox.replaceChildren();
@@ -1134,10 +1947,7 @@
         item.appendChild(el('span', null, s));
         item.addEventListener('mousedown', (e) => {
           e.preventDefault();
-          input.value = s;
-          state.query[kind] = s;
-          suggBox.style.display = 'none';
-          void runSearch(kind);
+          chooseSuggestion(s);
         });
         suggBox.appendChild(item);
       }
@@ -1152,8 +1962,8 @@
         suggestTimer = setTimeout(async () => {
           try {
             const res = await api.suggestions(q);
-            if (res && res.ok && Array.isArray(res.value)) {
-              renderSuggestions(res.value);
+            if (res && res.ok) {
+              renderSuggestions(suggestionList(res.value));
             }
           } catch {
             renderSuggestions([]);
@@ -1167,6 +1977,7 @@
     input.addEventListener('blur', () => {
       setTimeout(() => { suggBox.style.display = 'none'; }, 200);
     });
+    bindSuggestionKeys(input, suggBox, (item) => chooseSuggestion(item));
 
     bar.appendChild(inputWrap);
 
@@ -1260,14 +2071,24 @@
     }
 
     // Typo Bar ("Did you mean?")
-    if (state.intelligence && state.intelligence.didYouMean) {
+    const didYouMean = didYouMeanOf(state.intelligence);
+    if (didYouMean) {
       const typoBar = el('div', 'hub-typo-bar');
       typoBar.appendChild(icon('sparkles', 'hub-typo-icon'));
       typoBar.appendChild(el('span', null, 'Did you mean: '));
-      const typoLink = el('span', 'hub-typo-link', state.intelligence.didYouMean);
-      typoLink.addEventListener('click', () => {
-        state.query[kind] = state.intelligence.didYouMean;
+      const typoLink = el('span', 'hub-typo-link', didYouMean);
+      typoLink.setAttribute('role', 'button');
+      typoLink.tabIndex = 0;
+      const applyTypo = () => {
+        state.query[kind] = didYouMean;
         void runSearch(kind);
+      };
+      typoLink.addEventListener('click', applyTypo);
+      typoLink.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          applyTypo();
+        }
       });
       typoBar.appendChild(typoLink);
       typoBar.appendChild(el('span', null, '?'));
@@ -1298,6 +2119,8 @@
     if (kind === 'books') wrap.appendChild(buildBookFilters(kind));
 
     const body = el('div', 'hub-results');
+    body.setAttribute('aria-live', 'polite');
+    body.setAttribute('aria-busy', state.loading[kind] ? 'true' : 'false');
     const payload = state.results[kind];
     if (state.loading[kind] && (!payload || !payload.items.length)) {
       body.appendChild(skeletonCards(4));
@@ -1747,6 +2570,8 @@
         year: item.year,
         source: item.source,
         abstract: item.abstract,
+        categories: item.categories || item.subjects || [],
+        subject: item.primaryCategory || item.subject || null,
         pdfUrl: item.pdfUrl,
         landingUrl: item.landingUrl,
         savedAt: Date.now()
@@ -1754,6 +2579,7 @@
       toast('Saved to research items');
     }
     saveStorageData();
+    scheduleExploreRefresh();
     paint(state.host, state.pane);
   }
 
@@ -1767,12 +2593,15 @@
       authors: item.authors,
       year: item.year,
       source: item.source,
+      categories: item.categories || item.subjects || [],
+      subject: item.primaryCategory || item.subject || null,
       pdfUrl: item.pdfUrl,
       landingUrl: item.landingUrl,
       viewedAt: Date.now()
     });
     if (state.recentlyViewed.length > 20) state.recentlyViewed.pop();
     saveStorageData();
+    scheduleExploreRefresh();
   }
 
   async function readItemInFlipbook(item) {
@@ -2066,6 +2895,7 @@
     input.placeholder = 'Address or search';
     input.value = state.browse.url || '';
     input.setAttribute('aria-label', 'Address');
+    input.dataset.focusKey = 'browse-address';
     bar.appendChild(input);
 
     const go = button(null, { className: 'iconbtn iconbtn--sm', icon: 'arrow-right', ariaLabel: 'Go', title: 'Go', onClick: () => submit() });
@@ -2174,9 +3004,22 @@
     if (existing) existing.remove();
     const sheet = el('div', 'hub-sheet');
     sheet.id = 'hubReaderSheet';
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', 'Reader preview');
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeSheet();
+      }
+    };
+    const closeSheet = () => {
+      sheet.remove();
+      document.removeEventListener('keydown', onKey, true);
+    };
     const head = el('header', 'hub-sheet__head');
     head.appendChild(el('h3', 'hub-sheet__title', page.title || page.url));
-    head.appendChild(button(null, { className: 'iconbtn iconbtn--sm', icon: 'close', ariaLabel: 'Close', onClick: () => sheet.remove() }));
+    head.appendChild(button(null, { className: 'iconbtn iconbtn--sm', icon: 'close', ariaLabel: 'Close', onClick: closeSheet }));
     sheet.appendChild(head);
     const body = el('div', 'hub-sheet__body');
     const pre = el('pre', 'hub-sheet__text', page.text || 'No text was found on that page.');
@@ -2199,12 +3042,17 @@
       className: 'btn btn--ghost btn--sm',
       icon: 'sparkles',
       onClick: () => {
-        sheet.remove();
+        closeSheet();
         openPane('ai');
       }
     }));
     sheet.appendChild(foot);
     document.body.appendChild(sheet);
+    document.addEventListener('keydown', onKey, true);
+    if (typeof sheet.querySelector === 'function') {
+      const closeBtn = sheet.querySelector('.iconbtn');
+      if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus({ preventScroll: true });
+    }
   }
 
   // ------------------------------------------------------------------- ai --
@@ -2350,6 +3198,572 @@
 
   // ------------------------------------------------------------ downloads --
 
+  // --------------------------------------------------------------- engines --
+
+  /** The LDR bridge is the door these engines live behind; an older build may lack it. */
+  function enginesBridge() {
+    return (window.flipbook && window.flipbook.ldr) || null;
+  }
+
+  /**
+   * Ask main which engines this build actually ships. The list is advisory: when
+   * it cannot be read, every chip is shown and main still validates the id, so
+   * the failure surfaces as a sentence rather than as a missing pane.
+   */
+  async function ensureEngineList() {
+    if (state.engines.descriptors) return state.engines.descriptors;
+    const bridge = enginesBridge();
+    if (!bridge || typeof bridge.engines !== 'function') {
+      state.engines.descriptors = new Set();
+      return state.engines.descriptors;
+    }
+    let res = null;
+    try { res = await bridge.engines(); } catch (_) { res = null; }
+    const list = res && res.ok !== false && Array.isArray(res.value) ? res.value : [];
+    state.engines.descriptors = new Set(list.map((row) => row && row.id).filter(Boolean));
+    return state.engines.descriptors;
+  }
+
+  function engineShown(engine) {
+    const known = state.engines.descriptors;
+    // An empty set means main did not answer: show everything and let main judge.
+    if (!known || known.size === 0) return true;
+    return known.has(engine.id);
+  }
+
+  function engineGroupOf(id) {
+    return ENGINE_GROUPS.find((group) => group.engines.some((engine) => engine.id === id)) || null;
+  }
+
+  function engineNameOf(id) {
+    for (const group of ENGINE_GROUPS) {
+      const found = group.engines.find((engine) => engine.id === id);
+      if (found) return found.label;
+    }
+    return String(id || 'An engine');
+  }
+
+  function buildEnginesPane() {
+    const wrap = el('div', 'hub-engines');
+    wrap.appendChild(buildTopNav());
+
+    const head = el('header', 'hub-head');
+    const text = el('div', 'hub-head__text');
+    text.appendChild(el('h2', 'hub-head__title', 'Free Search Engines'));
+    text.appendChild(el('p', 'hub-head__sub', 'Sources that need no account. Pick one, ask a question, and read what it returns — main fetches, paces and validates every result.'));
+    head.appendChild(text);
+    const active = state.engines.active;
+    const count = ENGINE_GROUPS.reduce((n, group) => n + group.engines.filter(engineShown).length, 0);
+    head.appendChild(el('p', 'hub-head__sub', `${count} engines · ${active ? `now on ${engineNameOf(active)}` : 'nothing selected'}`));
+    wrap.appendChild(head);
+
+    // One question, applied to whichever engine is active.
+    const bar = el('form', 'hub-engines__bar');
+    const input = el('input', 'hub-input');
+    input.type = 'search';
+    input.placeholder = 'The question to put to the selected engine';
+    input.value = state.engines.query || '';
+    input.setAttribute('aria-label', 'Engine query');
+    input.addEventListener('input', () => { state.engines.query = input.value; });
+    bar.appendChild(input);
+    const submit = button('Search', {
+      className: 'btn btn--primary btn--sm',
+      icon: 'search',
+      onClick: () => void submitEngineQuery()
+    });
+    submit.type = 'submit';
+    bar.appendChild(submit);
+    bar.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void submitEngineQuery();
+    });
+    wrap.appendChild(bar);
+
+    for (const group of ENGINE_GROUPS) {
+      const shown = group.engines.filter(engineShown);
+      if (!shown.length) continue;
+      const section = el('section', 'hub-engine-group');
+      const groupHead = el('div', 'hub-engine-group__head');
+      groupHead.appendChild(el('h3', 'hub-engine-group__title', group.title));
+      groupHead.appendChild(el('p', 'hub-engine-group__hint', group.hint));
+      groupHead.appendChild(el('span', 'hub-engine-group__count', `${shown.length}`));
+      section.appendChild(groupHead);
+
+      const chips = el('div', 'hub-engine-chips');
+      for (const engine of shown) {
+        const chip = el('button', `hub-chip${engine.id === active ? ' is-active' : ''}`);
+        chip.type = 'button';
+        chip.title = engine.needs ? `${engine.hint} — needs ${engine.needs}` : engine.hint;
+        chip.setAttribute('aria-pressed', engine.id === active ? 'true' : 'false');
+        chip.appendChild(icon('search', 'hub-chip__icon'));
+        chip.appendChild(el('span', 'hub-chip__label', engine.label));
+        if (engine.needs) chip.appendChild(el('span', 'hub-chip__needs', /key/i.test(engine.needs) ? 'key' : 'setup'));
+        chip.addEventListener('click', () => void runEngineQuery(engine.id));
+        chips.appendChild(chip);
+      }
+      section.appendChild(chips);
+
+      // The archived group also takes an address the live web may not serve.
+      if (group.urlFetch) section.appendChild(buildUrlFetchBox());
+      wrap.appendChild(section);
+    }
+
+    const results = el('div', 'hub-engine-results');
+    results.appendChild(el('h3', 'hub-engine-results__title', active ? `${engineNameOf(active)} results` : 'Results'));
+
+    if (state.engines.error) {
+      const err = el('p', 'hub-engine-error', state.engines.error);
+      results.appendChild(err);
+    }
+    if (state.engines.loading) {
+      results.appendChild(el('p', 'hub-engine-note', `Asking ${engineNameOf(active)}…`));
+    } else if (!state.engines.error && state.engines.results && state.engines.results.length) {
+      const meta = `${state.engines.results.length} results${state.engines.tookMs ? ` · ${state.engines.tookMs} ms` : ''}`;
+      results.appendChild(el('p', 'hub-engine-note', meta));
+      const list = el('div', 'hub-engine-list');
+      for (const item of state.engines.results.slice(0, 30)) list.appendChild(engineResultRow(item));
+      results.appendChild(list);
+    } else if (!state.engines.error && !state.engines.loading && state.engines.results) {
+      const engine = (engineGroupOf(active) || { engines: [] }).engines.find((entry) => entry.id === active);
+      const needs = engine && engine.needs;
+      // An engine with an unmet prerequisite returns no rows, not an error: say
+      // which prerequisite rather than calling the query empty.
+      results.appendChild(el('p', 'hub-engine-note', needs
+        ? `${engineNameOf(active)} needs ${needs} before it can answer. Set it in the Local Deep Research panel, under Settings, then search again.`
+        : engine && engine.takesUrl
+          ? `${engineNameOf(active)} indexes addresses, not phrases: give it a URL or a host.`
+          : `${engineNameOf(active)} answered with nothing for that query.`));
+    } else if (!active) {
+      results.appendChild(el('p', 'hub-engine-note', 'Pick an engine above. Nothing is searched until you do.'));
+    }
+    wrap.appendChild(results);
+    return wrap;
+  }
+
+  function engineResultRow(item) {
+    const row = el('article', 'hub-engine-result');
+    const title = String(item.title || item.url || 'Untitled result');
+    const link = el('button', 'hub-engine-result__title', title);
+    link.type = 'button';
+    link.title = item.url || '';
+    link.addEventListener('click', () => openUrlInHub(link.title));
+    row.appendChild(link);
+
+    if (item.snippet) row.appendChild(el('p', 'hub-engine-result__snippet', String(item.snippet)));
+    const facts = [];
+    if (item.source) facts.push(String(item.source));
+    if (item.publishedAt) facts.push(String(item.publishedAt).slice(0, 10));
+    if (item.url) {
+      try { facts.push(new URL(item.url).host); } catch (_) { /* the url is already validated upstream */ }
+    }
+    if (facts.length) row.appendChild(el('p', 'hub-engine-result__meta', facts.join(' · ')));
+    return row;
+  }
+
+  function buildUrlFetchBox() {
+    const box = el('div', 'hub-urlfetch');
+    box.appendChild(el('h4', 'hub-urlfetch__title', 'URL fetching'));
+    box.appendChild(el('p', 'hub-urlfetch__hint', 'Read one page as text, without opening a browser view.'));
+
+    const form = el('form', 'hub-urlfetch__bar');
+    const input = el('input', 'hub-input');
+    input.type = 'text';
+    input.placeholder = 'https://';
+    input.value = state.engines.fetch.url || '';
+    input.setAttribute('aria-label', 'URL to fetch');
+    input.addEventListener('input', () => { state.engines.fetch.url = input.value; });
+    form.appendChild(input);
+    const go = button('Fetch page', {
+      className: 'btn btn--ghost btn--sm',
+      icon: 'download',
+      onClick: () => void fetchEngineUrl()
+    });
+    go.type = 'submit';
+    form.appendChild(go);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void fetchEngineUrl();
+    });
+    box.appendChild(form);
+
+    const fetch = state.engines.fetch;
+    if (fetch.loading) box.appendChild(el('p', 'hub-engine-note', 'Fetching that page…'));
+    if (fetch.error) box.appendChild(el('p', 'hub-engine-error', fetch.error));
+    if (fetch.text) {
+      const card = el('article', 'hub-urlfetch__card');
+      if (fetch.title) card.appendChild(el('h5', 'hub-urlfetch__page', fetch.title));
+      card.appendChild(el('p', 'hub-urlfetch__meta', `${fetch.url} · ${fetch.chars || fetch.text.length} characters`));
+      card.appendChild(el('p', 'hub-urlfetch__text', fetch.text.slice(0, 2000)));
+      if (fetch.text.length > 2000) card.appendChild(el('p', 'hub-engine-note', 'The text is clipped here; the reader holds the full page.'));
+      card.appendChild(button('Open in the browser view', {
+        className: 'btn btn--ghost btn--xs',
+        icon: 'compass',
+        onClick: () => openUrlInHub(fetch.url)
+      }));
+      box.appendChild(card);
+    }
+    return box;
+  }
+
+  async function submitEngineQuery() {
+    const id = state.engines.active || (ENGINE_GROUPS[0].engines[0] && ENGINE_GROUPS[0].engines[0].id);
+    if (!id) return;
+    await runEngineQuery(id);
+  }
+
+  async function runEngineQuery(engineId) {
+    state.engines.active = engineId;
+    const query = String(state.engines.query || '').trim();
+    if (query.length < 2) {
+      state.engines.error = 'Type at least two characters, then pick an engine.';
+      state.engines.results = null;
+      paint(state.host, 'engines');
+      return;
+    }
+    const bridge = enginesBridge();
+    if (!bridge || typeof bridge.search !== 'function') {
+      state.engines.error = 'The engine bridge is not available in this build.';
+      paint(state.host, 'engines');
+      return;
+    }
+
+    state.engines.loading = true;
+    state.engines.error = null;
+    state.engines.results = null;
+    paint(state.host, 'engines');
+
+    const startedAt = Date.now();
+    let res = null;
+    try {
+      res = await bridge.search({ engine: engineId, query, limit: state.engines.limit });
+    } catch (err) {
+      res = { ok: false, error: (err && err.message) || 'That engine did not answer.' };
+    }
+    // A second chip clicked while the first was in flight wins: this reply is stale.
+    if (state.engines.active !== engineId) return;
+
+    state.engines.loading = false;
+    state.engines.tookMs = Date.now() - startedAt;
+    if (!res || res.ok === false) {
+      state.engines.error = (res && res.error) || 'That engine did not answer.';
+      paint(state.host, 'engines');
+      return;
+    }
+    const value = res.value || {};
+    state.engines.results = Array.isArray(value.results) ? value.results : [];
+    if (Number.isFinite(value.tookMs)) state.engines.tookMs = value.tookMs;
+    paint(state.host, 'engines');
+  }
+
+  async function fetchEngineUrl() {
+    const url = String(state.engines.fetch.url || '').trim();
+    const fetch = state.engines.fetch;
+    fetch.error = null;
+    if (!/^https?:\/\//i.test(url)) {
+      fetch.error = 'That is not an address a page can be read from.';
+      paint(state.host, 'engines');
+      return;
+    }
+    fetch.loading = true;
+    fetch.text = '';
+    fetch.title = '';
+    paint(state.host, 'engines');
+
+    let res = null;
+    try { res = await api.read(url); } catch (err) { res = { ok: false, error: (err && err.message) || 'That page could not be read.' }; }
+    fetch.loading = false;
+    if (!res || res.ok === false) {
+      fetch.error = (res && res.error) || 'That page could not be read.';
+      paint(state.host, 'engines');
+      return;
+    }
+    const value = res.value || res;
+    fetch.url = value.url || url;
+    fetch.title = value.title || '';
+    fetch.text = value.text || '';
+    fetch.chars = value.chars || fetch.text.length;
+    paint(state.host, 'engines');
+  }
+
+  /** Open a result in the hub's own browser view rather than an external app. */
+  function openUrlInHub(url) {
+    if (!url) return;
+    state.browse.url = url;
+    state.pane = 'browse';
+    if (window.Store && typeof window.Store.openDiscovery === 'function') window.Store.openDiscovery('browse');
+    paint(state.host, 'browse');
+    void api.browse.navigate(url).then((res) => {
+      if (res && res.ok === false) state.browse.error = res.error;
+      syncBrowseSlot();
+    });
+  }
+
+  // ------------------------------------------------------------- Wikipedia --
+  /*
+     Search Wikipedia and import an article.
+
+     The renderer sends a query or a title and nothing else: main fetches the
+     text, renders the PDF on this machine and files it through the ordinary
+     import path. So this pane never names a path or a fetch target, a failed
+     import is a sentence from main rather than a spinner that never resolves,
+     and "already in the library" is answered by main from the row that exists.
+  */
+  function wikiBridge() {
+    return window.flipbook && window.flipbook.wikipedia ? window.flipbook.wikipedia : null;
+  }
+
+  function wikiWords(result) {
+    const count = Number(result && result.wordcount);
+    return Number.isFinite(count) && count > 0 ? `${count.toLocaleString('en-US')} words` : null;
+  }
+
+  function openBookRow(bookId) {
+    if (!bookId) return;
+    if (window.Library && typeof window.Library.openBook === 'function') {
+      window.Library.openBook({ id: bookId });
+      return;
+    }
+    if (window.Tabs && typeof window.Tabs.openBook === 'function') window.Tabs.openBook(bookId);
+  }
+
+  async function submitWikiSearch() {
+    const term = String(state.wiki.query || '').trim();
+    if (term.length < 2) {
+      state.wiki.error = 'Type at least two characters to search Wikipedia.';
+      state.wiki.results = null;
+      state.wiki.preview = null;
+      paint(state.host, 'wiki');
+      return;
+    }
+    const bridge = wikiBridge();
+    if (!bridge) {
+      state.wiki.error = 'Wikipedia search is not available in this build.';
+      paint(state.host, 'wiki');
+      return;
+    }
+    state.wiki.loading = true;
+    state.wiki.error = null;
+    state.wiki.preview = null;
+    paint(state.host, 'wiki');
+    const started = Date.now();
+    let res = null;
+    try {
+      res = await bridge.search({ query: term, limit: 15 });
+    } catch (err) {
+      res = { ok: false, error: 'Wikipedia could not be reached. Check the connection and try again.' };
+    }
+    // A newer query was asked for while this one was in flight: drop the answer.
+    if (String(state.wiki.query || '').trim() !== term) return;
+    state.wiki.loading = false;
+    state.wiki.tookMs = Date.now() - started;
+    if (res && res.ok === false) {
+      state.wiki.error = res.error || 'Wikipedia could not answer that.';
+      state.wiki.results = null;
+    } else {
+      state.wiki.results = res && Array.isArray(res.results) ? res.results : [];
+    }
+    paint(state.host, 'wiki');
+  }
+
+  async function openWikiPreview(row) {
+    const bridge = wikiBridge();
+    if (!bridge || !row) return;
+    if (state.wiki.preview && state.wiki.preview.title === row.title && !state.wiki.preview.error) {
+      state.wiki.preview = null;
+      paint(state.host, 'wiki');
+      return;
+    }
+    state.wiki.preview = { title: row.title, loading: true };
+    paint(state.host, 'wiki');
+    let res = null;
+    try {
+      res = await bridge.article({ title: row.title });
+    } catch (err) {
+      res = { ok: false, error: 'Wikipedia could not be reached. Check the connection and try again.' };
+    }
+    state.wiki.preview = res && res.ok === true
+      ? { ...res.article, loading: false }
+      : { title: row.title, loading: false, error: (res && res.error) || 'That article could not be read.' };
+    paint(state.host, 'wiki');
+  }
+
+  async function importWikiArticle(row) {
+    const bridge = wikiBridge();
+    if (!bridge || !row || state.wiki.importing) return;
+    state.wiki.importing = row.title;
+    paint(state.host, 'wiki');
+    let res = null;
+    try {
+      res = await bridge.importArticle({ title: row.title });
+    } catch (err) {
+      res = { ok: false, error: 'The import did not finish. Try again.' };
+    }
+    state.wiki.importing = null;
+    if (res && res.ok === true && res.book) {
+      state.wiki.imported[row.title] = res.book.id;
+      const pages = Number(res.book.pageCount || res.book.page_count) || null;
+      toast(res.created === false
+        ? `“${res.book.title}” is already in the library.`
+        : `Imported “${res.book.title}”${pages ? ` · ${pages} pages` : ''}`);
+    } else {
+      toast((res && res.error) || 'That article could not be imported.');
+    }
+    paint(state.host, 'wiki');
+  }
+
+  function wikiPreviewBlock(preview) {
+    const box = el('div', 'hub-wiki__preview');
+    if (preview.loading) {
+      box.appendChild(el('p', 'hub-wiki__note', `Reading “${preview.title}”…`));
+      return box;
+    }
+    if (preview.error) {
+      box.appendChild(el('p', 'hub-wiki__error', preview.error));
+      return box;
+    }
+    const head = el('div', 'hub-wiki__preview-head');
+    head.appendChild(el('h4', null, preview.title));
+    const meta = [preview.url, preview.textLength ? `${preview.textLength.toLocaleString('en-US')} characters` : null]
+      .filter(Boolean)
+      .join(' · ');
+    head.appendChild(el('p', 'hub-wiki__meta', meta));
+    box.appendChild(head);
+    box.appendChild(el('p', 'hub-wiki__preview-text', preview.preview || ''));
+    if (preview.textLength && preview.preview && preview.preview.length < preview.textLength) {
+      box.appendChild(el('p', 'hub-wiki__note', `The import takes the whole article (${preview.textLength.toLocaleString('en-US')} characters), not this preview.`));
+    }
+    const actions = el('div', 'hub-wiki__actions');
+    const importedId = state.wiki.imported[preview.title];
+    if (importedId) {
+      actions.appendChild(button('Read', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'book',
+        onClick: () => openBookRow(importedId)
+      }));
+    } else {
+      actions.appendChild(button(state.wiki.importing === preview.title ? 'Importing…' : 'Import to library', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'download',
+        disabled: !!state.wiki.importing,
+        onClick: () => void importWikiArticle({ title: preview.title })
+      }));
+    }
+    if (preview.url) {
+      actions.appendChild(button('Open on Wikipedia', {
+        className: 'btn btn--ghost btn--sm',
+        onClick: () => openUrlInHub(preview.url)
+      }));
+    }
+    actions.appendChild(button('Close', {
+      className: 'btn btn--ghost btn--sm',
+      onClick: () => { state.wiki.preview = null; paint(state.host, 'wiki'); }
+    }));
+    box.appendChild(actions);
+    return box;
+  }
+
+  function wikiResultRow(row) {
+    const wrap = el('article', 'hub-wiki__row');
+    const main = el('div', 'hub-wiki__main');
+    const title = el('button', 'hub-wiki__title', row.title);
+    title.type = 'button';
+    title.title = 'Read a preview of this article';
+    title.addEventListener('click', () => void openWikiPreview(row));
+    main.appendChild(title);
+    if (row.extract) main.appendChild(el('p', 'hub-wiki__extract', row.extract));
+    const meta = [wikiWords(row), row.lang ? `${row.lang}.wikipedia.org` : null].filter(Boolean).join(' · ');
+    if (meta) main.appendChild(el('p', 'hub-wiki__meta', meta));
+    wrap.appendChild(main);
+
+    const actions = el('div', 'hub-wiki__actions');
+    const importedId = state.wiki.imported[row.title];
+    if (importedId) {
+      actions.appendChild(button('Read', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'book',
+        onClick: () => openBookRow(importedId)
+      }));
+    } else {
+      actions.appendChild(button(state.wiki.importing === row.title ? 'Importing…' : 'Import', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'download',
+        title: 'Render this article to a PDF and add it to the library',
+        disabled: !!state.wiki.importing,
+        onClick: () => void importWikiArticle(row)
+      }));
+    }
+    actions.appendChild(button('Preview', {
+      className: 'btn btn--ghost btn--sm',
+      onClick: () => void openWikiPreview(row)
+    }));
+    if (row.url) {
+      actions.appendChild(button('Open', {
+        className: 'btn btn--ghost btn--sm',
+        title: 'Open this article in the browser view',
+        onClick: () => openUrlInHub(row.url)
+      }));
+    }
+    wrap.appendChild(actions);
+
+    if (state.wiki.preview && state.wiki.preview.title === row.title) {
+      wrap.appendChild(wikiPreviewBlock(state.wiki.preview));
+    }
+    return wrap;
+  }
+
+  function buildWikiPane() {
+    const wrap = el('div', 'hub-wiki');
+    wrap.appendChild(buildTopNav());
+
+    const head = el('header', 'hub-head');
+    const text = el('div', 'hub-head__text');
+    text.appendChild(el('h2', 'hub-head__title', 'Wikipedia'));
+    text.appendChild(el('p', 'hub-head__sub', 'Search the encyclopedia and import the article you want. The text comes from the MediaWiki API and is rendered into a PDF on this machine, then filed like any imported book — page count, cover and reader included.'));
+    head.appendChild(text);
+    if (state.wiki.results) {
+      const meta = `${state.wiki.results.length} result${state.wiki.results.length === 1 ? '' : 's'}${state.wiki.tookMs ? ` · ${state.wiki.tookMs} ms` : ''}`;
+      head.appendChild(el('p', 'hub-head__sub', meta));
+    }
+    wrap.appendChild(head);
+
+    const bar = el('form', 'hub-wiki__bar');
+    const input = el('input', 'hub-input');
+    input.type = 'search';
+    input.placeholder = 'Search any Wikipedia article';
+    input.value = state.wiki.query || '';
+    input.setAttribute('aria-label', 'Search Wikipedia');
+    input.addEventListener('input', () => { state.wiki.query = input.value; });
+    bar.appendChild(input);
+    const submit = button('Search', {
+      className: 'btn btn--primary btn--sm',
+      icon: 'search',
+      onClick: () => void submitWikiSearch()
+    });
+    submit.type = 'submit';
+    bar.appendChild(submit);
+    bar.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void submitWikiSearch();
+    });
+    wrap.appendChild(bar);
+
+    const body = el('div', 'hub-wiki__body');
+    if (state.wiki.error) body.appendChild(el('p', 'hub-wiki__error', state.wiki.error));
+    if (state.wiki.loading) {
+      body.appendChild(el('p', 'hub-wiki__note', 'Asking Wikipedia…'));
+    } else if (!state.wiki.error && state.wiki.results && state.wiki.results.length) {
+      const list = el('div', 'hub-wiki__list');
+      for (const row of state.wiki.results) list.appendChild(wikiResultRow(row));
+      body.appendChild(list);
+    } else if (!state.wiki.error && state.wiki.results) {
+      body.appendChild(el('p', 'hub-wiki__note', `Wikipedia has no article for “${state.wiki.query}”. Try a different spelling, or a broader term.`));
+    } else if (!state.wiki.error) {
+      body.appendChild(el('p', 'hub-wiki__note', 'Every Wikipedia article is reachable from here: search for a topic, preview the one you want, then import it. Importing keeps the article text, its source address and its licence.'));
+    }
+    wrap.appendChild(body);
+    return wrap;
+  }
+
   function buildDownloadsPane() {
     const wrap = el('div', 'hub-downloads');
     wrap.appendChild(buildTopNav());
@@ -2492,6 +3906,11 @@
       paint(state.host, state.pane);
       return;
     }
+    if (kind === 'search' && !append) {
+      recordActivity('search', { query });
+      state.recentSearches = [query, ...(state.recentSearches || []).filter((item) => item !== query)].slice(0, 15);
+      saveStorageData();
+    }
     state.page[kind] = page;
     state.loading[kind] = true;
     state.error[kind] = null;
@@ -2531,6 +3950,14 @@
     }
 
     state.loading[kind] = false;
+    // The main search service can report a failure in `error` without setting
+    // `ok:false`. Treat that as a failure too, or the reader is told "no
+    // results" when the catalogue never answered.
+    if (res && res.error && res.ok !== false) {
+      state.error[kind] = String(res.error);
+      paint(state.host, state.pane);
+      return;
+    }
     if (!res || res.ok === false) {
       state.error[kind] = (res && res.error) || 'That search failed.';
       paint(state.host, state.pane);
@@ -2602,8 +4029,14 @@
   function openPane(id) {
     const pane = normalizePane(id);
     state.pane = pane;
+    if (pane === 'search') {
+      state.subview = 'discover';
+      state.query.search = '';
+      state.results.search = null;
+    }
     if (window.Store && typeof window.Store.openDiscovery === 'function') window.Store.openDiscovery(pane);
     paint(state.host, pane);
+    if (pane === 'search' || pane === 'export') void loadExploreRecommendations();
   }
 
   function skeletonCards(count) {
@@ -2637,6 +4070,10 @@
   // --------------------------------------------------------------- wiring --
 
   function subscribe() {
+    const reading = readingBridge();
+    if (reading && typeof reading.onChanged === 'function') {
+      unsubs.push(reading.onChanged(() => scheduleExploreRefresh()));
+    }
     unsubs.push(api.onDownloads((payload) => {
       if (!payload) return;
       state.downloads.items = payload.items || [];
@@ -2658,6 +4095,10 @@
     }));
     unsubs.push(api.onBrowse((payload) => {
       state.browse.state = payload || null;
+      if (payload && !payload.loading && payload.title && payload.url && state.browse.lastRecordedUrl !== payload.url) {
+        state.browse.lastRecordedUrl = payload.url;
+        recordActivity('browse', { title: payload.title });
+      }
       if (state.pane === 'browse') {
         const status = state.host && state.host.querySelector('.hub-browse__status');
         if (status) {
@@ -2702,7 +4143,13 @@
     // The embedded browser is a native view above the DOM: leaving Discovery has
     // to take it down, or it would float over the library.
     if (window.Store && typeof window.Store.subscribe === 'function') {
+      let priorLibrary = libraryFingerprint();
       const unsub = window.Store.subscribe((next) => {
+        const currentLibrary = libraryFingerprint();
+        if (currentLibrary !== priorLibrary) {
+          priorLibrary = currentLibrary;
+          scheduleExploreRefresh();
+        }
         if (next && next.view !== 'discovery') {
           if (slotObserver) slotObserver.disconnect();
           slotObserver = null;
@@ -2720,6 +4167,7 @@
     if (state.overview) {
       state.concurrency = state.overview.settings.concurrency || state.concurrency;
       state.history = state.overview.history || [];
+      state.searchHistory = Array.isArray(state.overview.searchHistory) ? state.overview.searchHistory : state.searchHistory;
       state.downloads.stats = (state.overview.downloads && state.overview.downloads.stats) || state.downloads.stats;
       state.ai.configured = state.overview.assistant || state.ai.configured;
       state.browse.state = state.overview.browse || null;
@@ -2741,17 +4189,17 @@
       state.pane = target;
       const host = document.getElementById('content');
       if (!state.ready) await loadOverview();
+      // The engines pane offers only what this build actually ships, so ask main
+      // before the first paint rather than showing a chip main would refuse.
+      if (target === 'engines') await ensureEngineList();
+      if (target === 'search') {
+        state.subview = 'discover';
+        state.query.search = '';
+        state.results.search = null;
+      }
       paint(host, target);
       if (!unsubs.length) subscribe();
-      if (target === 'search' && !state.results.search) {
-        // The hub opens with the most recent query the app already knows about:
-        // the reader's search field, when they typed one on another view.
-        const seed = window.Store && window.Store.state ? String(window.Store.state.query || '').trim() : '';
-        if (seed.length >= 2) {
-          state.query.search = seed;
-          await runSearch('search');
-        }
-      }
+      if (target === 'search' || target === 'export') await loadExploreRecommendations();
       return target;
     },
 

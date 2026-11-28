@@ -22,6 +22,16 @@
 
   const persisted = readPersisted();
 
+  /**
+   * A folder drill-down is remembered as a node key, not a path: a registered
+   * Drive folder has no path and a directory does, and both are nodes of the
+   * same tree.
+   */
+  function readFolderKey(persisted) {
+    const value = persisted && persisted.folderKey;
+    return typeof value === 'string' && (value.startsWith('dir:') || value.startsWith('link:')) ? value : null;
+  }
+
   /** The defaults for a fresh window, remembering only presentation choices. */
   function create(overrides = {}) {
     return {
@@ -36,6 +46,7 @@
       selection: [],
       anchorId: null,
       folderPath: null,
+      folderKey: readFolderKey(persisted),
       smartCollectionId: null,
       limit: 500,
       ...overrides
@@ -48,7 +59,8 @@
         scope: state.scope,
         mode: state.mode,
         sort: state.sort,
-        order: state.order
+        order: state.order,
+        folderKey: readFolderKey(state)
       }));
     } catch (_) {
       /* a full quota costs the remembered view, not the current one */

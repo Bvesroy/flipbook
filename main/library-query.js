@@ -40,6 +40,7 @@ function homeSnapshot(store, opts = {}) {
   const toRead = store.listByShelf('to-read', { limit: HOME_SHELF_LIMIT });
   const finished = store.listByShelf('finished', { limit: HOME_SHELF_LIMIT });
   const onReading = store.listByShelf('reading', { limit: HOME_SHELF_LIMIT });
+  const read = store.listByShelf('read', { limit: HOME_SHELF_LIMIT });
 
   return {
     inProgress,
@@ -52,6 +53,7 @@ function homeSnapshot(store, opts = {}) {
     toRead,
     finished,
     onReading,
+    read,
     shelfCounts: typeof store.shelfCounts === 'function' ? store.shelfCounts() : {},
     collections: store.listFoldersWithCounts(),
     totals: store.totals()

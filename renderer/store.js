@@ -9,6 +9,7 @@
   const state = {
     view: 'home', // home | all | reading | favorites | collection | folder | category | tag | research
     collectionId: null,
+    allBooksCollectionId: null,
     categoryId: null,
     categoryPath: [],
     tagName: null,
@@ -125,6 +126,10 @@
     set({ filter });
   }
 
+  function setAllBooksCollection(collectionId) {
+    set({ allBooksCollectionId: collectionId == null ? null : collectionId });
+  }
+
   /** Which reading list the home page shows. The view repaints itself. */
   function setShelf(shelf) {
     persist('flipbook.shelf', shelf);
@@ -198,6 +203,7 @@
     return {
       view: state.view,
       collectionId: state.collectionId,
+      allBooksCollectionId: state.allBooksCollectionId,
       categoryId: state.categoryId,
       categoryPath: state.categoryPath.slice(),
       tagName: state.tagName,
@@ -233,6 +239,7 @@
     set({
       view,
       collectionId: opts.collectionId ?? null,
+      allBooksCollectionId: opts.allBooksCollectionId ?? null,
       categoryId: opts.categoryId ?? null,
       categoryPath: opts.categoryPath ?? [],
       tagName: opts.tagName ?? null,
@@ -361,6 +368,7 @@
     setSortOrder,
     toggleSortOrder,
     setFilter,
+    setAllBooksCollection,
     setShelf,
     toggleSidebar,
     select,

@@ -33,7 +33,8 @@
     { id: 'favourites', label: 'Favourites', icon: 'heart', mark: null, blurb: 'Books you starred' },
     { id: 'toRead', label: 'To Read', icon: 'bookmark', mark: 'to-read', blurb: 'Waiting for you' },
     { id: 'reading', label: 'Reading', icon: 'book', mark: 'reading', blurb: 'Started, not finished' },
-    { id: 'finished', label: 'Finished', icon: 'check', mark: 'finished', blurb: 'Read to the end' }
+    { id: 'finished', label: 'Finished', icon: 'check', mark: 'finished', blurb: 'Read to the end' },
+    { id: 'read', label: 'Read', icon: 'bookopen', mark: 'read', blurb: 'Already read' }
   ]);
 
   const byId = (id) => LISTS.find((s) => s.id === id) || LISTS[0];
@@ -72,6 +73,8 @@
         return unique([...(home.inProgress || []), ...(home.onReading || [])]);
       case 'finished':
         return unique(home.finished);
+      case 'read':
+        return unique(home.read);
       case 'all':
       default:
         return unique([
@@ -81,7 +84,8 @@
           ...(home.favorites || []),
           ...(home.toRead || []),
           ...(home.onReading || []),
-          ...(home.finished || [])
+          ...(home.finished || []),
+          ...(home.read || [])
         ]);
     }
   }
@@ -102,6 +106,8 @@
       }
       case 'finished':
         return counts.finished != null ? counts.finished : (home.finished || []).length;
+      case 'read':
+        return counts.read != null ? counts.read : (home.read || []).length;
       case 'all':
       default:
         return (home.totals && home.totals.books) || booksFor('all', home).length;

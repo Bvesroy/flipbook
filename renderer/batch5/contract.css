@@ -1,0 +1,29 @@
+/* Batch 5 — shared scoped baseline. Never styles reader internals. */
+[data-b5] {
+  box-sizing: border-box;
+  font-family: inherit;
+}
+[data-b5] button,
+[data-b5] input,
+[data-b5] textarea {
+  font-family: inherit;
+}
+[data-b5] .b5-panel {
+  border: 1px solid var(--border-hairline, rgba(127, 127, 127, 0.3));
+  border-radius: 10px;
+  background: var(--bg-elevated, rgba(127, 127, 127, 0.06));
+  padding: 10px;
+}
+[data-b5] .b5-link {
+  border: 0;
+  background: none;
+  color: var(--accent, #4b7bd6);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+}
+[data-b5] :focus-visible {
+  outline: 2px solid var(--accent, #4b7bd6);
+  outline-offset: 2px;
+}

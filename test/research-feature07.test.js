@@ -483,9 +483,9 @@ test('5. AI Research Assistant: supports all 8 actions, cites actual documents, 
   assert.ok(listRes.citations.length > 0, 'reading list is grounded in real documents');
 
   // 8. Summarize a research collection
-  const col = store.getDb().prepare(`INSERT INTO research_collections (name, created_at, updated_at) VALUES ('Deep Learning', 1, 1)`).run();
-  store.getDb().prepare(`INSERT INTO research_collection_items (collection_id, kind, book_id, title, created_at) VALUES (?, 'book', ?, 'Attention', 1)`).run(col.lastInsertRowid, books.book1);
-  const sumColRes = await analyst.runAction('summarize-collection', { collectionId: col.lastInsertRowid });
+  const col = store.getDb().prepare(`INSERT INTO research_collections (id, name, created_at, updated_at) VALUES ('col-deep-learning', 'Deep Learning', 1, 1)`).run();
+  store.getDb().prepare(`INSERT INTO collection_items (collection_id, kind, book_id, title, created_at) VALUES (?, 'book', ?, 'Attention', 1)`).run('col-deep-learning', books.book1);
+  const sumColRes = await analyst.runAction('summarize-collection', { collectionId: 'col-deep-learning' });
   assert.equal(sumColRes.ok, true);
   assert.ok(sumColRes.summary.includes('Deep Learning'), 'summarizes named collection');
   assert.ok(sumColRes.citations.length > 0, 'cites documents in collection');

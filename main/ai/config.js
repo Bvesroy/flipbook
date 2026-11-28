@@ -14,6 +14,9 @@
 
 const { LIMITS, PROVIDER_KINDS, EMBEDDING_KINDS } = require('./contracts');
 
+const ALL_PROVIDER_KINDS = Object.freeze([...new Set([...PROVIDER_KINDS, 'gemini'])]);
+const ALL_EMBEDDING_KINDS = Object.freeze([...new Set([...EMBEDDING_KINDS, 'gemini'])]);
+
 const SETTINGS_KEY = 'ai_assistant';
 
 const DEFAULT_SETTINGS = Object.freeze({
@@ -43,6 +46,16 @@ const DEFAULT_SETTINGS = Object.freeze({
       baseUrl: 'https://api.openai.com/v1',
       model: 'gpt-4o-mini',
       embedModel: 'text-embedding-3-small',
+      enabled: true,
+      needsKey: true,
+      transport: 'http'
+    },
+    gemini: {
+      kind: 'gemini',
+      label: 'Google Gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-2.5-flash',
+      embedModel: 'text-embedding-004',
       enabled: true,
       needsKey: true,
       transport: 'http'
@@ -90,7 +103,7 @@ function clampInt(value, min, max, fallback) {
 
 function normalizeProvider(id, raw, preset) {
   const value = raw && typeof raw === 'object' ? raw : {};
-  const kind = PROVIDER_KINDS.includes(value.kind) ? value.kind : preset.kind;
+  const kind = ALL_PROVIDER_KINDS.includes(value.kind) ? value.kind : preset.kind;
   const transport = value.transport === 'cli' || value.transport === 'http' || value.transport === 'auto'
     ? value.transport
     : (preset.transport || 'http');
@@ -101,7 +114,7 @@ function normalizeProvider(id, raw, preset) {
     model: typeof value.model === 'string' ? value.model.trim().slice(0, 120) : preset.model,
     embedModel: typeof value.embedModel === 'string' ? value.embedModel.trim().slice(0, 120) : preset.embedModel,
     enabled: value.enabled !== false,
-    needsKey: kind === 'openai' ? value.needsKey !== false : false,
+    needsKey: (kind === 'openai' || kind === 'gemini') ? value.needsKey !== false : false,
     transport,
     binPath: typeof value.binPath === 'string' ? value.binPath : ''
   };
@@ -116,7 +129,7 @@ function normalizeSettings(raw) {
   const providerIds = Object.keys(providers).filter((id) => providers[id].enabled);
   const activeProviderId = providers[value.activeProviderId] ? value.activeProviderId : (providerIds[0] || 'ollama');
   const active = providers[activeProviderId];
-  const embedProviderId = value.embedProviderId === 'auto' || (providers[value.embedProviderId] && EMBEDDING_KINDS.includes(providers[value.embedProviderId].kind))
+  const embedProviderId = value.embedProviderId === 'auto' || (providers[value.embedProviderId] && ALL_EMBEDDING_KINDS.includes(providers[value.embedProviderId].kind))
     ? value.embedProviderId || 'auto'
     : 'auto';
 
@@ -185,9 +198,9 @@ function saveSettings(store, patch) {
 function embeddingProviderId(settings) {
   if (settings.embedProviderId && settings.embedProviderId !== 'auto') return settings.embedProviderId;
   const active = settings.providers[settings.activeProviderId];
-  if (active && EMBEDDING_KINDS.includes(active.kind) && active.enabled) return settings.activeProviderId;
+  if (active && ALL_EMBEDDING_KINDS.includes(active.kind) && active.enabled) return settings.activeProviderId;
   for (const [id, p] of Object.entries(settings.providers)) {
-    if (p.enabled && EMBEDDING_KINDS.includes(p.kind)) return id;
+    if (p.enabled && ALL_EMBEDDING_KINDS.includes(p.kind)) return id;
   }
   return null;
 }
@@ -196,7 +209,7 @@ function embeddingProviderId(settings) {
 function providerDescriptor(id, settings, { configured = false, hint = null } = {}) {
   const p = settings.providers[id];
   if (!p) return null;
-  const canEmbed = EMBEDDING_KINDS.includes(p.kind);
+  const canEmbed = ALL_EMBEDDING_KINDS.includes(p.kind);
   return {
     id,
     kind: p.kind,

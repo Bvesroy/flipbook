@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flipbook.local/schemas/discovery-unified/renderer-bridge.schema.json",
+  "title": "FDE renderer bridge envelope",
+  "description": "Result envelope returned by every window.flipbook.unifiedDiscovery method (preload.js:966-995 -> ipcRenderer.invoke). Runtime authority: main/discovery-unified/ipc-contract.js (createResult/createError, CHANNELS, ERROR_CODES) and main/discovery-unified/integration.js. A success is {ok:true, data, warnings}; a failure is {ok:false, error:{code,message,details?}, warnings}. The optional 'channel' field is present on canonical envelopes (createResult/createError) but omitted by a few integration.js success paths; consumers must tolerate its absence. 'warnings' is likewise optional at the wire boundary and defaults to []. Handlers never throw across IPC, so ok:false is always a value, never an exception.",
+  "$comment": "Authority: main/discovery-unified/ipc-contract.js:27-85,579-604 and main/discovery-unified/integration.js:144-302,321-375. Payload carried by data is channel-specific; validate it with the matching $defs entry in ../schema.json (UnifiedDocument, SearchEvent, GraphNode/GraphEdge, ImportResult, Recommendation, SearchResponse). This schema constrains the envelope only. Do not add enum values here without updating ipc-contract.js in the same change.",
+  "type": "object",
+  "required": ["ok"],
+  "oneOf": [
+    { "$ref": "#/$defs/SuccessEnvelope" },
+    { "$ref": "#/$defs/ErrorEnvelope" }
+  ],
+  "$defs": {
+    "HandlerChannel": {
+      "title": "HandlerChannel",
+      "description": "Frozen channel names from ipc-contract.js CHANNELS. The push-only event channel 'unified:event' is not an invoke channel and is deliberately excluded.",
+      "type": "string",
+      "enum": [
+        "unified:search",
+        "unified:cancel",
+        "unified:sources",
+        "unified:status",
+        "unified:import",
+        "unified:recommendations",
+        "unified:feedback",
+        "unified:graph-build",
+        "unified:graph-expand",
+        "unified:graph-filter",
+        "unified:settings-get",
+        "unified:settings-set",
+        "unified:history"
+      ]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Originating channel. createResult/createError emit null when no channel is supplied; a few integration.js success paths omit the key entirely. Renderer code must not key off this field for control flow.",
+      "oneOf": [
+        { "$ref": "#/$defs/HandlerChannel" },
+        { "type": "null" }
+      ]
+    },
+    "ErrorCode": {
+      "title": "BridgeErrorCode",
+      "description": "Stable wire codes from ipc-contract.js ERROR_CODES (section 8). ConnectorError codes in constants.js CONNECTOR_ERROR_CODES (RATE_LIMITED, UNAUTHORIZED, etc.) are caught in main and normalized to one of these before crossing IPC; createError substitutes 'internal' for any unrecognized code.",
+      "type": "string",
+      "enum": [
+        "invalid_params",
+        "unknown_channel",
+        "forbidden_field",
+        "unsafe_url",
+        "cancelled",
+        "timeout",
+        "source_unavailable",
+        "rate_limited",
+        "not_found",
+        "license_restricted",
+        "evidence_required",
+        "internal"
+      ]
+    },
+    "Warnings": {
+      "title": "Warnings",
+      "description": "Advisory strings. createResult caps this at 20 entries and keeps only strings; a missing array means no warnings. Warnings never turn ok:true into ok:false.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "JsonValue": {
+      "title": "JsonValue",
+      "description": "Any structured-cloneable JSON value. data and error.details are deliberately untyped here because their shape depends on the channel; validate channel payloads against the named types in ../schema.json.",
+      "oneOf": [
+        { "type": "null" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "string" },
+        { "type": "array", "items": { "$ref": "#/$defs/JsonValue" } },
+        { "type": "object", "additionalProperties": { "$ref": "#/$defs/JsonValue" } }
+      ]
+    },
+    "BridgeError": {
+      "title": "BridgeError",
+      "description": "Failure detail. message is sliced to 500 chars by createError; details is a bounded, JSON-safe copy produced by cleanAny (no functions, no circular references, private URLs redacted).",
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "details": { "$ref": "#/$defs/JsonValue" }
+      },
+      "examples": [
+        { "code": "invalid_params", "message": "text: Minimum length is 1." },
+        { "code": "license_restricted", "message": "No authorized download is available.", "details": { "documentId": "arxiv:2401.01234", "availability": "restricted" } }
+      ]
+    },
+    "SuccessEnvelope": {
+      "title": "SuccessEnvelope",
+      "description": "ok:true branch. data is null when a producer has nothing to return (createResult default). For unified:search the immediate reply is {streaming:true,eventChannel:'unified:event'}; progressive events arrive via subscribe() and are themselves envelopes of this same shape.",
+      "type": "object",
+      "required": ["ok", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "const": true },
+        "channel": { "$ref": "#/$defs/Channel" },
+        "data": { "$ref": "#/$defs/JsonValue" },
+        "warnings": { "$ref": "#/$defs/Warnings" }
+      },
+      "examples": [
+        { "ok": true, "channel": "unified:sources", "data": [{ "id": "arxiv", "name": "arXiv", "category": "scientific" }], "warnings": [] },
+        { "ok": true, "channel": "unified:search", "data": { "streaming": true, "eventChannel": "unified:event" }, "warnings": [] }
+      ]
+    },
+    "ErrorEnvelope": {
+      "title": "ErrorEnvelope",
+      "description": "ok:false branch. error is required and carries a stable code; warnings is always [] in createError but kept in the shape for uniformity.",
+      "type": "object",
+      "required": ["ok", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "const": false },
+        "channel": { "$ref": "#/$defs/Channel" },
+        "error": { "$ref": "#/$defs/BridgeError" },
+        "warnings": { "$ref": "#/$defs/Warnings" }
+      },
+      "examples": [
+        { "ok": false, "channel": "unified:search", "error": { "code": "invalid_params", "message": "text: Minimum length is 1." }, "warnings": [] },
+        { "ok": false, "channel": "unified:import", "error": { "code": "not_found", "message": "document not available" }, "warnings": [] }
+      ]
+    }
+  },
+  "examples": [
+    { "ok": true, "data": null, "warnings": [] },
+    { "ok": false, "error": { "code": "internal", "message": "The unified discovery request failed." }, "warnings": [] }
+  ]
+}

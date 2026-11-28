@@ -4,6 +4,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { PDFDocument } = require('pdf-lib');
 const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
+const {
+  SUPPORTED_BOOK_EXTENSIONS,
+  isSupportedBookFile,
+  detectBookFormat,
+  walkBooks,
+  extractBasicBookMetadata
+} = require('./book-formats');
 
 const pdfjsDir = path.dirname(require.resolve('pdfjs-dist/package.json'));
 const CMAP_DIR = path.join(pdfjsDir, 'cmaps') + path.sep;
@@ -316,6 +323,46 @@ async function importPdf(store, srcPath, booksDir) {
   }
 }
 
+async function importBookFile(store, srcPath, booksDir) {
+  const format = detectBookFormat(srcPath);
+  if (!format) {
+    throw new Error(`Unsupported book format: ${path.extname(srcPath) || '(none)'}`);
+  }
+  if (format === 'pdf') {
+    return importPdf(store, srcPath, booksDir);
+  }
+  const dir = resolveBooksDir(booksDir);
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.basename(srcPath);
+  const prefix = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-`;
+  const destName = `${prefix}${safeFileName(base, prefix.length)}`;
+  const destPath = path.join(dir, destName);
+  const coverName = `${destName.replace(/\.[^.]+$/, '')}.png`;
+  const coverPath = path.join(dir, coverName);
+  const written = [];
+  try {
+    const stat = fs.statSync(srcPath);
+    writeAtomic(destPath, (tmp) => fs.copyFileSync(srcPath, tmp));
+    written.push(destPath);
+    const meta = extractBasicBookMetadata(destPath, format);
+    writeAtomic(coverPath, (tmp) => fs.writeFileSync(tmp, placeholderCover()));
+    written.push(coverPath);
+    const id = store.addBook({
+      title: meta.title || path.basename(srcPath, path.extname(srcPath)),
+      author: meta.author || null,
+      path: destPath,
+      coverPath,
+      pageCount: meta.pageCount || 1,
+      sizeBytes: stat.size,
+      format
+    });
+    return store.getBook(id);
+  } catch (err) {
+    for (const f of written) unlinkIfExists(f);
+    throw err;
+  }
+}
+
 function removePdf(store, id) {
   const book = store.getBook(id);
   if (!book) return false;
@@ -327,6 +374,12 @@ function removePdf(store, id) {
 
 module.exports = {
   importPdf,
+  importBookFile,
+  isSupportedBookFile,
+  detectBookFormat,
+  walkBooks,
+  extractBasicBookMetadata,
+  SUPPORTED_BOOK_EXTENSIONS,
   findSameFile,
   hashFile,
   safeFileName,

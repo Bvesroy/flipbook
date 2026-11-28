@@ -1,0 +1,91 @@
+/* Batch 3 — Advanced Learning UI. Tokens come from renderer/tokens.css; no raw
+   hex values here. Both themes inherit through the existing data-theme switch. */
+.l3-view {
+  --l3-surface: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+  --l3-line: color-mix(in srgb, var(--border-hairline) 90%, transparent);
+  --l3-muted: color-mix(in srgb, var(--text-secondary) 88%, transparent);
+  --l3-accent: var(--accent, var(--text-accent, var(--text-primary)));
+  padding: var(--space-6) var(--space-8) var(--space-16);
+  color: var(--text-primary);
+}
+:root[data-theme='dark'] .l3-view,
+body[data-theme='dark'] .l3-view {
+  --l3-surface: color-mix(in srgb, var(--bg-elevated) 56%, transparent);
+}
+.l3-view * { box-sizing: border-box; }
+.l3-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); border-bottom: 1px solid var(--l3-line); margin-bottom: var(--space-6); }
+.l3-tab {
+  border: 0; background: transparent; color: var(--l3-muted); cursor: pointer;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm, 6px);
+  font: inherit; font-size: 0.86rem;
+}
+.l3-tab:hover { color: var(--text-primary); background: var(--l3-surface); }
+.l3-tab--active { color: var(--text-primary); background: var(--l3-surface); box-shadow: inset 0 -2px 0 var(--l3-accent); }
+.l3-btn {
+  border: 1px solid var(--l3-line); background: var(--l3-surface); color: var(--text-primary);
+  border-radius: var(--radius-sm, 6px); padding: 6px 12px; cursor: pointer; font: inherit; font-size: 0.82rem;
+  transition: transform 120ms ease, background 120ms ease;
+}
+.l3-btn:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--l3-surface) 80%, var(--l3-accent)); }
+.l3-btn:focus-visible { outline: 2px solid var(--l3-accent); outline-offset: 2px; }
+.l3-btn--primary { border-color: var(--l3-accent); color: var(--text-primary); }
+.l3-btn--link { border: 0; background: transparent; color: var(--l3-accent); padding: 2px 6px; text-align: left; }
+.l3-head { margin-bottom: var(--space-6); }
+.l3-eyebrow { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.7rem; color: var(--l3-accent); }
+.l3-head__title { margin: 4px 0 6px; font-size: clamp(1.5rem, 3vw, 2.2rem); font-weight: 620; }
+.l3-head__sub { margin: 0; color: var(--l3-muted); max-width: 72ch; line-height: 1.5; }
+.l3-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-6); }
+.l3-stat { background: var(--l3-surface); border: 1px solid var(--l3-line); border-radius: var(--radius-md, 10px); padding: var(--space-4); }
+.l3-stat__value { font-size: 1.6rem; font-weight: 640; }
+.l3-stat__label { color: var(--l3-muted); font-size: 0.78rem; margin-top: 4px; }
+.l3-section__title { font-size: 0.95rem; font-weight: 620; margin: var(--space-6) 0 var(--space-3); }
+.l3-card {
+  background: var(--l3-surface); border: 1px solid var(--l3-line); border-radius: var(--radius-md, 10px);
+  padding: var(--space-4); margin-bottom: var(--space-3);
+}
+.l3-card__title { font-weight: 600; margin-bottom: 6px; }
+.l3-card__sub { color: var(--l3-muted); font-size: 0.82rem; margin-bottom: 8px; }
+.l3-card__meta { color: var(--l3-accent); font-size: 0.78rem; margin: 6px 0; }
+.l3-chapter { display: flex; justify-content: space-between; gap: var(--space-3); border-top: 1px solid var(--l3-line); padding: 8px 0; font-size: 0.86rem; }
+.l3-form { background: var(--l3-surface); border: 1px solid var(--l3-line); border-radius: var(--radius-md, 10px); padding: var(--space-4); margin-bottom: var(--space-5); display: grid; gap: var(--space-3); max-width: 640px; }
+.l3-field { display: grid; gap: 5px; }
+.l3-field__label { font-size: 0.76rem; color: var(--l3-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.l3-input { width: 100%; padding: 8px 10px; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--l3-line); border-radius: var(--radius-sm, 6px); font: inherit; font-size: 0.88rem; }
+.l3-input:focus-visible { outline: 2px solid var(--l3-accent); outline-offset: 1px; }
+.l3-empty { text-align: center; padding: var(--space-8) var(--space-4); color: var(--l3-muted); border: 1px dashed var(--l3-line); border-radius: var(--radius-md, 10px); }
+.l3-empty__icon { font-size: 1.7rem; color: var(--l3-accent); }
+.l3-empty__title { font-weight: 600; margin-top: 8px; color: var(--text-primary); }
+.l3-empty__sub { font-size: 0.84rem; margin: 6px 0 0; }
+.l3-error { display: flex; gap: 10px; align-items: baseline; background: color-mix(in srgb, var(--l3-surface) 85%, var(--error, var(--l3-accent))); border-radius: var(--radius-sm, 6px); padding: 10px 12px; margin: 8px 0; font-size: 0.84rem; }
+.l3-error__code { color: var(--l3-accent); font-family: var(--font-mono, monospace); }
+.l3-meter { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.l3-meter__track { height: 6px; flex: 1; background: var(--l3-surface); border-radius: 99px; overflow: hidden; }
+.l3-meter__fill { height: 100%; background: var(--l3-accent); transition: width 200ms ease; }
+.l3-meter__label { font-size: 0.76rem; color: var(--l3-muted); min-width: 40px; }
+.l3-kv { display: flex; justify-content: space-between; gap: var(--space-4); border-bottom: 1px solid var(--l3-line); padding: 6px 0; font-size: 0.84rem; }
+.l3-kv__k { color: var(--l3-muted); }
+.l3-kv__v { text-align: right; }
+.l3-sources { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.l3-sources__none { font-size: 0.76rem; color: var(--l3-muted); }
+.l3-review-row, .l3-activity { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--l3-line); padding: 8px 0; font-size: 0.84rem; }
+.l3-caveat { font-size: 0.78rem; color: var(--l3-muted); border-left: 2px solid var(--l3-accent); padding-left: 10px; margin: var(--space-4) 0; line-height: 1.5; }
+.l3-chat { max-height: 420px; overflow: auto; display: grid; gap: 8px; margin-bottom: var(--space-3); }
+.l3-chat__msg { border: 1px solid var(--l3-line); border-radius: var(--radius-md, 10px); padding: 10px 12px; background: var(--l3-surface); }
+.l3-chat__msg--user { margin-left: 12%; }
+.l3-chat__role { text-transform: uppercase; font-size: 0.68rem; color: var(--l3-accent); letter-spacing: 0.1em; }
+.l3-chat__text { margin-top: 4px; line-height: 1.55; white-space: pre-wrap; }
+.l3-formula-latex { font-family: var(--font-mono, monospace); font-size: 0.94rem; display: block; overflow-x: auto; padding: 6px 0; }
+.l3-eval { background: var(--l3-surface); border-radius: var(--radius-sm, 6px); padding: 8px 10px; margin-top: 8px; }
+.l3-roadmap { width: 100%; height: auto; min-height: 360px; background: var(--l3-surface); border: 1px solid var(--l3-line); border-radius: var(--radius-md, 10px); }
+.l3-node { fill: var(--bg-elevated); stroke: var(--l3-accent); stroke-width: 1.5; }
+.l3-node--milestone { stroke-dasharray: 5 3; }
+.l3-node--proficient, .l3-node--mastered { fill: color-mix(in srgb, var(--l3-accent) 18%, var(--bg-elevated)); }
+.l3-node__label { fill: var(--text-primary); font-size: 12px; }
+.l3-node__status { fill: var(--l3-muted); font-size: 10px; }
+.l3-edge { stroke: var(--l3-muted); stroke-width: 1.4; marker-end: none; }
+.l3-edge--required { stroke: var(--l3-accent); }
+.l3-viz svg { max-width: 100%; height: auto; background: var(--bg-elevated); border: 1px solid var(--l3-line); border-radius: var(--radius-md, 10px); }
+.l3-viz figcaption { color: var(--l3-muted); font-size: 0.78rem; margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .l3-btn, .l3-meter__fill { transition: none !important; }
+}

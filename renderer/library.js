@@ -426,15 +426,60 @@
       );
     }
 
-    // ---- continue reading ----
-    if (inProgress.length) {
-      const sec = section('Continue Reading', null, inProgress.length > 4
-        ? { label: 'All in progress', onClick: () => window.Store.navigate('reading') }
-        : null);
-      const grid = document.createElement('div');
-      grid.className = 'continue';
-      for (const book of inProgress.slice(0, 4)) grid.appendChild(continueCard(book));
-      sec.appendChild(grid);
+    // ---- intelligent home recommendations (Recently Read + Recommended For You) ----
+    if (window.HomeRecommendations && typeof window.HomeRecommendations.mount === 'function') {
+      const recHost = document.createElement('div');
+      recHost.className = 'home__recommendations';
+      wrap.appendChild(recHost);
+      window.HomeRecommendations.mount(recHost, home, {
+        mountThumbnail,
+        openBook: openFrom,
+        showBookMenu
+      });
+    } else {
+      // Fallback when HomeRecommendations is unavailable
+      if (inProgress.length) {
+        const sec = section('Continue Reading', null, inProgress.length > 4
+          ? { label: 'All in progress', onClick: () => window.Store.navigate('reading') }
+          : null);
+        const grid = document.createElement('div');
+        grid.className = 'continue';
+        for (const book of inProgress.slice(0, 4)) grid.appendChild(continueCard(book));
+        sec.appendChild(grid);
+        wrap.appendChild(sec);
+      }
+
+      if (added.length) {
+        const sec = section('Recently Added', null, { label: 'All books', onClick: () => window.Store.navigate('all') });
+        sec.appendChild(renderBookCollection(added, 6));
+        wrap.appendChild(sec);
+      }
+
+      if (favorites.length) {
+        const sec = section('Favorites', null, { label: 'See all', onClick: () => window.Store.navigate('favorites') });
+        sec.appendChild(renderBookCollection(favorites, 6));
+        wrap.appendChild(sec);
+      }
+    }
+
+    // ---- reading status shelves ----
+    const readingBooks = window.Shelves
+      ? window.Shelves.booksFor('reading', home)
+      : [...inProgress, ...(home.onReading || [])];
+    const toReadBooks = window.Shelves ? window.Shelves.booksFor('toRead', home) : (home.toRead || []);
+    const finishedBooks = window.Shelves ? window.Shelves.booksFor('finished', home) : (home.finished || []);
+    const readBooks = window.Shelves ? window.Shelves.booksFor('read', home) : (home.read || []);
+
+    const statusSections = [
+      { id: 'reading', title: 'Reading', books: readingBooks },
+      { id: 'toRead', title: 'To Read', books: toReadBooks },
+      { id: 'finished', title: 'Finished', books: finishedBooks },
+      { id: 'read', title: 'Read', books: readBooks }
+    ];
+    for (const s of statusSections) {
+      if (!s.books.length) continue;
+      const sec = section(s.title, null, { label: 'See all', onClick: () => showShelf(s.id) });
+      sec.appendChild(renderBookCollection(s.books, 6));
       wrap.appendChild(sec);
     }
 
@@ -455,20 +500,6 @@
         grid.appendChild(card);
       });
       return grid;
-    }
-
-    // ---- recently added ----
-    if (added.length) {
-      const sec = section('Recently Added', null, { label: 'All books', onClick: () => window.Store.navigate('all') });
-      sec.appendChild(renderBookCollection(added, 6));
-      wrap.appendChild(sec);
-    }
-
-    // ---- favorites ----
-    if (favorites.length) {
-      const sec = section('Favorites', null, { label: 'See all', onClick: () => window.Store.navigate('favorites') });
-      sec.appendChild(renderBookCollection(favorites, 6));
-      wrap.appendChild(sec);
     }
 
     // ---- collections ----
@@ -655,6 +686,15 @@
         matchBadge.textContent = topMatch.label || 'Match';
         card.appendChild(matchBadge);
       }
+
+      if (window.TagPicker && typeof window.TagPicker.renderBookTags === 'function') {
+        const tagHost = document.createElement('div');
+        tagHost.className = 'book__tags';
+        tagHost.addEventListener('click', (e) => e.stopPropagation());
+        tagHost.addEventListener('dblclick', (e) => e.stopPropagation());
+        card.appendChild(tagHost);
+        window.TagPicker.renderBookTags(tagHost, book, { compact: true });
+      }
     }
 
     card.addEventListener('click', () => {
@@ -662,10 +702,117 @@
     });
     card.addEventListener('dblclick', () => openFrom(cover, book));
     card.addEventListener('contextmenu', (e) => showBookMenu(e, book));
+    card.appendChild(quickTagControl(book));
     // A cloud book has no file on this Mac, so it gets no destructive
     // affordance at all: not a greyed-out button, none.
     if (!compact && capsOf(book).canRemove) card.appendChild(trashButton(book));
     return card;
+  }
+
+  const QUICKTAG_OPTIONS = [
+    { key: 'favorite', label: 'Favourite', icon: 'heart', mark: null },
+    { key: 'reading', label: 'Reading', icon: 'book', mark: 'reading' },
+    { key: 'to-read', label: 'To Read', icon: 'bookmark', mark: 'to-read' },
+    { key: 'finished', label: 'Finished', icon: 'check', mark: 'finished' },
+    { key: 'read', label: 'Read', icon: 'bookopen', mark: 'read' }
+  ];
+
+  function quickTagControl(book) {
+    const wrap = document.createElement('div');
+    wrap.className = 'book-quicktag';
+    const stop = (e) => e.stopPropagation();
+    wrap.addEventListener('click', stop);
+    wrap.addEventListener('dblclick', stop);
+    wrap.addEventListener('mousedown', stop);
+
+    const btn = document.createElement('button');
+    btn.className = 'book-quicktag__btn';
+    btn.type = 'button';
+    btn.tabIndex = -1;
+    btn.title = 'Quick tag';
+    btn.setAttribute('aria-label', `Quick tag: ${titleOf(book)}`);
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.appendChild(window.Icons ? window.Icons.icon('tag', { size: 12 }) : document.createTextNode('#'));
+
+    const menu = document.createElement('div');
+    menu.className = 'book-quicktag__menu';
+    menu.setAttribute('role', 'menu');
+    menu.addEventListener('click', stop);
+    menu.addEventListener('dblclick', stop);
+
+    const itemNodes = [];
+    const syncState = () => {
+      const hasAny = Boolean(book.is_favorite || book.shelf);
+      btn.classList.toggle('has-tag', hasAny);
+      for (const { opt, item } of itemNodes) {
+        const active = opt.key === 'favorite' ? Boolean(book.is_favorite) : book.shelf === opt.mark;
+        item.classList.toggle('is-active', active);
+        item.setAttribute('aria-checked', String(active));
+      }
+    };
+
+    for (const opt of QUICKTAG_OPTIONS) {
+      const item = document.createElement('button');
+      item.className = 'book-quicktag__item';
+      item.type = 'button';
+      item.setAttribute('role', 'menuitemcheckbox');
+      item.dataset.quicktag = opt.key;
+
+      if (window.Icons) {
+        const ic = window.Icons.icon(opt.icon, { size: 12 });
+        ic.classList.add('book-quicktag__item-icon');
+        item.appendChild(ic);
+      }
+      const lbl = document.createElement('span');
+      lbl.className = 'book-quicktag__item-label';
+      lbl.textContent = opt.label;
+      item.appendChild(lbl);
+
+      const dot = document.createElement('span');
+      dot.className = 'book-quicktag__item-check';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.textContent = '✓';
+      item.appendChild(dot);
+
+      item.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          if (opt.key === 'favorite') {
+            const on = await window.flipbook.toggleFavorite(book.id);
+            book.is_favorite = on ? 1 : 0;
+            if (toast) toast(on ? 'Added to Favorites' : 'Removed from Favorites');
+          } else {
+            const next = book.shelf === opt.mark ? null : opt.mark;
+            const res = await window.flipbook.setBookShelf(book.id, next);
+            book.shelf = res && res.shelf !== undefined ? res.shelf : next;
+            if (toast) {
+              toast(book.shelf ? `Put on ${opt.label}` : 'Taken off the shelves');
+            }
+          }
+          syncState();
+          wrap.classList.remove('is-open');
+          if (window.Library && typeof window.Library.refresh === 'function') {
+            await window.Library.refresh();
+          }
+        } catch (err) {
+          if (toast) toast('Could not update tag: ' + err.message, { kind: 'error' });
+        }
+      });
+
+      menu.appendChild(item);
+      itemNodes.push({ opt, item });
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      wrap.classList.toggle('is-open');
+    });
+
+    syncState();
+    wrap.append(btn, menu);
+    return wrap;
   }
 
   /**
@@ -741,6 +888,14 @@
       }
       const tag = fileTag(book);
       if (tag) main.appendChild(tag);
+      if (window.TagPicker && typeof window.TagPicker.renderBookTags === 'function') {
+        const tagHost = document.createElement('div');
+        tagHost.className = 'bookrow__tags';
+        tagHost.addEventListener('click', (e) => e.stopPropagation());
+        tagHost.addEventListener('dblclick', (e) => e.stopPropagation());
+        main.appendChild(tagHost);
+        window.TagPicker.renderBookTags(tagHost, book, { compact: true });
+      }
       row.appendChild(main);
     } else {
       const t = document.createElement('div');
@@ -749,6 +904,14 @@
         window.StatusIndicator.attachToFilename(t, book, titleOf(book), { textClassName: 'bookrow__title-text' });
       } else {
         t.textContent = titleOf(book);
+      }
+      if (window.TagPicker && typeof window.TagPicker.renderBookTags === 'function') {
+        const tagHost = document.createElement('div');
+        tagHost.className = 'bookrow__tags';
+        tagHost.addEventListener('click', (e) => e.stopPropagation());
+        tagHost.addEventListener('dblclick', (e) => e.stopPropagation());
+        t.appendChild(tagHost);
+        window.TagPicker.renderBookTags(tagHost, book, { compact: true });
       }
       const a = document.createElement('div');
       a.className = 'bookrow__author';
@@ -776,6 +939,7 @@
     row.addEventListener('click', () => window.Store.select(book.id, true));
     row.addEventListener('dblclick', () => openFrom(row.querySelector('.thumb') || row, book));
     row.addEventListener('contextmenu', (e) => showBookMenu(e, book));
+    row.appendChild(quickTagControl(book));
     if (capsOf(book).canRemove) row.appendChild(trashButton(book));
     return row;
   }
@@ -992,10 +1156,83 @@
     return wrap;
   }
 
+  function renderAllBooksCollectionNav() {
+    const s = window.Store.state;
+    const collections = Array.isArray(s.collections) ? s.collections : [];
+    const activeId = s.allBooksCollectionId;
+
+    const nav = document.createElement('nav');
+    nav.className = 'allbooks-collections';
+    nav.setAttribute('aria-label', 'Collections in All Books');
+
+    const isAllActive = activeId == null;
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'allbooks-collections__item' + (isAllActive ? ' is-active' : '');
+    allBtn.dataset.allbooksCollection = 'all';
+    allBtn.setAttribute('aria-pressed', isAllActive ? 'true' : 'false');
+
+    const allLabel = document.createElement('span');
+    allLabel.className = 'allbooks-collections__label';
+    allLabel.textContent = 'All Books';
+    allBtn.appendChild(allLabel);
+
+    const totalBooks = s.home && s.home.totals && s.home.totals.books != null ? s.home.totals.books : null;
+    if (totalBooks != null) {
+      const allCount = document.createElement('span');
+      allCount.className = 'allbooks-collections__count';
+      allCount.textContent = String(totalBooks);
+      allBtn.appendChild(allCount);
+    }
+
+    allBtn.addEventListener('click', () => {
+      if (window.Library && typeof window.Library.selectAllBooksCollection === 'function') {
+        window.Library.selectAllBooksCollection(null);
+      }
+    });
+    nav.appendChild(allBtn);
+
+    for (const col of collections) {
+      const isActive = activeId != null && (activeId === col.id || String(activeId) === String(col.id));
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'allbooks-collections__item' + (isActive ? ' is-active' : '');
+      btn.dataset.allbooksCollection = String(col.id);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+
+      const dot = document.createElement('span');
+      dot.className = 'allbooks-collections__dot';
+      dot.dataset.color = col.color || 'slate';
+      dot.setAttribute('aria-hidden', 'true');
+      btn.appendChild(dot);
+
+      const label = document.createElement('span');
+      label.className = 'allbooks-collections__label';
+      label.textContent = col.name || 'Collection';
+      btn.appendChild(label);
+
+      const countVal = col.itemCount != null ? col.itemCount : (col.count != null ? col.count : 0);
+      const count = document.createElement('span');
+      count.className = 'allbooks-collections__count';
+      count.textContent = String(countVal);
+      btn.appendChild(count);
+
+      btn.addEventListener('click', () => {
+        if (window.Library && typeof window.Library.selectAllBooksCollection === 'function') {
+          window.Library.selectAllBooksCollection(col.id);
+        }
+      });
+      nav.appendChild(btn);
+    }
+
+    return nav;
+  }
+
   function renderGrid() {
-    const { books, query, filter, searchFilters } = window.Store.state;
+    const { books, query, filter, searchFilters, view } = window.Store.state;
     const hasSearchFilters = searchFilters && Object.keys(searchFilters).length > 0;
     const filtered = window.Store.applyFilter(books);
+    const allBooksNav = view === 'all' ? renderAllBooksCollectionNav() : null;
 
     if (filtered.length === 0) {
       if (query || hasSearchFilters) {
@@ -1006,19 +1243,32 @@
           ? `Nothing in your library matches “${query}”.`
           : `No documents match active filters (${filterNames}).`;
 
-        content.replaceChildren(
-          emptyState({
-            icon: 'search',
-            title: 'No matches found',
-            body: bodyText,
-            actions: [
-              { label: 'Clear Search & Filters', onClick: () => {
-                window.Store.clearSearchFilters();
-                window.Library.setQuery('');
-              }}
-            ]
-          })
-        );
+        const empty = emptyState({
+          icon: 'search',
+          title: 'No matches found',
+          body: bodyText,
+          actions: [
+            { label: 'Clear Search & Filters', onClick: () => {
+              window.Store.clearSearchFilters();
+              window.Library.setQuery('');
+            }}
+          ]
+        });
+        content.replaceChildren(...(allBooksNav ? [allBooksNav, empty] : [empty]));
+        return;
+      }
+      if (window.Store.state.view === 'collection') {
+        const collection = window.Store.state.collections.find((entry) => entry.id === window.Store.state.collectionId);
+        content.replaceChildren(emptyState({
+          icon: collection && collection.icon ? collection.icon : 'books',
+          title: collection ? `No books in ${collection.name}` : 'This collection is empty',
+          body: 'Add PDFs, a folder, or books from a link. You can also add books here from their context menu.',
+          actions: [
+            { label: 'Add PDFs', onClick: () => window.Library.importBooks() },
+            { label: 'Add a folder', onClick: () => window.Library.importFolder() },
+            { label: 'Add from a link', onClick: () => window.Library.addFromLink() }
+          ]
+        }));
         return;
       }
       const messages = {
@@ -1029,7 +1279,8 @@
         all: { title: 'This collection is empty', body: 'Add books to this collection from a book’s context menu.' }
       };
       const m = messages[filter] || messages.all;
-      content.replaceChildren(emptyState({ icon: 'books', title: m.title, body: m.body }));
+      const empty = emptyState({ icon: 'books', title: m.title, body: m.body });
+      content.replaceChildren(...(allBooksNav ? [allBooksNav, empty] : [empty]));
       return;
     }
 
@@ -1040,13 +1291,25 @@
     // gestures, its own frame loop. It replaces the grid rather than nesting
     // inside it, so none of the grid's virtualisation applies.
     if (window.Store.state.layout === 'shelf' && window.Shelf) {
-      window.Shelf.render(content, filtered);
+      if (allBooksNav) {
+        const shelfHost = document.createElement('div');
+        shelfHost.className = 'allbooks-shelf-host';
+        content.replaceChildren(allBooksNav, shelfHost);
+        window.Shelf.render(shelfHost, filtered);
+      } else {
+        window.Shelf.render(content, filtered);
+      }
       return;
     }
 
     const { layout } = window.Store.state;
     if (filtered.length > VIRTUAL_THRESHOLD && window.Virtual) {
-      const handle = window.Virtual.render(content, {
+      const virtualHost = allBooksNav ? document.createElement('div') : content;
+      if (allBooksNav) {
+        virtualHost.className = 'allbooks-virtual-host';
+        content.replaceChildren(allBooksNav, virtualHost);
+      }
+      const handle = window.Virtual.render(virtualHost, {
         items: filtered,
         layout,
         overscan: 3,
@@ -1062,7 +1325,8 @@
         return;
       }
     }
-    content.replaceChildren(booksForLayout(filtered));
+    const gridEl = booksForLayout(filtered);
+    content.replaceChildren(...(allBooksNav ? [allBooksNav, gridEl] : [gridEl]));
   }
 
   /** Highlight the selected card without rebuilding the list, so selection
@@ -1089,8 +1353,16 @@
       if (meta && meta.tookMs != null) bits.push(`${meta.tookMs}ms`);
       subtitle = bits.join(' · ');
     } else if (s.view === 'all') {
-      title = 'All Books';
-      subtitle = s.books.length ? plural(s.books.length, 'book') : '';
+      if (s.allBooksCollectionId != null) {
+        const col = Array.isArray(s.collections)
+          ? s.collections.find((c) => c.id === s.allBooksCollectionId || String(c.id) === String(s.allBooksCollectionId))
+          : null;
+        title = col ? `All Books · ${col.name}` : 'All Books';
+        subtitle = s.books.length ? plural(s.books.length, 'book') : '0 books';
+      } else {
+        title = 'All Books';
+        subtitle = s.books.length ? plural(s.books.length, 'book') : '';
+      }
     } else if (s.view === 'reading') {
       title = 'Currently Reading';
       subtitle = s.books.length ? plural(s.books.length, 'book') : '';
@@ -1102,6 +1374,9 @@
       subtitle = s.books.length ? plural(s.books.length, 'book') : '';
     } else if (s.view === 'finished') {
       title = 'Finished';
+      subtitle = s.books.length ? plural(s.books.length, 'book') : '';
+    } else if (s.view === 'read') {
+      title = 'Read';
       subtitle = s.books.length ? plural(s.books.length, 'book') : '';
     } else if (s.view === 'collection') {
       const col = s.collections.find((c) => c.id === s.collectionId);
@@ -1132,6 +1407,9 @@
     } else if (s.view === 'analytics') {
       title = 'Analytics';
       subtitle = 'What your reading, documents and marks add up to';
+    } else if (s.view === 'personal-knowledge') {
+      title = 'Second Brain';
+      subtitle = 'Your connected personal knowledge';
     } else if (s.view === 'research') {
       const surface = s.researchView || 'discover';
       const titles = {
@@ -1187,7 +1465,7 @@
     const fwd = document.getElementById('navForward');
     if (!bar) return;
     const s = window.Store.state;
-    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder' || s.view === 'analytics' || s.view === 'explorer' || s.view === 'journal' || s.view === 'learn';
+    const show = s.view === 'folder' || s.view === 'research' || s.view === 'finder' || s.view === 'analytics' || s.view === 'explorer' || s.view === 'journal' || s.view === 'learn' || s.view === 'personal-knowledge';
     bar.hidden = !show;
     if (!show) return;
     if (back) back.disabled = !window.Store.canGoBack();
@@ -1226,6 +1504,26 @@
       if (dropped) window.Shelf.destroy();
     }
 
+    // Batch 6 Second Brain owns the whole content area: ten live tiles, its
+    // own scroll region and its own graph canvas. A repaint is a re-entry, not
+    // a reset, so the shell keeps its state unless the view actually changed.
+    if (s.view === 'personal-knowledge') {
+      if (window.PersonalKnowledge && typeof window.PersonalKnowledge.mount === 'function') {
+        window.PersonalKnowledge.mount(content);
+      } else {
+        content.replaceChildren(emptyState({
+          icon: 'tree',
+          title: 'Second Brain unavailable',
+          body: 'The personal knowledge modules did not load. Reopen the window and try again.'
+        }));
+      }
+      return;
+    }
+
+    // Unified Discovery owns its own surface (mounted additively by
+    // discovery-v2/adapter.js). Do not paint a library grid over it.
+    if (s.view === 'unified-discovery') return;
+
     if (s.view === 'home') {
       if (!s.home) {
         content.replaceChildren(skeletonGrid(8));
@@ -1250,6 +1548,13 @@
       // The research surfaces repaint themselves: they own their own scroll
       // position and their own loading states.
       window.Research.paint();
+      return;
+    } else if (s.view === 'research-lab') {
+      // Batch 2 Research Lab paints into #content itself; never replace it
+      // with the library grid on a refresh.
+      if (window.ResearchLab && typeof window.ResearchLab.paint === 'function') {
+        window.ResearchLab.paint();
+      }
       return;
     } else if (s.view === 'graph') {
       const engine = window.FlipbookGraph || window.KnowledgeGraph;
@@ -1320,6 +1625,12 @@
       }
       return;
     } else if (s.view === 'journal') {
+      if (new URLSearchParams(window.location.search).get('window') !== 'journal') {
+        window.flipbook?.openJournalWindow?.();
+        window.Store.navigate('home');
+        render();
+        return;
+      }
       // The journal shelf paints its own cards, and its covers are drawn with the
       // reader's page renderer rather than fetched as thumbnails.
       if (window.JournalView) window.JournalView.paint(content);

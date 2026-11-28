@@ -1,0 +1,523 @@
+/* Batch 4 — Feature 31: Scanner panel styles.
+   Every selector is scoped under .bookintel and every own class is prefixed
+   bi-scanner-. Colours come from the shared Book Intelligence / tokens CSS
+   custom properties, so light and dark themes work without overrides. */
+
+.bookintel .bi-scanner {
+  --bi-scanner-ok: var(--success, #1f8a4c);
+  --bi-scanner-ok-soft: var(--success-subtle, rgba(31, 138, 76, 0.14));
+  --bi-scanner-danger: var(--danger, #d1372e);
+  --bi-scanner-danger-soft: var(--danger-subtle, rgba(209, 55, 46, 0.12));
+  --bi-scanner-warn: var(--accent, #0a84ff);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.bookintel .bi-scanner-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bookintel .bi-scanner-lede {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* ------------------------------------------------------------- overview */
+
+.bookintel .bi-scanner-stats {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.bookintel .bi-scanner-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 116px;
+}
+
+.bookintel .bi-scanner-stat-label {
+  margin: 0;
+  color: var(--bi-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.bookintel .bi-scanner-stat-value {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.bookintel .bi-scanner-stat-note {
+  margin: auto 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.bookintel .bi-scanner-overview-error {
+  grid-column: 1 / -1;
+}
+
+/* --------------------------------------------------------------- layout */
+
+.bookintel .bi-scanner-layout {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.95fr) minmax(340px, 1.05fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.bookintel .bi-scanner-section,
+.bookintel .bi-scanner-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.bookintel .bi-scanner-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.bookintel .bi-scanner-subtitle {
+  margin: 0;
+  font-size: 13px;
+}
+
+.bookintel .bi-scanner-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------- scan controls */
+
+.bookintel .bi-scanner-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bookintel .bi-scanner-field-label {
+  color: var(--bi-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.bookintel .bi-scanner-select {
+  cursor: pointer;
+}
+
+.bookintel .bi-scanner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bookintel .bi-scanner-btn {
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.bookintel .bi-scanner-btn[disabled],
+.bookintel .bi-btn[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bookintel .bi-scanner-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--bi-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bi-accent) 4%, transparent);
+  cursor: pointer;
+}
+
+.bookintel .bi-scanner-toggle input {
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+  accent-color: var(--bi-accent);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.bookintel .bi-scanner-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bookintel .bi-scanner-toggle-title {
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.bookintel .bi-scanner-note {
+  color: var(--bi-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.bookintel .bi-scanner-batch {
+  border: 1px solid var(--bi-line);
+  border-radius: 10px;
+  padding: 0 12px;
+}
+
+.bookintel .bi-scanner-batch-summary {
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+  color: var(--bi-ink);
+}
+
+.bookintel .bi-scanner-batch-summary::marker { color: var(--bi-accent); }
+
+.bookintel .bi-scanner-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 2px 0 10px;
+}
+
+.bookintel .bi-scanner-batch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12.5px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.bookintel .bi-scanner-batch-item input {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--bi-accent);
+  cursor: pointer;
+}
+
+.bookintel .bi-scanner-batch > .bi-scanner-actions {
+  padding-bottom: 12px;
+}
+
+.bookintel .bi-scanner-live {
+  margin: 0;
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--bi-muted);
+}
+
+.bookintel .bi-scanner-live[data-kind="error"] { color: var(--bi-scanner-danger); }
+.bookintel .bi-scanner-live[data-kind="info"] { color: var(--bi-ink); }
+
+/* ----------------------------------------------------------- job progress */
+
+.bookintel .bi-scanner-joblist {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.bookintel .bi-scanner-job {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 0;
+}
+
+.bookintel .bi-scanner-job-top {
+  gap: 8px;
+}
+
+.bookintel .bi-scanner-job-id {
+  font-size: 11px;
+  color: var(--bi-muted);
+}
+
+.bookintel .bi-scanner-job-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.bookintel .bi-scanner-message {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.bookintel .bi-scanner-error-text {
+  color: var(--bi-scanner-danger);
+  margin: 0;
+}
+
+.bookintel .bi-scanner-pill {
+  background: var(--bi-accent-soft);
+  color: var(--bi-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.bookintel .bi-scanner-pill.is-done {
+  background: var(--bi-scanner-ok-soft);
+  color: var(--bi-scanner-ok);
+}
+
+.bookintel .bi-scanner-pill.is-running { color: var(--bi-accent); }
+.bookintel .bi-scanner-pill.is-paused { color: var(--bi-muted); background: var(--bi-line); }
+
+.bookintel .bi-scanner-pill.is-failed,
+.bookintel .bi-scanner-pill.is-cancelled {
+  background: var(--bi-scanner-danger-soft);
+  color: var(--bi-scanner-danger);
+}
+
+.bookintel .bi-scanner-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bookintel .bi-scanner-progress-wrap .bi-bar {
+  flex: 1 1 auto;
+  height: 6px;
+}
+
+.bookintel .bi-scanner-pct {
+  flex: 0 0 auto;
+  min-width: 38px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--bi-muted);
+}
+
+.bookintel .bi-scanner-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ------------------------------------------------------ metadata inspector */
+
+.bookintel .bi-scanner-history-wrap {
+  border-top: 1px solid var(--bi-line);
+  padding-top: 14px;
+}
+
+.bookintel .bi-scanner-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bookintel .bi-scanner-fieldlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bookintel .bi-scanner-field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--bi-line);
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.bookintel .bi-scanner-field-row.is-conflict {
+  border-left: 2px solid var(--bi-scanner-danger);
+  background: color-mix(in srgb, var(--bi-scanner-danger) 4%, var(--bi-panel));
+}
+
+.bookintel .bi-scanner-field-top {
+  gap: 8px;
+}
+
+.bookintel .bi-scanner-field-name {
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.bookintel .bi-scanner-conflict {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--bi-scanner-danger);
+  background: var(--bi-scanner-danger-soft);
+}
+
+.bookintel .bi-scanner-field-value {
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--bi-ink);
+}
+
+.bookintel .bi-scanner-confidence {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bookintel .bi-scanner-confidence .bi-bar {
+  flex: 1 1 auto;
+  max-width: 320px;
+}
+
+.bookintel .bi-scanner-correct {
+  border: 1px solid var(--bi-line);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bookintel .bi-scanner-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bookintel .bi-scanner-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 460px;
+}
+
+/* -------------------------------------------------------------- provenance */
+
+.bookintel .bi-scanner-history {
+  display: flex;
+  flex-direction: column;
+}
+
+.bookintel .bi-scanner-source {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bi-line);
+}
+
+.bookintel .bi-scanner-source:last-child { border-bottom: 0; }
+
+.bookintel .bi-scanner-source-top {
+  gap: 10px;
+}
+
+.bookintel .bi-scanner-source-name {
+  font-size: 12.5px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+
+.bookintel .bi-scanner-source-reliability {
+  font-size: 11px;
+  color: var(--bi-accent);
+  white-space: nowrap;
+}
+
+.bookintel .bi-scanner-source-value {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.bookintel .bi-scanner-source-meta {
+  margin: 0;
+  font-size: 11px;
+}
+
+/* --------------------------------------------------- loading / focus / responsive */
+
+.bookintel .bi-scanner-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  color: var(--bi-muted);
+  font-size: 12.5px;
+}
+
+.bookintel .bi-scanner-skeleton {
+  display: block;
+  width: 44px;
+  height: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: linear-gradient(
+    90deg,
+    var(--bi-line) 0%,
+    color-mix(in srgb, var(--bi-accent) 18%, var(--bi-line)) 50%,
+    var(--bi-line) 100%
+  );
+  background-size: 200% 100%;
+  animation: bi-scanner-shimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes bi-scanner-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.bookintel .bi-scanner input:focus-visible,
+.bookintel .bi-scanner select:focus-visible,
+.bookintel .bi-scanner summary:focus-visible {
+  outline: 2px solid var(--bi-accent);
+  outline-offset: 2px;
+}
+
+.bookintel .bi-scanner input[type="checkbox"]:focus-visible {
+  outline-offset: 3px;
+}
+
+@media (max-width: 960px) {
+  .bookintel .bi-scanner-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 520px) {
+  .bookintel .bi-scanner { gap: 14px; }
+  .bookintel .bi-scanner-head { flex-direction: column; }
+  .bookintel .bi-scanner-stat { min-height: 0; }
+  .bookintel .bi-scanner-meta-strip .bi-pill { font-size: 10.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookintel .bi-scanner-skeleton { animation: none; }
+}

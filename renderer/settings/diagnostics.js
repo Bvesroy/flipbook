@@ -239,7 +239,20 @@
     function startLive() {
       if (isLive) return;
       isLive = true;
-      timer = setInterval(update, 3500);
+      // The refresh interval is `diagnostics.sampling.intervalSec` — the same
+      // value the main process uses for its CPU window, so the panel and the
+      // measurement describe one policy. Falls back to 5s when nothing is read.
+      const configured = store && typeof store.get === 'function' ? Number(store.get('diagnostics.sampling.intervalSec')) : NaN;
+      const seconds = Number.isFinite(configured) && configured >= 1 && configured <= 60 ? configured : 5;
+      timer = setInterval(update, Math.round(seconds * 1000));
+    }
+
+    /** A sampling change applies to the running timer, not to the next launch. */
+    function restart() {
+      if (!isLive) return;
+      stopLive();
+      startLive();
+      update();
     }
 
     function stopLive() {
@@ -256,6 +269,7 @@
       sample,
       startLive,
       stopLive,
+      restart,
       exportReport
     };
   }

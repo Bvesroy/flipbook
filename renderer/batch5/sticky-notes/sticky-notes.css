@@ -1,0 +1,24 @@
+/* Batch 5 / sticky-notes — scoped additive styles. All selectors under [data-b5="sticky-notes"]. */
+[data-b5="sticky-notes"] {
+  font: inherit; color: var(--fg-primary, inherit);
+  --b5-sn-private: var(--border-hairline, rgba(127,127,127,.35));
+  --b5-sn-research: var(--b5-sn-research-accent, #0f9b8e);
+  --b5-sn-ai: var(--b5-sn-ai-accent, #8b5cf6);
+}
+[data-b5="sticky-notes"] .b5-panel-title { font-weight: 650; font-size: 13px; letter-spacing: .02em; margin-bottom: 8px; }
+[data-b5="sticky-notes"] .b5-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+[data-b5="sticky-notes"] .b5-btn { font: inherit; font-size: 12px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border-hairline, rgba(127,127,127,.35)); background: var(--bg-elevated, rgba(127,127,127,.08)); color: inherit; cursor: pointer; }
+[data-b5="sticky-notes"] .b5-btn:hover { border-color: var(--accent, #5b8def); }
+[data-b5="sticky-notes"] .b5-btn.is-active { background: var(--accent, #5b8def); color: var(--fg-on-accent, #fff); }
+[data-b5="sticky-notes"] .b5-btn:focus-visible { outline: 2px solid var(--accent, #5b8def); outline-offset: 2px; }
+[data-b5="sticky-notes"] .b5-input, [data-b5="sticky-notes"] textarea { font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border-hairline, rgba(127,127,127,.35)); background: var(--bg-elevated, transparent); color: inherit; }
+[data-b5="sticky-notes"] .b5-note-list { display: flex; flex-direction: column; gap: 8px; }
+[data-b5="sticky-notes"] .b5-note { position: relative; padding: 8px 10px 10px; border: 1px solid var(--b5-sn-private); border-left-width: 3px; border-radius: 8px; color: var(--fg-primary, inherit); }
+[data-b5="sticky-notes"] .b5-note--private { border-left-color: var(--b5-sn-private); }
+[data-b5="sticky-notes"] .b5-note--research { border-left-color: var(--b5-sn-research); }
+[data-b5="sticky-notes"] .b5-note--ai { border-left-color: var(--b5-sn-ai); box-shadow: inset 0 0 0 1px var(--b5-sn-ai); }
+[data-b5="sticky-notes"] .b5-note-origin { display: inline-block; font-size: 10px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; margin-bottom: 6px; padding: 2px 6px; border-radius: 999px; }
+[data-b5="sticky-notes"] .b5-note--research .b5-note-origin { background: rgba(15,155,142,.12); color: #0b746b; }
+[data-b5="sticky-notes"] .b5-note--ai .b5-note-origin { background: rgba(139,92,246,.14); color: #6d3fd1; }
+[data-b5="sticky-notes"] .b5-note-text { display: block; width: 100%; min-height: 60px; box-sizing: border-box; resize: vertical; }
+@media (prefers-reduced-motion: reduce) { [data-b5="sticky-notes"] * { animation-duration: .001ms !important; transition-duration: .001ms !important; } }

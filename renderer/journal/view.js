@@ -43,6 +43,7 @@
   const state = {
     journals: [],
     query: '',
+    sort: 'recent',
     selectedId: null,
     loaded: false,
     editing: null,
@@ -80,11 +81,50 @@
     return `journal:${id}`;
   }
 
+  function readSetting(key, fallback) {
+    try {
+      const fromStore = window.FlipbookSettings?.store?.get?.(key);
+      if (fromStore !== undefined && fromStore !== null) return fromStore;
+    } catch (_) {
+      /* fall back to localStorage */
+    }
+    try {
+      for (const storageKey of ['flipbook.settings.v1', 'flipbook.settings.v2']) {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const values = parsed && parsed.values && typeof parsed.values === 'object' ? parsed.values : parsed;
+        if (values && values[key] !== undefined && values[key] !== null) return values[key];
+      }
+    } catch (_) {
+      /* ignore malformed storage */
+    }
+    return fallback;
+  }
+
+  function defaultJournalPrefs() {
+    const rawFormat = readSetting('general.journalDefaultFormat', 'a5');
+    const rawPaper = readSetting('general.journalDefaultPaper', 'ruled');
+    return {
+      format: Object.prototype.hasOwnProperty.call(FORMAT_LABELS, rawFormat) ? rawFormat : 'a5',
+      paper: Object.prototype.hasOwnProperty.call(PAPER_LABELS, rawPaper) ? rawPaper : 'ruled'
+    };
+  }
+
+  function todayIsoDate() {
+    const now = new Date();
+    const year = String(now.getFullYear());
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
   async function reload() {
     const journal = api();
     if (!journal) return;
     try {
-      state.journals = await journal.list({ query: state.query || undefined });
+      const sortOpts = state.sort === 'title' ? { sort: 'title', order: 'asc' } : { sort: 'updatedAt', order: 'desc' };
+      state.journals = await journal.list({ query: state.query || undefined, ...sortOpts });
       state.loaded = true;
     } catch (err) {
       toast('Could not list journals: ' + err.message, { kind: 'error' });
@@ -136,6 +176,21 @@
     paint(window.__journalContent || document.getElementById('content'));
     if (created && created.journal) await openJournal(created.journal.id);
     return created;
+  }
+
+  async function openDailyJournal() {
+    const { format, paper } = defaultJournalPrefs();
+    try {
+      await createJournal({
+        title: todayIsoDate(),
+        format: { preset: format },
+        paper: { type: paper },
+        direction: 'ltr',
+        pageCount: 24
+      });
+    } catch (err) {
+      toast('Could not create daily journal: ' + err.message, { kind: 'error' });
+    }
   }
 
   async function deleteJournal(summary) {
@@ -273,13 +328,15 @@
     titleField.appendChild(el('span', 'jfield__label', 'Title'));
     titleField.appendChild(titleInput);
 
+    const defaults = defaultJournalPrefs();
+
     const formatSelect = el('select', 'jfield__input');
     for (const [value, label] of Object.entries(FORMAT_LABELS)) {
       const option = el('option', null, label);
       option.value = value;
       formatSelect.appendChild(option);
     }
-    formatSelect.value = 'a5';
+    formatSelect.value = defaults.format;
     const formatField = el('label', 'jfield');
     formatField.appendChild(el('span', 'jfield__label', 'Page size'));
     formatField.appendChild(formatSelect);
@@ -290,7 +347,7 @@
       option.value = value;
       paperSelect.appendChild(option);
     }
-    paperSelect.value = 'ruled';
+    paperSelect.value = defaults.paper;
     const paperField = el('label', 'jfield');
     paperField.appendChild(el('span', 'jfield__label', 'Paper'));
     paperField.appendChild(paperSelect);
@@ -648,7 +705,7 @@
       el(
         'p',
         'journals__lede',
-        'Notebooks that open like books: ruled, dotted or plain paper, their own pages, read in a tab beside your PDFs.'
+        'Your notebooks, all in one place. Open a journal to write, sketch, and find your pages.'
       )
     );
     head.appendChild(titles);
@@ -664,6 +721,23 @@
       paint(content);
     });
     tools.appendChild(search);
+
+    const sortSelect = el('select', 'jfield__input journals__sort');
+    sortSelect.setAttribute('aria-label', 'Sort journals');
+    for (const [value, label] of [['recent', 'Recent'], ['title', 'Title']]) {
+      const option = el('option', null, label);
+      option.value = value;
+      sortSelect.appendChild(option);
+    }
+    sortSelect.value = state.sort;
+    sortSelect.addEventListener('change', async () => {
+      state.sort = sortSelect.value === 'title' ? 'title' : 'recent';
+      await reload();
+      paint(content);
+    });
+    tools.appendChild(sortSelect);
+
+    tools.appendChild(button('Daily Journal', 'jbtn journals__daily', () => void openDailyJournal(), 'sun'));
     tools.appendChild(button('New journal', 'jbtn jbtn--primary', openCreateSheet, 'plus'));
     head.appendChild(tools);
     wrap.appendChild(head);
@@ -677,7 +751,7 @@
           'journals__empty-body',
           state.query
             ? 'Try a shorter word, or clear the search.'
-            : 'A journal holds pages you write yourself. Create one and it opens in a tab, with the same page turning as your books.'
+            : 'A journal holds pages you write yourself. Create one to open its pages in the journal reader.'
         )
       );
       if (!state.query) empty.appendChild(button('New journal', 'jbtn jbtn--primary', openCreateSheet, 'plus'));

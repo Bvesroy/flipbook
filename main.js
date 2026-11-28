@@ -1,8 +1,10 @@
 const { app, BrowserWindow, Menu, shell, protocol, ipcMain } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { registerIpc } = require('./main/ipc');
 const { createCloudService } = require('./main/cloud');
 const { registerCloudIpc } = require('./main/cloud/ipc');
+const { createMcpService, registerMcpIpc } = require('./main/mcp');
 const { registerThumbnailScheme, attachThumbnailProtocol } = require('./main/thumb/protocol');
 const { registerPaperScheme, attachPaperProtocol } = require('./main/paper/protocol');
 const { createMetrics } = require('./main/perf');
@@ -23,6 +25,32 @@ registerThumbnailScheme({ protocol });
 registerPaperScheme({ protocol });
 
 const isMac = process.platform === 'darwin';
+let mainWindow = null;
+let journalWindow = null;
+let journalWindowReady = false;
+let pendingCreateJournal = false;
+
+function focusWindow(win) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function updateSchedulerPause() {
+  const scheduler = app.__flipbookScheduler;
+  if (!scheduler || typeof scheduler.setPaused !== 'function') return;
+  const hasVisibleWindow = BrowserWindow.getAllWindows().some((win) =>
+    !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+  );
+  scheduler.setPaused(!hasVisibleWindow);
+}
+
+function trackWindowVisibility(win) {
+  for (const event of ['show', 'hide', 'minimize', 'restore', 'closed']) {
+    win.on(event, updateSchedulerPause);
+  }
+}
 
 // A test harness can point the whole application at a throwaway library, which
 // is how `tools/thumbnail-check.js` verifies real rendering without touching the
@@ -55,6 +83,11 @@ function createWindow() {
       spellcheck: true
     }
   });
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  trackWindowVisibility(win);
 
   // Avoid the white flash: only show once the first paint is ready.
   win.once('ready-to-show', () => {
@@ -64,18 +97,6 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  // Background work is for a window the user can see. A hidden or minimised
-  // window stops admitting P2/P3 work, so a library left open in the
-  // background does not keep a core busy rendering thumbnails.
-  const pauseBackground = (paused) => () => {
-    const scheduler = app.__flipbookScheduler;
-    if (scheduler && typeof scheduler.setPaused === 'function') scheduler.setPaused(paused);
-  };
-  win.on('hide', pauseBackground(true));
-  win.on('show', pauseBackground(false));
-  win.on('minimize', pauseBackground(true));
-  win.on('restore', pauseBackground(false));
-
   // Tell the renderer so the reader can refit its pages and hide its chrome.
   const pushFullScreen = () => {
     if (!win.isDestroyed()) win.webContents.send('window:fullscreen', win.isFullScreen());
@@ -84,6 +105,158 @@ function createWindow() {
   win.on('leave-full-screen', pushFullScreen);
 
   // External links open in the browser, never inside the app window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  return win;
+}
+
+function openMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    focusWindow(mainWindow);
+    return mainWindow;
+  }
+  return createWindow();
+}
+
+const JOURNAL_MIN_WIDTH = 760;
+const JOURNAL_MIN_HEIGHT = 560;
+const JOURNAL_DEFAULT_WIDTH = 1100;
+const JOURNAL_DEFAULT_HEIGHT = 780;
+
+function getJournalWindowStatePath() {
+  return path.join(app.getPath('userData'), 'journal-window-state.json');
+}
+
+function loadJournalWindowBounds() {
+  try {
+    const raw = fs.readFileSync(getJournalWindowStatePath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const width = Number.isFinite(parsed.width)
+      ? Math.max(JOURNAL_MIN_WIDTH, Math.round(parsed.width))
+      : JOURNAL_DEFAULT_WIDTH;
+    const height = Number.isFinite(parsed.height)
+      ? Math.max(JOURNAL_MIN_HEIGHT, Math.round(parsed.height))
+      : JOURNAL_DEFAULT_HEIGHT;
+    const bounds = { width, height };
+    if (Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+      bounds.x = Math.round(parsed.x);
+      bounds.y = Math.round(parsed.y);
+    }
+    return bounds;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveJournalWindowBounds(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    const rawBounds = (win.isMinimized() || win.isMaximized() || win.isFullScreen())
+      ? win.getNormalBounds()
+      : win.getBounds();
+    if (
+      !rawBounds ||
+      !Number.isFinite(rawBounds.x) ||
+      !Number.isFinite(rawBounds.y) ||
+      !Number.isFinite(rawBounds.width) ||
+      !Number.isFinite(rawBounds.height)
+    ) {
+      return;
+    }
+    const payload = {
+      x: Math.round(rawBounds.x),
+      y: Math.round(rawBounds.y),
+      width: Math.max(JOURNAL_MIN_WIDTH, Math.round(rawBounds.width)),
+      height: Math.max(JOURNAL_MIN_HEIGHT, Math.round(rawBounds.height))
+    };
+    fs.writeFileSync(getJournalWindowStatePath(), JSON.stringify(payload), 'utf8');
+  } catch (_) {}
+}
+
+function openJournalWindow({ create = false } = {}) {
+  if (create) pendingCreateJournal = true;
+  if (journalWindow && !journalWindow.isDestroyed()) {
+    if (journalWindowReady) {
+      focusWindow(journalWindow);
+      if (pendingCreateJournal) {
+        pendingCreateJournal = false;
+        journalWindow.webContents.send('menu:newJournal');
+      }
+    }
+    return journalWindow;
+  }
+
+  journalWindowReady = false;
+  const savedBounds = loadJournalWindowBounds();
+  const win = new BrowserWindow({
+    width: savedBounds ? savedBounds.width : JOURNAL_DEFAULT_WIDTH,
+    height: savedBounds ? savedBounds.height : JOURNAL_DEFAULT_HEIGHT,
+    ...(savedBounds && savedBounds.x !== undefined && savedBounds.y !== undefined
+      ? { x: savedBounds.x, y: savedBounds.y }
+      : {}),
+    minWidth: JOURNAL_MIN_WIDTH,
+    minHeight: JOURNAL_MIN_HEIGHT,
+    title: 'Journal — Flipbook',
+    icon: path.join(__dirname, 'renderer', 'logo.png'),
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: isMac ? '#00000000' : '#1c1c1e',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: true
+    }
+  });
+  journalWindow = win;
+  trackWindowVisibility(win);
+
+  let saveBoundsTimer = null;
+  const scheduleSaveBounds = () => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      saveBoundsTimer = null;
+      saveJournalWindowBounds(win);
+    }, 250);
+  };
+  win.on('resize', scheduleSaveBounds);
+  win.on('move', scheduleSaveBounds);
+  win.on('close', () => {
+    if (saveBoundsTimer) {
+      clearTimeout(saveBoundsTimer);
+      saveBoundsTimer = null;
+    }
+    saveJournalWindowBounds(win);
+  });
+
+  win.once('ready-to-show', () => {
+    if (journalWindow !== win || win.isDestroyed()) return;
+    journalWindowReady = true;
+    focusWindow(win);
+    if (pendingCreateJournal) {
+      pendingCreateJournal = false;
+      win.webContents.send('menu:newJournal');
+    }
+  });
+  win.on('closed', () => {
+    if (journalWindow === win) {
+      journalWindow = null;
+      journalWindowReady = false;
+      pendingCreateJournal = false;
+    }
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { window: 'journal' } });
+
+  const pushFullScreen = () => {
+    if (!win.isDestroyed()) win.webContents.send('window:fullscreen', win.isFullScreen());
+  };
+  win.on('enter-full-screen', pushFullScreen);
+  win.on('leave-full-screen', pushFullScreen);
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -144,7 +317,8 @@ function buildMenu() {
         { label: 'Add Folder to Browse…', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('menu:addFolder') },
         { type: 'separator' },
         { label: 'New Collection…', accelerator: 'CmdOrCtrl+N', click: () => send('menu:newCollection') },
-        { label: 'New Journal…', accelerator: 'CmdOrCtrl+Shift+J', click: () => send('menu:newJournal') },
+        { label: 'Open Journal Window', click: () => openJournalWindow() },
+        { label: 'New Journal…', click: () => openJournalWindow({ create: true }) },
         { type: 'separator' },
         { label: 'Export Annotated PDF…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:exportAnnotatedPdf') },
         { label: 'Export / Backup Library…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('menu:exportBackup') },
@@ -224,6 +398,9 @@ function buildMenu() {
     {
       label: 'Window',
       submenu: [
+        { label: 'Flipbook Library', accelerator: 'CmdOrCtrl+Shift+L', click: () => openMainWindow() },
+        { label: 'Journal', accelerator: 'CmdOrCtrl+Shift+J', click: () => openJournalWindow() },
+        { type: 'separator' },
         { role: 'minimize' },
         { role: 'zoom' },
         { type: 'separator' },
@@ -250,9 +427,15 @@ function buildMenu() {
 // arbiter of which one won.
 let cloudService = null;
 
+// The MCP surface: what a coding agent connects to. It is created after the IPC
+// layer because it borrows that layer's service instances, and it starts before
+// the first window so an agent can attach the moment the app is up.
+let mcpService = null;
+
 app.whenReady().then(() => {
   metrics.mark('startup:ready');
-  const { thumbnailEngine, scheduler, store, paper } = registerIpc({ metrics });
+  const services = registerIpc({ metrics });
+  const { thumbnailEngine, scheduler, store, paper } = services;
   metrics.mark('startup:ipc-registered');
   metrics.measure('startup:process', 'startup:ipc-registered', 'startup:to-ipc');
   app.__flipbookScheduler = scheduler;
@@ -285,21 +468,62 @@ app.whenReady().then(() => {
     cloudService = null;
   }
 
+  // Agent access. The same services the window uses, wrapped in a permission
+  // policy that is read-only until someone with the window open changes it.
+  // A failure here must not stop the app from opening: the reader is the app,
+  // the MCP surface is an amenity.
+  try {
+    mcpService = createMcpService({
+      services: { ...services, cloud: cloudService, mcpServerVersion: '1.0.0' },
+      userData: app.getPath('userData'),
+      log: (message) => console.log(message)
+    });
+    registerMcpIpc({ ipcMain, service: mcpService, log: (message) => console.log(message) });
+    mcpService.start().then(
+      (status) => console.log(`[mcp] ready on ${status.url || 'no transport'} (${status.tools} tools, ${status.permissions.mode})`),
+      (err) => console.error('[mcp] failed to start:', err && err.message)
+    );
+  } catch (err) {
+    console.error('[mcp] failed to initialise:', err && err.message);
+    mcpService = null;
+  }
+
   // The tab strip tells the menu what is open; the menu is then rebuilt so
   // Command-1…9 and the window list describe the real tabs.
-  ipcMain.on('tabs:sync', (_event, list) => {
+  ipcMain.on('tabs:sync', (event, list) => {
+    try {
+      if (new URL(event.sender.getURL()).searchParams.get('window') === 'journal') return;
+    } catch (_) {}
     syncedTabs = Array.isArray(list) ? list : [];
     buildMenu();
   });
 
+  ipcMain.on('journal:open-window', (_event, options) => {
+    openJournalWindow({ create: Boolean(options && options.create) });
+  });
+  ipcMain.on('window:open-main', () => openMainWindow());
+
   buildMenu();
   createWindow();
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+    else focusWindow(mainWindow);
   });
 });
 
 app.on('before-quit', () => {
+  // Research Lab sessions are already persisted in SQLite; only its in-memory
+  // controllers need to be released on the way out.
+  try {
+    const getLab = require('./main/ipc').getActiveResearchLab;
+    const lab = typeof getLab === 'function' ? getLab() : null;
+    if (lab && typeof lab.dispose === 'function') lab.dispose();
+  } catch (_) {}
+  if (mcpService) {
+    try {
+      mcpService.stop();
+    } catch (_) {}
+  }
   if (cloudService) {
     try {
       cloudService.stop();

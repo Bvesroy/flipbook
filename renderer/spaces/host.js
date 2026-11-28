@@ -446,12 +446,6 @@
     list.id = 'spaceNavList';
     section.append(list);
 
-    const collectionsHead = node('div', 'navgroup__header');
-    collectionsHead.append(node('span', 'navgroup__title', 'Collections'));
-    const collectionsList = node('div', 'space-nav__list');
-    collectionsList.id = 'spaceCollectionList';
-    section.append(collectionsHead, collectionsList);
-
     nav.insertBefore(section, nav.firstChild);
     state.sidebarHost = section;
   }
@@ -484,33 +478,6 @@
     add.type = 'button';
     add.append(icon('plus', 12), node('span', 'space-nav__name', 'New workspace'));
     add.addEventListener('click', () => window.TabManager.createSpace({ name: 'New Workspace' }));
-    list.append(add);
-    void renderCollections();
-  }
-
-  async function renderCollections() {
-    const list = $('spaceCollectionList');
-    if (!list || !window.flipbook || !window.flipbook.collections) return;
-    let collections = [];
-    try {
-      collections = await window.flipbook.collections.list({});
-    } catch (_) {
-      return;
-    }
-    list.textContent = '';
-    for (const collection of collections.slice(0, 12)) {
-      const row = node('button', 'space-nav__item space-nav__item--collection');
-      row.type = 'button';
-      const dot = node('span', 'navitem__count', String(collection.itemCount));
-      row.append(node('span', 'space-nav__name', collection.name), dot);
-      row.title = `${collection.itemCount} item${collection.itemCount === 1 ? '' : 's'}${collection.description ? ` — ${collection.description}` : ''}`;
-      row.addEventListener('click', () => openOverlay('collections', { collectionId: collection.id }));
-      list.append(row);
-    }
-    const add = node('button', 'space-nav__item space-nav__item--add');
-    add.type = 'button';
-    add.append(icon('plus', 12), node('span', 'space-nav__name', collections.length ? 'New collection' : 'Create a collection'));
-    add.addEventListener('click', () => openOverlay('collections', { create: true }));
     list.append(add);
   }
 
@@ -867,7 +834,14 @@
       if (prev) window.TabManager.activateSpace(prev.id);
     },
     'search.cross': () => openOverlay('search'),
-    'collections.open': () => openOverlay('collections'),
+    'collections.open': () => {
+      const state = window.Store && window.Store.state;
+      const items = [...document.querySelectorAll('#collectionList [data-collection]')];
+      const current = items.find((item) => item.dataset.collection === String(state && state.collectionId));
+      const target = current || items[0];
+      if (target) target.click();
+      else if (window.Library && window.Library.newCollection) window.Library.newCollection();
+    },
     'history.open': () => openOverlay('history'),
     'organize.open': () => openOverlay('organize'),
     'panel.assistant': () => openDrawer('assistant'),

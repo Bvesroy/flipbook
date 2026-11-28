@@ -1,0 +1,776 @@
+{
+  "schemaVersion": 1,
+  "k": 10,
+  "fixtures": {
+    "now": "2026-11-26T00:00:00Z",
+    "expansionSynonyms": {
+      "rocket": [
+        "rocket propulsion",
+        "combustion chemistry",
+        "nozzle",
+        "specific impulse"
+      ],
+      "thrust": [
+        "specific impulse",
+        "propellant grain",
+        "chamber pressure"
+      ],
+      "solid rocket": [
+        "rocket propulsion",
+        "internal ballistics"
+      ],
+      "empuje": [
+        "thrust",
+        "propulsion",
+        "rocket propulsion"
+      ],
+      "jaguar": [
+        "big cat",
+        "habitat",
+        "ecology"
+      ]
+    },
+    "typoCorrections": {
+      "rokcet": "rocket",
+      "motr": "motor",
+      "thurst": "thrust",
+      "combusiton": "combustion"
+    },
+    "graph": {
+      "nodes": [
+        {
+          "id": "srm-thrust-primer",
+          "kind": "paper",
+          "label": "Solid Rocket Motor Thrust Primer",
+          "evidence": "doc.title"
+        },
+        {
+          "id": "combustion-chamber-pressure",
+          "kind": "paper",
+          "label": "Combustion Chamber Pressure Dynamics",
+          "evidence": "doc.title"
+        },
+        {
+          "id": "nozzle-expansion-ratio",
+          "kind": "paper",
+          "label": "Converging-Diverging Nozzle Expansion Ratio",
+          "evidence": "doc.title"
+        },
+        {
+          "id": "propellant-grain-ballistics",
+          "kind": "paper",
+          "label": "Propellant Grain Internal Ballistics",
+          "evidence": "doc.title"
+        },
+        {
+          "id": "specific-impulse-measurement",
+          "kind": "paper",
+          "label": "Specific Impulse Measurement Methods",
+          "evidence": "doc.title"
+        },
+        {
+          "id": "ntrs-internal-ballistics",
+          "kind": "paper",
+          "label": "NTRS Internal Ballistics",
+          "evidence": "doc.title"
+        },
+        {
+          "id": "liquid-engine-overview",
+          "kind": "paper",
+          "label": "Liquid Propellant Engine Overview",
+          "evidence": "doc.title"
+        }
+      ],
+      "edges": [
+        {
+          "source": "srm-thrust-primer",
+          "target": "combustion-chamber-pressure",
+          "type": "cites",
+          "weight": 0.9,
+          "evidence": "raw.references[3]"
+        },
+        {
+          "source": "srm-thrust-primer",
+          "target": "nozzle-expansion-ratio",
+          "type": "cites",
+          "weight": 0.9,
+          "evidence": "raw.references[4]"
+        },
+        {
+          "source": "srm-thrust-primer",
+          "target": "propellant-grain-ballistics",
+          "type": "part_of",
+          "weight": 0.8,
+          "evidence": "keywords[1]"
+        },
+        {
+          "source": "combustion-chamber-pressure",
+          "target": "specific-impulse-measurement",
+          "type": "related",
+          "weight": 0.7,
+          "evidence": "shared subject: propulsion"
+        },
+        {
+          "source": "nozzle-expansion-ratio",
+          "target": "specific-impulse-measurement",
+          "type": "related",
+          "weight": 0.7,
+          "evidence": "shared subject: propulsion"
+        },
+        {
+          "source": "propellant-grain-ballistics",
+          "target": "ntrs-internal-ballistics",
+          "type": "derived_from",
+          "weight": 0.8,
+          "evidence": "raw.derivedFrom"
+        },
+        {
+          "source": "srm-thrust-primer",
+          "target": "liquid-engine-overview",
+          "type": "related",
+          "weight": 0.2,
+          "evidence": "shared subject: propulsion"
+        }
+      ]
+    }
+  },
+  "documents": [
+    {
+      "id": "srm-thrust-primer",
+      "source": "local-docs",
+      "kind": "book",
+      "title": "Solid Rocket Motor Thrust Primer",
+      "abstract": "Engineering overview of thrust generation, propellant grain, chamber pressure and nozzle expansion in solid rocket motors.",
+      "description": "Introductory engineering text covering solid rocket motor thrust and internal ballistics.",
+      "year": 2019,
+      "publishedAt": "2019-06-01T00:00:00Z",
+      "citationCount": 120,
+      "keywords": [
+        "rocket propulsion",
+        "thrust",
+        "solid motor"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Thrust is produced by chamber pressure acting on the nozzle throat and exit plane."
+      }
+    },
+    {
+      "id": "combustion-chamber-pressure",
+      "source": "nasa-ntrs",
+      "kind": "paper",
+      "title": "Combustion Chamber Pressure Dynamics",
+      "abstract": "Chamber pressure histories during propellant combustion and their effect on thrust in a solid rocket motor.",
+      "description": "Pressure-time curves for solid combustion.",
+      "year": 2021,
+      "publishedAt": "2021-06-01T00:00:00Z",
+      "citationCount": 240,
+      "keywords": [
+        "combustion chemistry",
+        "chamber pressure",
+        "propulsion"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Combustion chemistry controls the pressure exponent and burn rate."
+      }
+    },
+    {
+      "id": "nozzle-expansion-ratio",
+      "source": "arxiv",
+      "kind": "paper",
+      "title": "Converging-Diverging Nozzle Expansion Ratio",
+      "abstract": "Gas dynamics of nozzle expansion and conversion of chamber enthalpy into thrust for rocket propulsion.",
+      "description": "Nozzle geometry and expansion ratio design.",
+      "year": 2020,
+      "publishedAt": "2020-06-01T00:00:00Z",
+      "citationCount": 310,
+      "keywords": [
+        "nozzle",
+        "expansion ratio",
+        "gas dynamics"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "The nozzle converts high-pressure combustion gas into directed thrust."
+      }
+    },
+    {
+      "id": "specific-impulse-measurement",
+      "source": "nasa-ntrs",
+      "kind": "paper",
+      "title": "Specific Impulse Measurement Methods",
+      "abstract": "Experimental determination of specific impulse from thrust-time histories, comparing Isp across propellant formulations.",
+      "description": "Test stand methods for specific impulse.",
+      "year": 2018,
+      "publishedAt": "2018-06-01T00:00:00Z",
+      "citationCount": 1200,
+      "keywords": [
+        "specific impulse",
+        "Isp",
+        "propulsion"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Specific impulse is thrust divided by propellant mass flow rate."
+      }
+    },
+    {
+      "id": "specific-impulse-variance",
+      "source": "arxiv",
+      "kind": "paper",
+      "title": "Variability in Specific Impulse Measurements",
+      "abstract": "Uncertainty analysis of specific impulse measurements across small solid motor firings.",
+      "description": "Measurement error budget for Isp.",
+      "year": 2023,
+      "publishedAt": "2023-06-01T00:00:00Z",
+      "citationCount": 5,
+      "keywords": [
+        "specific impulse",
+        "uncertainty"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Scatter in specific impulse measurements is dominated by thrust calibration."
+      }
+    },
+    {
+      "id": "propellant-grain-ballistics",
+      "source": "arxiv",
+      "kind": "paper",
+      "title": "Propellant Grain Internal Ballistics",
+      "abstract": "Burn rate, burning surface evolution and chamber pressure coupling for solid propellant grains.",
+      "description": "Internal ballistics model of a propellant grain.",
+      "year": 2022,
+      "publishedAt": "2022-06-01T00:00:00Z",
+      "citationCount": 180,
+      "keywords": [
+        "internal ballistics",
+        "propellant grain",
+        "burn rate"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "The grain geometry determines burning area and therefore chamber pressure."
+      }
+    },
+    {
+      "id": "ntrs-internal-ballistics",
+      "source": "nasa-ntrs",
+      "kind": "paper",
+      "title": "Internal Ballistics of Solid Propellant Grains",
+      "abstract": "NASA technical report catalogued as NTRS, covering solid motor internal ballistics and static test data.",
+      "description": "NTRS technical report on internal ballistics.",
+      "year": 1968,
+      "publishedAt": "1968-06-01T00:00:00Z",
+      "citationCount": 90,
+      "keywords": [
+        "NTRS",
+        "internal ballistics",
+        "solid propellant"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "NTRS report: burning rate versus chamber pressure for composite propellant."
+      }
+    },
+    {
+      "id": "regen-cooled-engine",
+      "source": "nasa-ntrs",
+      "kind": "paper",
+      "title": "Thermal Management in High-Pressure Chambers",
+      "abstract": "Heat flux mitigation strategies for combustion chamber walls at high operating pressure.",
+      "description": "Cooling architecture study.",
+      "year": 2020,
+      "publishedAt": "2020-06-01T00:00:00Z",
+      "citationCount": 75,
+      "keywords": [
+        "thermal management",
+        "heat flux"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "A regenerative cooling jacket with milled coolant channels was instrumented; the jacket channel pressure drop defined the pump budget. Full-text snippet: regenerative cooling jacket channel geometry."
+      }
+    },
+    {
+      "id": "liquid-engine-overview",
+      "source": "wikipedia",
+      "kind": "webpage",
+      "title": "Liquid Propellant Engine Overview",
+      "abstract": "Overview of liquid rocket engines, pumps and injector design.",
+      "description": "Liquid engine survey.",
+      "year": 2017,
+      "publishedAt": "2017-06-01T00:00:00Z",
+      "citationCount": 40,
+      "keywords": [
+        "liquid engine",
+        "rocket"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Liquid engines use turbopumps rather than a solid grain."
+      }
+    },
+    {
+      "id": "rocket-bootstrap-tutorial",
+      "source": "github",
+      "kind": "code",
+      "title": "Rocket Bootstrap Tutorial",
+      "abstract": "Frontend bootstrap tutorial unrelated to aerospace propulsion.",
+      "description": "Web tutorial.",
+      "year": 2024,
+      "publishedAt": "2024-06-01T00:00:00Z",
+      "citationCount": 2,
+      "keywords": [
+        "rocket",
+        "javascript"
+      ],
+      "subjects": [
+        "web"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Install the rocket UI kit with npm."
+      }
+    },
+    {
+      "id": "flame-front-kinetics",
+      "source": "crossref",
+      "kind": "paper",
+      "title": "Flame Front Propagation and Reaction Kinetics",
+      "abstract": "Oxidation kinetics and flame front structure in high-pressure combustion, with propellant applications.",
+      "description": "Combustion chemistry study.",
+      "year": 2021,
+      "publishedAt": "2021-06-01T00:00:00Z",
+      "citationCount": 410,
+      "keywords": [
+        "combustion chemistry",
+        "flame front",
+        "reaction kinetics"
+      ],
+      "subjects": [
+        "chemistry"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Reaction kinetics determine the flame front thickness."
+      }
+    },
+    {
+      "id": "oxidation-pathways",
+      "source": "springer",
+      "kind": "paper",
+      "title": "Oxidation Pathways in Energetic Materials",
+      "abstract": "Oxidation mechanisms and activation energy for condensed energetic materials under combustion.",
+      "description": "Oxidation pathway review.",
+      "year": 2019,
+      "publishedAt": "2019-06-01T00:00:00Z",
+      "citationCount": 160,
+      "keywords": [
+        "oxidation",
+        "activation energy",
+        "combustion"
+      ],
+      "subjects": [
+        "chemistry"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Oxidation pathways are mapped with differential scanning calorimetry."
+      }
+    },
+    {
+      "id": "battery-electrode-potentials",
+      "source": "crossref",
+      "kind": "paper",
+      "title": "Battery Electrode Potential Standards",
+      "abstract": "Reference electrode potential tables and redox reaction conventions for battery research.",
+      "description": "Electrochemistry reference.",
+      "year": 2020,
+      "publishedAt": "2020-06-01T00:00:00Z",
+      "citationCount": 520,
+      "keywords": [
+        "electrochemistry",
+        "battery",
+        "electrode potential",
+        "redox reaction"
+      ],
+      "subjects": [
+        "chemistry"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Electrode potential is reported against a standard hydrogen electrode."
+      }
+    },
+    {
+      "id": "redox-flow-battery",
+      "source": "core",
+      "kind": "paper",
+      "title": "Redox Flow Battery Energy Storage",
+      "abstract": "Redox reaction engineering for grid-scale battery storage using vanadium electrolytes.",
+      "description": "Flow battery design.",
+      "year": 2023,
+      "publishedAt": "2023-06-01T00:00:00Z",
+      "citationCount": 85,
+      "keywords": [
+        "battery",
+        "redox reaction",
+        "energy storage"
+      ],
+      "subjects": [
+        "chemistry"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "The redox reaction occurs at the electrode surface in each half cell."
+      }
+    },
+    {
+      "id": "propulsion-solida-empuje",
+      "source": "local-docs",
+      "kind": "book",
+      "title": "Cohetes sólidos: empuje y gases de combustión",
+      "abstract": "Análisis del empuje generado por cohetes sólidos y la combustión del propulsante.",
+      "description": "Tratado en español sobre empuje y propulsión sólida.",
+      "year": 2016,
+      "publishedAt": "2016-06-01T00:00:00Z",
+      "citationCount": 30,
+      "keywords": [
+        "empuje",
+        "cohetes sólidos",
+        "combustión"
+      ],
+      "subjects": [
+        "propulsión"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "El empuje depende de la presión en la cámara de combustión."
+      }
+    },
+    {
+      "id": "jaguar-ecology",
+      "source": "doaj",
+      "kind": "paper",
+      "title": "Jaguar Habitat and Big Cat Ecology",
+      "abstract": "Field study of jaguar habitat use, prey selection and big cat conservation in tropical forest.",
+      "description": "Ecology of the jaguar.",
+      "year": 2022,
+      "publishedAt": "2022-06-01T00:00:00Z",
+      "citationCount": 210,
+      "keywords": [
+        "jaguar",
+        "big cat",
+        "habitat",
+        "ecology"
+      ],
+      "subjects": [
+        "biology"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Jaguar habitat corridors were mapped across the reserve."
+      }
+    },
+    {
+      "id": "jaguar-xf-manual",
+      "source": "local-docs",
+      "kind": "book",
+      "title": "Jaguar XF Owner's Manual: Engine Specifications",
+      "abstract": "Owner manual for the Jaguar XF motorcar, including engine and drivetrain specifications.",
+      "description": "Motorcar manual sharing the jaguar surface form.",
+      "year": 2015,
+      "publishedAt": "2015-06-01T00:00:00Z",
+      "citationCount": 1,
+      "keywords": [
+        "jaguar",
+        "motorcar",
+        "manual"
+      ],
+      "subjects": [
+        "automotive"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Jaguar XF engine specifications and fluid capacities."
+      }
+    },
+    {
+      "id": "turbomachinery-pumps",
+      "source": "arxiv",
+      "kind": "paper",
+      "title": "Turbomachinery Feed Pumps for Liquid Engines",
+      "abstract": "Pump staging and cavitation margins for liquid rocket propulsion feed systems.",
+      "description": "Turbomachinery design.",
+      "year": 2021,
+      "publishedAt": "2021-06-01T00:00:00Z",
+      "citationCount": 95,
+      "keywords": [
+        "turbomachinery",
+        "rocket propulsion",
+        "pumps"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Turbomachinery feed pumps set the chamber pressure ceiling."
+      }
+    },
+    {
+      "id": "hypersonic-aerodynamics",
+      "source": "nasa-ntrs",
+      "kind": "paper",
+      "title": "Hypersonic Aerodynamics of Reentry Vehicles",
+      "abstract": "Shock-layer heating and hypersonic aerodynamics for atmospheric reentry.",
+      "description": "Reentry aerodynamics.",
+      "year": 2017,
+      "publishedAt": "2017-06-01T00:00:00Z",
+      "citationCount": 140,
+      "keywords": [
+        "hypersonic aerodynamics",
+        "reentry"
+      ],
+      "subjects": [
+        "propulsion"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Hypersonic aerodynamics dominates the heat shield design."
+      }
+    },
+    {
+      "id": "quantum-lattice-gauge",
+      "source": "arxiv",
+      "kind": "paper",
+      "title": "Lattice Gauge Theory and Quantum Chromodynamics",
+      "abstract": "Numerical lattice gauge calculations in quantum chromodynamics.",
+      "description": "Computational physics.",
+      "year": 2020,
+      "publishedAt": "2020-06-01T00:00:00Z",
+      "citationCount": 260,
+      "keywords": [
+        "lattice gauge",
+        "quantum chromodynamics"
+      ],
+      "subjects": [
+        "physics"
+      ],
+      "entities": [],
+      "raw": {
+        "text": "Lattice gauge simulations of quantum chromodynamics on a finite grid."
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "exact-title-01",
+      "category": "exact-title",
+      "query": "Solid Rocket Motor Thrust",
+      "ranker": "bm25",
+      "expectedIds": [
+        "srm-thrust-primer"
+      ],
+      "excludedIds": [],
+      "rationale": "Exact title phrase must place the matching book at rank 1; lexical BM25 over title/abstract/full text is the ground truth for exact queries.",
+      "k": 1
+    },
+    {
+      "id": "semantic-concept-02",
+      "category": "semantic-concept",
+      "query": "How do solid rocket motors generate thrust?",
+      "ranker": "hybrid",
+      "expectedIds": [
+        "combustion-chamber-pressure",
+        "nozzle-expansion-ratio",
+        "specific-impulse-measurement",
+        "propellant-grain-ballistics"
+      ],
+      "excludedIds": [],
+      "rationale": "The expected documents' titles do not contain the query phrase; concept expansion plus the local-hash semantic signal must recover chamber pressure, nozzle, specific impulse and grain ballistics documents.",
+      "k": 6
+    },
+    {
+      "id": "acronym-03",
+      "category": "acronym",
+      "query": "NTRS internal ballistics",
+      "ranker": "bm25",
+      "expectedIds": [
+        "ntrs-internal-ballistics"
+      ],
+      "excludedIds": [],
+      "rationale": "The acronym appears only in keywords and raw text, not in the title; metadata indexing must surface it.",
+      "k": 1
+    },
+    {
+      "id": "typo-04",
+      "category": "typo",
+      "query": "solid rokcet motr thurst",
+      "ranker": "hybrid",
+      "expectedIds": [
+        "srm-thrust-primer"
+      ],
+      "excludedIds": [],
+      "rationale": "Three misspelled tokens; the fixture's deterministic correction map supplies canonical terms before the real ranker runs, testing typo tolerance end-to-end.",
+      "k": 1
+    },
+    {
+      "id": "partial-05",
+      "category": "partial",
+      "query": "ballistics of propellant grain",
+      "ranker": "bm25",
+      "expectedIds": [
+        "propellant-grain-ballistics",
+        "ntrs-internal-ballistics"
+      ],
+      "excludedIds": [],
+      "rationale": "Partial phrase spans two titles ('Propellant Grain' and 'Internal Ballistics'); token-level retrieval must recover both documents.",
+      "k": 2
+    },
+    {
+      "id": "multilingual-06",
+      "category": "multilingual",
+      "query": "cohetes sólidos empuje",
+      "ranker": "bm25",
+      "expectedIds": [
+        "propulsion-solida-empuje"
+      ],
+      "excludedIds": [],
+      "rationale": "Spanish query against a Spanish document; Unicode NFKC tokenization must preserve accented terms and rank it first.",
+      "k": 1
+    },
+    {
+      "id": "full-text-snippet-07",
+      "category": "full-text-snippet",
+      "query": "regenerative cooling jacket channel",
+      "ranker": "hybrid",
+      "expectedIds": [
+        "regen-cooled-engine"
+      ],
+      "excludedIds": [],
+      "rationale": "The phrase exists only inside raw.text, never in title or abstract; the fullTextRelevance factor must surface the document via PDF-style snippet search.",
+      "k": 1
+    },
+    {
+      "id": "cross-disciplinary-08",
+      "category": "cross-disciplinary",
+      "query": "combustion chemistry flame front kinetics",
+      "ranker": "rrf",
+      "expectedIds": [
+        "flame-front-kinetics",
+        "oxidation-pathways",
+        "propellant-grain-ballistics"
+      ],
+      "excludedIds": [],
+      "rationale": "A chemistry query must fuse results across chemistry and propulsion sources; RRF over lexical plus semantic lists tests cross-source fusion, not a single corpus's vocabulary.",
+      "k": 5
+    },
+    {
+      "id": "multi-source-09",
+      "category": "multi-source",
+      "query": "battery electrode potential redox reaction",
+      "ranker": "rrf",
+      "expectedIds": [
+        "battery-electrode-potentials",
+        "redox-flow-battery"
+      ],
+      "excludedIds": [],
+      "rationale": "Two different connectors (crossref and core) describe the same electrochemistry concept; multi-source fusion must keep both in the top results.",
+      "k": 3
+    },
+    {
+      "id": "graph-expansion-10",
+      "category": "graph-expansion",
+      "query": "solid rocket motor",
+      "ranker": "rrf",
+      "expectedIds": [
+        "srm-thrust-primer",
+        "combustion-chamber-pressure",
+        "nozzle-expansion-ratio",
+        "propellant-grain-ballistics",
+        "specific-impulse-measurement"
+      ],
+      "excludedIds": [],
+      "graphSeeds": [
+        "srm-thrust-primer"
+      ],
+      "rationale": "Starting from one seed, evidence-backed graph expansion must promote its cited/related neighbors into the top 10; the real neighborhoodScores module supplies the graph signal.",
+      "k": 8
+    },
+    {
+      "id": "citation-11",
+      "category": "citation",
+      "query": "specific impulse measurement",
+      "ranker": "hybrid",
+      "expectedIds": [
+        "specific-impulse-measurement"
+      ],
+      "excludedIds": [],
+      "rationale": "Two near-titled documents compete; the log-scaled, capped citation factor must rank the 1200-citation measurement paper above the 5-citation variance note.",
+      "k": 1
+    },
+    {
+      "id": "negative-decoy-12",
+      "category": "negative",
+      "query": "jaguar big cat habitat",
+      "ranker": "hybrid",
+      "expectedIds": [
+        "jaguar-ecology"
+      ],
+      "excludedIds": [
+        "jaguar-xf-manual"
+      ],
+      "rationale": "Negative judgement: a motorcar manual shares the surface form 'Jaguar' but must not enter the top 10 for a big-cat ecology query.",
+      "k": 1
+    },
+    {
+      "id": "no-match-13",
+      "category": "negative",
+      "query": "xyzzqv qwertzv nonindexed token",
+      "ranker": "hybrid",
+      "expectedIds": [],
+      "excludedIds": [
+        "srm-thrust-primer",
+        "jaguar-ecology",
+        "quantum-lattice-gauge"
+      ],
+      "docIds": [
+        "srm-thrust-primer",
+        "jaguar-ecology",
+        "quantum-lattice-gauge"
+      ],
+      "rationale": "No document has lexical or semantic evidence for this query; the ranker's zero-evidence cutoff must return an empty result set, so no excluded document appears in top 10.",
+      "k": 1
+    }
+  ]
+}

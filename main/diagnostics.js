@@ -101,6 +101,22 @@ function createDiagnostics(options = {}) {
   const providers = options.providers || {};
   const cacheDirs = (options.cacheDirs || []).filter(Boolean);
   const dirCache = new Map();
+  const setting = typeof options.settings === 'function' ? options.settings : () => undefined;
+
+  /**
+   * The sampling policy the settings page offers, read on every sample rather
+   * than cached, so moving a control changes the next measurement instead of
+   * the next launch.
+   */
+  function policy() {
+    const interval = Number(setting('diagnostics.sampling.intervalSec'));
+    const cpuWindow = Number(setting('diagnostics.sampling.cpuWindowSec'));
+    return {
+      intervalSec: Number.isFinite(interval) && interval >= 1 && interval <= 60 ? Math.round(interval) : 5,
+      cpuWindowSec: Number.isFinite(cpuWindow) && cpuWindow >= 1 && cpuWindow <= 30 ? Math.round(cpuWindow) : 5,
+      deepScan: setting('diagnostics.storage.deepScan') === true
+    };
+  }
 
   async function cachedDir(dir, { deepScan }) {
     const key = dir;
@@ -187,8 +203,13 @@ function createDiagnostics(options = {}) {
     return { available: sections.length > 0, sections };
   }
 
-  async function sample({ deepScan = false, cpuWindowMs = 500, includeStorage = true } = {}) {
+  async function sample({ deepScan = null, cpuWindowMs = null, includeStorage = true } = {}) {
     const started = nowMs();
+    // An explicit option wins (a caller may need one heavy scan); otherwise the
+    // measurement follows the settings page.
+    const policyNow = policy();
+    if (deepScan === null) deepScan = policyNow.deepScan;
+    if (cpuWindowMs === null) cpuWindowMs = policyNow.cpuWindowSec * 1000;
     const memory = process.memoryUsage();
     const out = {
       measuredAt: new Date(now()).toISOString(),
@@ -215,6 +236,7 @@ function createDiagnostics(options = {}) {
         freeMemory: os.freemem(),
         cpus: (os.cpus() || []).length
       },
+      sampling: { ...policyNow, cpuWindowMs: Math.max(120, Math.min(1500, cpuWindowMs)) },
       cpu: await cpu(cpuWindowMs),
       storage: includeStorage ? await storage({ deepScan }) : { available: false, reason: 'Storage was not measured in this sample.' },
       subsystems: background(),
@@ -251,7 +273,48 @@ function createDiagnostics(options = {}) {
     dirCache.clear();
   }
 
-  return { sample, invalidate, measureDir: (dir) => measureDir(dir) };
+  return { sample, policy, invalidate, measureDir: (dir) => measureDir(dir) };
 }
 
-module.exports = { createDiagnostics, measureDir };
+/* ---------------------------------------------------------------------------
+   Report redaction: the `privacy.redact.reports` setting, made real.
+
+   A diagnostic report is the document a person sends to somebody else, so it is
+   the one place where a home directory, a library path or an account name must
+   not survive. Redaction keeps the shape and the numbers and replaces the
+   identifying parts: a path keeps its last component so support can still tell
+   a cache from a database, and keys whose value can identify a person go
+   entirely.
+   ------------------------------------------------------------------------ */
+
+const PATH_LIKE = /^(?:[A-Za-z]:[\\/]|\/|~\/)/;
+const IDENTIFYING_KEY = /(token|secret|passphrase|api[_-]?key|authorization|cookie|email|account|username|mailbox)/i;
+const REDACTED = '[redacted]';
+
+function redactString(value) {
+  if (!PATH_LIKE.test(value)) return value;
+  const parts = value.split(/[\\/]/).filter(Boolean);
+  const base = parts[parts.length - 1];
+  return base ? `[path]/${base}` : '[path]';
+}
+
+function redactReport(value, { depth = 0, seen = new WeakSet() } = {}) {
+  if (value == null || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'string') return redactString(value);
+  if (depth > 12) return REDACTED;
+  if (typeof value !== 'object') return value;
+  if (seen.has(value)) return REDACTED;
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((entry) => redactReport(entry, { depth: depth + 1, seen }));
+  const out = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (IDENTIFYING_KEY.test(key) && typeof entry === 'string') {
+      out[key] = REDACTED;
+      continue;
+    }
+    out[key] = redactReport(entry, { depth: depth + 1, seen });
+  }
+  return out;
+}
+
+module.exports = { createDiagnostics, measureDir, redactReport };

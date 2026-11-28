@@ -25,6 +25,13 @@
   function createPanelHost({ store, transferUi, historyUi, diagnostics, toast = () => {} } = {}) {
     const fb = typeof window !== 'undefined' ? window.flipbook : null;
 
+    /** Release-note text comes from a file on disk, but it is still text. */
+    const escapeHtml = (value) => String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
     // ----------------------------------------------------------- Category 8: AI
     function renderAiPanel(container) {
       container.innerHTML = `
@@ -360,8 +367,49 @@
           <div class="set-about-credits">
             Crafted with St.PageFlip, PDF.js, PDF-Lib, SQLite, and macOS design craft.
           </div>
+
+          <div class="set-about-changelog" id="setAboutChangelog">
+            <div class="set-about-changelog__title">Release notes</div>
+            <div class="set-about-changelog__body" id="setAboutChangelogBody">
+              <div class="set-about-changelog__note">Loading…</div>
+            </div>
+          </div>
         </div>
       `;
+
+      // Release notes, at the depth `about.changelog.window` asks for: headlines,
+      // or the full notes. The main process trims the document, so the renderer
+      // never receives more than the setting allows.
+      const body = container.querySelector('#setAboutChangelogBody');
+      const fb = window.flipbook;
+      if (!body) return;
+      if (!fb || typeof fb.changelog !== 'function') {
+        body.innerHTML = '<div class="set-about-changelog__note">No release notes in this build.</div>';
+        return;
+      }
+      fb.changelog().then((res) => {
+        if (!res || !res.ok || !Array.isArray(res.sections) || !res.sections.length) {
+          body.innerHTML = `<div class="set-about-changelog__note">${(res && res.message) || 'No release notes in this build.'}</div>`;
+          return;
+        }
+        const releases = res.sections.filter((section) => section.hasEntries);
+        const shown = res.window === 'full' ? releases : releases.slice(0, 1);
+        body.innerHTML = shown.map((section) => `
+          <div class="set-about-release">
+            <div class="set-about-release__head">
+              <span class="set-about-release__version">${escapeHtml(section.title)}</span>
+              ${section.groups && section.groups.length ? `<span class="set-about-release__groups">${escapeHtml([...new Set(section.groups)].join(' · '))}</span>` : ''}
+            </div>
+            <ul class="set-about-release__lines">
+              ${section.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}
+            </ul>
+          </div>
+        `).join('') + ((res.hidden || 0) > 0
+          ? `<div class="set-about-changelog__note">${res.hidden} older release${res.hidden === 1 ? '' : 's'} hidden — set <strong>Changelog detail</strong> to Full notes to read the rest.</div>`
+          : '');
+      }).catch((err) => {
+        body.innerHTML = `<div class="set-about-changelog__note">${escapeHtml(err.message)}</div>`;
+      });
     }
 
     return {

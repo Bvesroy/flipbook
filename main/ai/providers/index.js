@@ -16,6 +16,7 @@ const { AIProviderError } = require('./base');
 const { createOpenAIProvider } = require('./openai');
 const { createOllamaProvider } = require('./ollama');
 const { createOpencodeProvider } = require('./opencode');
+const { createGeminiProvider } = require('./gemini');
 const { providerDescriptor, localOf, embeddingProviderId } = require('../config');
 
 function createProviderManager({
@@ -72,6 +73,16 @@ function createProviderManager({
         embedModel: config.embedModel,
         fetchImpl
       });
+    } else if (config.kind === 'gemini') {
+      provider = createGeminiProvider({
+        id,
+        label: config.label,
+        baseUrl: config.baseUrl,
+        model: config.model,
+        embedModel: config.embedModel,
+        apiKey,
+        fetchImpl
+      });
     } else if (config.kind === 'opencode') {
       provider = createOpencodeProvider({
         id,
@@ -117,7 +128,7 @@ function createProviderManager({
     const id = embeddingProviderId(settings);
     if (!id) return null;
     const p = settings.providers[id];
-    if (!p || !p.enabled || !EMBEDDING_KINDS.includes(p.kind)) return null;
+    if (!p || !p.enabled || !(EMBEDDING_KINDS.includes(p.kind) || p.kind === 'gemini')) return null;
     try {
       const provider = await resolve(id);
       return { id, provider, model: p.embedModel || null };

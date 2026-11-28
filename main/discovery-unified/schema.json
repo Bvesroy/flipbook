@@ -1,0 +1,585 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flipbook.local/schemas/discovery-unified.json",
+  "title": "Flipbook Discovery Engine — unified payload schemas",
+  "description": "Canonical JSON Schema Draft 2020-12 bundle for the Flipbook Discovery Engine interface lock. Every named payload type lives under $defs; reference them as https://flipbook.local/schemas/discovery-unified.json#/$defs/<Name> or, within this document, #/$defs/<Name>. Field names, types and enumerations mirror contracts/INTERFACE.md. Unknown source-specific metadata is preserved (additionalProperties: true) and raw is deliberately unconstrained.",
+  "$comment": "Scope: serializable payloads only. Connector search/health/normalize are JS functions and must be checked at runtime with typeof; see schemas/README.md. Partial user input must be normalized to SearchQuery before validation. Backward-compatible changes may add optional properties; changing required fields or enums is a breaking interface change.",
+  "$defs": {
+    "DocumentKind": {
+      "title": "DocumentKind",
+      "description": "Canonical document kinds (INTERFACE.md section 1).",
+      "type": "string",
+      "enum": ["book", "paper", "article", "dataset", "code", "webpage", "document", "audio", "image"]
+    },
+    "SourceCategory": {
+      "title": "SourceCategory",
+      "description": "Connector category (INTERFACE.md sections 1-2).",
+      "type": "string",
+      "enum": ["scientific", "books", "general", "additional"]
+    },
+    "Availability": {
+      "title": "Availability",
+      "description": "Honest access level. Download is legal only for open_access (or with an authorized credential); see INTERFACE.md section 9.",
+      "type": "string",
+      "enum": ["open_access", "preview", "licensed", "restricted", "unknown"]
+    },
+    "IsoDateTime": {
+      "title": "IsoDateTime",
+      "description": "ISO 8601 date-time with an explicit timezone offset.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+      "examples": ["2026-11-25T12:00:00Z"]
+    },
+    "Url": {
+      "title": "Url",
+      "description": "Absolute canonical URL. Validators should enable format assertion for 'uri'.",
+      "type": "string",
+      "format": "uri",
+      "minLength": 1
+    },
+    "NullableUrl": {
+      "oneOf": [{ "$ref": "#/$defs/Url" }, { "type": "null" }]
+    },
+    "NullableString": {
+      "oneOf": [{ "type": "string" }, { "type": "null" }]
+    },
+    "NonNegativeIntegerOrNull": {
+      "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }]
+    },
+    "UnitInterval": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "Evidence": {
+      "title": "Evidence",
+      "description": "A citation of the metadata/text that backs a graph node or edge. Never fabricate evidence.",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+        {
+          "type": "object",
+          "required": ["field"],
+          "properties": {
+            "field": { "type": "string", "minLength": 1 },
+            "documentId": { "type": "string", "minLength": 1 },
+            "detail": { "type": "string" }
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "Author": {
+      "title": "Author",
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "orcid": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]$",
+          "description": "Optional ORCiD; validated structurally when present."
+        },
+        "affiliation": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "Entity": {
+      "title": "Entity",
+      "type": "object",
+      "required": ["type", "name"],
+      "properties": {
+        "type": { "type": "string", "enum": ["topic", "author", "institution", "technology", "discipline"] },
+        "name": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    },
+    "Relation": {
+      "title": "Relation",
+      "type": "object",
+      "required": ["type", "targetId", "evidence"],
+      "properties": {
+        "type": { "type": "string", "enum": ["cites", "extends", "related", "same_as", "part_of"] },
+        "targetId": { "type": "string", "minLength": 1 },
+        "evidence": { "$ref": "#/$defs/Evidence" }
+      },
+      "additionalProperties": true
+    },
+    "Provenance": {
+      "title": "Provenance",
+      "type": "object",
+      "required": ["connector", "query", "endpoint", "fetchedAt"],
+      "properties": {
+        "connector": { "type": "string", "minLength": 1 },
+        "query": {
+          "description": "Search text, or a normalized query object preserved for replay.",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "object", "additionalProperties": true }
+          ]
+        },
+        "endpoint": { "$ref": "#/$defs/Url" },
+        "fetchedAt": { "$ref": "#/$defs/IsoDateTime" },
+        "licenseNote": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "Explanation": {
+      "title": "RankingExplanation",
+      "description": "One contributing factor of the configured ranking formula (INTERFACE.md section 5).",
+      "type": "object",
+      "required": ["factor", "weight", "detail"],
+      "properties": {
+        "factor": { "type": "string", "minLength": 1 },
+        "weight": { "$ref": "#/$defs/UnitInterval" },
+        "detail": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "UnifiedDocument": {
+      "title": "UnifiedDocument",
+      "description": "Canonical connector output (INTERFACE.md section 1). `raw` is the untouched source payload; all other unknown properties are preserved. `score` and `explanations` are filled by ranking; validate pre-ranking output with this type and post-ranking output with RankedDocument.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "fingerprint", "kind", "title", "subtitle", "authors", "year", "publishedAt", "abstract", "description", "source", "sourceName", "sourceUrl", "sourceCategory", "doi", "isbn", "identifiers", "url", "license", "rights", "availability", "openAccess", "fileFormats", "previewUrl", "downloadUrl", "thumbnailUrl", "keywords", "subjects", "language", "citationCount", "referencedByCount", "references", "entities", "relations", "retrievedAt", "raw", "provenance"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Connector-scoped stable id, e.g. arxiv:2401.01234." },
+        "fingerprint": { "type": "string", "pattern": "^\\S+$", "description": "Dedupe key derived from DOI/ISBN/title+year+first author; canonical form is sha256:<hex>." },
+        "kind": { "$ref": "#/$defs/DocumentKind" },
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "$ref": "#/$defs/NullableString" },
+        "authors": { "type": "array", "items": { "$ref": "#/$defs/Author" } },
+        "year": { "$ref": "#/$defs/NonNegativeIntegerOrNull" },
+        "publishedAt": { "oneOf": [{ "$ref": "#/$defs/IsoDateTime" }, { "type": "null" }] },
+        "abstract": { "type": "string" },
+        "description": { "type": "string" },
+        "source": { "type": "string", "minLength": 1, "description": "Connector id." },
+        "sourceName": { "type": "string", "minLength": 1 },
+        "sourceUrl": { "$ref": "#/$defs/Url" },
+        "sourceCategory": { "$ref": "#/$defs/SourceCategory" },
+        "doi": { "$ref": "#/$defs/NullableString" },
+        "isbn": { "$ref": "#/$defs/NullableString" },
+        "identifiers": {
+          "type": "object",
+          "description": "Source identifiers. Open on purpose: add keys such as openlibraryId without a schema change.",
+          "additionalProperties": true,
+          "properties": {
+            "arxivId": { "type": "string" },
+            "pmcid": { "type": "string" },
+            "openalexId": { "type": "string" },
+            "wikidataId": { "type": "string" },
+            "gutenbergId": { "type": "string" }
+          }
+        },
+        "url": { "$ref": "#/$defs/NullableUrl" },
+        "license": { "$ref": "#/$defs/NullableString" },
+        "rights": { "$ref": "#/$defs/NullableString" },
+        "availability": { "$ref": "#/$defs/Availability" },
+        "openAccess": { "type": "boolean" },
+        "fileFormats": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "previewUrl": { "$ref": "#/$defs/NullableUrl" },
+        "downloadUrl": { "$ref": "#/$defs/NullableUrl" },
+        "thumbnailUrl": { "$ref": "#/$defs/NullableUrl" },
+        "keywords": { "type": "array", "items": { "type": "string" } },
+        "subjects": { "type": "array", "items": { "type": "string" } },
+        "language": { "$ref": "#/$defs/NullableString" },
+        "citationCount": { "$ref": "#/$defs/NonNegativeIntegerOrNull" },
+        "referencedByCount": { "$ref": "#/$defs/NonNegativeIntegerOrNull" },
+        "references": { "type": "array", "items": { "type": "string" } },
+        "entities": { "type": "array", "items": { "$ref": "#/$defs/Entity" } },
+        "relations": { "type": "array", "items": { "$ref": "#/$defs/Relation" } },
+        "retrievedAt": { "$ref": "#/$defs/IsoDateTime" },
+        "raw": {
+          "type": "object",
+          "description": "Untouched source payload. Deliberately open: no property is constrained or dropped.",
+          "additionalProperties": true
+        },
+        "provenance": { "$ref": "#/$defs/Provenance" },
+        "score": {
+          "description": "Ranking output, normalized 0..1; null before ranking.",
+          "oneOf": [{ "$ref": "#/$defs/UnitInterval" }, { "type": "null" }]
+        },
+        "explanations": { "type": "array", "items": { "$ref": "#/$defs/Explanation" } }
+      },
+      "examples": [
+        {
+          "id": "arxiv:2401.01234",
+          "fingerprint": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "kind": "paper",
+          "title": "Discovery at scale",
+          "subtitle": null,
+          "authors": [{ "name": "Ada Lovelace", "orcid": "0000-0002-1825-0097", "affiliation": "Analytical Engines" }],
+          "year": 2024,
+          "publishedAt": "2024-01-15T00:00:00Z",
+          "abstract": "An abstract.",
+          "description": "A description.",
+          "source": "arxiv",
+          "sourceName": "arXiv",
+          "sourceUrl": "https://arxiv.org/abs/2401.01234",
+          "sourceCategory": "scientific",
+          "doi": null,
+          "isbn": null,
+          "identifiers": { "arxivId": "2401.01234" },
+          "url": "https://arxiv.org/abs/2401.01234",
+          "license": "CC BY 4.0",
+          "rights": "Author retains rights",
+          "availability": "open_access",
+          "openAccess": true,
+          "fileFormats": ["pdf"],
+          "previewUrl": "https://arxiv.org/pdf/2401.01234",
+          "downloadUrl": "https://arxiv.org/pdf/2401.01234",
+          "thumbnailUrl": null,
+          "keywords": ["discovery"],
+          "subjects": ["Computer Science"],
+          "language": "en",
+          "citationCount": 3,
+          "referencedByCount": 1,
+          "references": ["10.1000/example"],
+          "entities": [{ "type": "topic", "name": "search", "id": "wikidata:Q123" }],
+          "relations": [{ "type": "cites", "targetId": "doi:10.1000/example", "evidence": "raw.citations[0]" }],
+          "retrievedAt": "2026-11-25T12:00:00Z",
+          "raw": { "arxivId": "2401.01234", "authors_raw": ["Ada Lovelace"] },
+          "provenance": { "connector": "arxiv", "query": "discovery", "endpoint": "https://export.arxiv.org/api/query", "fetchedAt": "2026-11-25T12:00:00Z", "licenseNote": "arXiv license applies" },
+          "score": 0.87,
+          "explanations": [{ "factor": "queryRelevance", "weight": 0.4, "detail": "title match" }]
+        }
+      ]
+    },
+    "RankedDocument": {
+      "title": "RankedDocument",
+      "description": "A UnifiedDocument after the ranking stage: score and explanations are mandatory and wC <= 0.10 is enforced by the ranker, not by this payload schema.",
+      "allOf": [
+        { "$ref": "#/$defs/UnifiedDocument" },
+        {
+          "required": ["score", "explanations"],
+          "properties": {
+            "score": { "$ref": "#/$defs/UnitInterval" },
+            "explanations": { "type": "array", "items": { "$ref": "#/$defs/Explanation" }, "minItems": 1 }
+          }
+        }
+      ],
+      "examples": [
+        {
+          "id": "openlibrary:OL123M",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "kind": "book",
+          "title": "A Book",
+          "subtitle": null,
+          "authors": [{ "name": "Grace Hopper" }],
+          "year": 1962,
+          "publishedAt": null,
+          "abstract": "",
+          "description": "",
+          "source": "openlibrary",
+          "sourceName": "Open Library",
+          "sourceUrl": "https://openlibrary.org/works/OL123M",
+          "sourceCategory": "books",
+          "doi": null,
+          "isbn": null,
+          "identifiers": { "gutenbergId": "12345" },
+          "url": "https://openlibrary.org/works/OL123M",
+          "license": null,
+          "rights": null,
+          "availability": "unknown",
+          "openAccess": false,
+          "fileFormats": [],
+          "previewUrl": null,
+          "downloadUrl": null,
+          "thumbnailUrl": null,
+          "keywords": [],
+          "subjects": [],
+          "language": "en",
+          "citationCount": null,
+          "referencedByCount": null,
+          "references": [],
+          "entities": [],
+          "relations": [],
+          "retrievedAt": "2026-11-25T12:00:00Z",
+          "raw": { "key": "/works/OL123M" },
+          "provenance": { "connector": "openlibrary", "query": "hopper", "endpoint": "https://openlibrary.org/search.json", "fetchedAt": "2026-11-25T12:00:00Z" },
+          "score": 0.5,
+          "explanations": [{ "factor": "kindMatch", "weight": 0.1, "detail": "requested kind book" }]
+        }
+      ]
+    },
+    "ConnectorDescriptor": {
+      "title": "ConnectorDescriptor",
+      "description": "Serializable connector metadata (INTERFACE.md section 2). The required JS methods search(query, ctx), health(ctx) and normalize(payload) cannot be expressed in JSON Schema and MUST be checked at runtime with typeof before registration.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "name", "category", "capabilities", "requiresAuth", "authEnv", "rateLimit", "timeoutMs", "enabledByDefault", "availabilityNote"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Stable connector id; becomes UnifiedDocument.source." },
+        "name": { "type": "string", "minLength": 1 },
+        "category": { "$ref": "#/$defs/SourceCategory" },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["search", "metadata", "preview", "pdf", "fulltext"] },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "requiresAuth": { "type": "boolean" },
+        "authEnv": { "$ref": "#/$defs/NullableString" },
+        "rateLimit": {
+          "type": "object",
+          "required": ["requests", "perMs"],
+          "properties": {
+            "requests": { "type": "integer", "minimum": 1 },
+            "perMs": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": true
+        },
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "enabledByDefault": { "type": "boolean" },
+        "availabilityNote": { "type": "string", "minLength": 1, "description": "Honest note about source limits and terms of service." }
+      },
+      "examples": [
+        {
+          "id": "arxiv",
+          "name": "arXiv",
+          "category": "scientific",
+          "capabilities": ["search", "metadata", "preview", "pdf", "fulltext"],
+          "requiresAuth": false,
+          "authEnv": null,
+          "rateLimit": { "requests": 1, "perMs": 1000 },
+          "timeoutMs": 8000,
+          "enabledByDefault": true,
+          "availabilityNote": "Public API; respect the arXiv API terms of use."
+        }
+      ]
+    },
+    "SearchQuery": {
+      "title": "SearchQuery",
+      "description": "Canonical normalized query model (INTERFACE.md section 4). Raw user input must be normalized to this full shape before validation; defaults are supplied by the query layer.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["text", "expanded", "intent", "operators", "filters", "scope", "sources", "sort", "advanced"],
+      "properties": {
+        "text": { "type": "string" },
+        "expanded": { "type": "array", "items": { "type": "string" } },
+        "intent": { "type": "string", "enum": ["keyword", "semantic", "question", "entity"] },
+        "operators": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "exact": { "type": "array", "items": { "type": "string" } },
+            "exclude": { "type": "array", "items": { "type": "string" } },
+            "site": { "type": "array", "items": { "type": "string" } },
+            "author": { "type": "string" },
+            "yearFrom": { "type": "integer", "minimum": 0 },
+            "yearTo": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "filters": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "kind": { "$ref": "#/$defs/DocumentKind" },
+            "yearFrom": { "type": "integer", "minimum": 0 },
+            "yearTo": { "type": "integer", "minimum": 0 },
+            "openAccess": { "type": "boolean" },
+            "source": { "type": "string", "minLength": 1 },
+            "license": { "type": "string" },
+            "availability": { "$ref": "#/$defs/Availability" }
+          }
+        },
+        "scope": { "type": "string", "enum": ["all", "external", "library"] },
+        "sources": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "Empty array means all enabled connectors." },
+        "sort": { "type": "string", "enum": ["relevance", "date", "citations", "title"] },
+        "advanced": { "type": "object", "additionalProperties": true, "description": "Open extension bag for future query features." }
+      },
+      "examples": [
+        {
+          "text": "semantic search",
+          "expanded": ["semantic retrieval"],
+          "intent": "semantic",
+          "operators": { "exact": ["semantic search"], "exclude": ["patent"], "site": [], "author": "Ada", "yearFrom": 2020, "yearTo": 2026 },
+          "filters": { "kind": "paper", "openAccess": true, "availability": "open_access" },
+          "scope": "all",
+          "sources": [],
+          "sort": "relevance",
+          "advanced": { "maxResults": 50 }
+        }
+      ]
+    },
+    "SearchEvent": {
+      "title": "SearchEvent",
+      "description": "Progressive search events (INTERFACE.md section 3). Discriminated by `type`; unknown variants are rejected so renderer and main agree on one vocabulary.",
+      "type": "object",
+      "additionalProperties": true,
+      "oneOf": [
+        {
+          "title": "StatusEvent",
+          "required": ["type", "source", "status"],
+          "properties": {
+            "type": { "const": "status" },
+            "source": { "type": "string", "minLength": 1 },
+            "status": { "type": "string", "enum": ["searching", "complete", "failed", "unavailable", "cancelled"] },
+            "count": { "type": "integer", "minimum": 0 },
+            "ms": { "type": "number", "minimum": 0 },
+            "error": { "$ref": "#/$defs/NullableString" }
+          },
+          "examples": [{ "type": "status", "source": "arxiv", "status": "searching" }]
+        },
+        {
+          "title": "ResultsEvent",
+          "required": ["type", "source", "documents"],
+          "properties": {
+            "type": { "const": "results" },
+            "source": { "type": "string", "minLength": 1 },
+            "documents": { "type": "array", "items": { "$ref": "#/$defs/UnifiedDocument" } }
+          },
+          "examples": [{ "type": "results", "source": "arxiv", "documents": [{ "id": "arxiv:2401.01234", "fingerprint": "sha256:abc", "kind": "paper", "title": "Discovery at scale", "subtitle": null, "authors": [], "year": 2024, "publishedAt": null, "abstract": "", "description": "", "source": "arxiv", "sourceName": "arXiv", "sourceUrl": "https://arxiv.org/abs/2401.01234", "sourceCategory": "scientific", "doi": null, "isbn": null, "identifiers": {}, "url": null, "license": null, "rights": null, "availability": "open_access", "openAccess": true, "fileFormats": [], "previewUrl": null, "downloadUrl": null, "thumbnailUrl": null, "keywords": [], "subjects": [], "language": null, "citationCount": null, "referencedByCount": null, "references": [], "entities": [], "relations": [], "retrievedAt": "2026-11-25T12:00:00Z", "raw": {}, "provenance": { "connector": "arxiv", "query": "discovery", "endpoint": "https://export.arxiv.org/api/query", "fetchedAt": "2026-11-25T12:00:00Z" } }] }]
+        },
+        {
+          "title": "DedupeEvent",
+          "required": ["type", "removed"],
+          "properties": {
+            "type": { "const": "dedupe" },
+            "removed": { "type": "integer", "minimum": 0 }
+          },
+          "examples": [{ "type": "dedupe", "removed": 3 }]
+        },
+        {
+          "title": "RankedEvent",
+          "required": ["type", "documents"],
+          "properties": {
+            "type": { "const": "ranked" },
+            "documents": { "type": "array", "items": { "$ref": "#/$defs/UnifiedDocument" } }
+          },
+          "examples": [{ "type": "ranked", "documents": [] }]
+        },
+        {
+          "title": "DoneEvent",
+          "required": ["type", "total", "elapsedMs", "partial"],
+          "properties": {
+            "type": { "const": "done" },
+            "total": { "type": "integer", "minimum": 0 },
+            "elapsedMs": { "type": "number", "minimum": 0 },
+            "partial": { "type": "boolean" }
+          },
+          "examples": [{ "type": "done", "total": 42, "elapsedMs": 1234, "partial": false }]
+        }
+      ],
+      "examples": [{ "type": "status", "source": "arxiv", "status": "complete", "count": 42, "ms": 1200 }]
+    },
+    "GraphNode": {
+      "title": "GraphNode",
+      "description": "Graph node (INTERFACE.md section 6).",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "kind", "label", "source", "evidence", "props"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["topic", "book", "paper", "author", "researcher", "institution", "technology", "discipline", "collection", "citation"] },
+        "label": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1, "description": "Connector id or local collection id." },
+        "evidence": { "$ref": "#/$defs/Evidence" },
+        "props": { "type": "object", "additionalProperties": true }
+      },
+      "examples": [
+        { "id": "topic:semantic-search", "kind": "topic", "label": "Semantic search", "source": "arxiv", "evidence": "raw.categories[0]", "props": { "frequency": 7 } }
+      ]
+    },
+    "GraphEdge": {
+      "title": "GraphEdge",
+      "description": "Graph edge (INTERFACE.md section 6). Edges must be backed by metadata in UnifiedDocument.raw or extracted text evidence; evidence cites the field used.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "source", "target", "type", "weight", "evidence"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1, "description": "Source node id." },
+        "target": { "type": "string", "minLength": 1, "description": "Target node id." },
+        "type": { "type": "string", "enum": ["cites", "related", "authored", "published_at", "part_of", "same_as", "derived_from"] },
+        "weight": { "$ref": "#/$defs/UnitInterval" },
+        "evidence": { "$ref": "#/$defs/Evidence" }
+      },
+      "examples": [
+        { "id": "edge:1", "source": "paper:arxiv:2401.01234", "target": "topic:semantic-search", "type": "related", "weight": 0.8, "evidence": { "field": "raw.categories[0]", "documentId": "arxiv:2401.01234" } }
+      ]
+    },
+    "ImportResult": {
+      "title": "ImportResult",
+      "description": "Import outcome (INTERFACE.md section 9). Download only when availability is open_access or an authorized credential is configured; otherwise return a preview/source link, never a bypass.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ok", "document", "imported", "duplicate", "warnings", "licenseNote"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "document": { "$ref": "#/$defs/UnifiedDocument" },
+        "path": { "$ref": "#/$defs/NullableString" },
+        "imported": { "type": "boolean" },
+        "duplicate": { "type": "boolean" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "licenseNote": { "type": "string" }
+      },
+      "examples": [
+        {
+          "ok": true,
+          "document": { "id": "arxiv:2401.01234", "fingerprint": "sha256:abc", "kind": "paper", "title": "Discovery at scale", "subtitle": null, "authors": [], "year": 2024, "publishedAt": null, "abstract": "", "description": "", "source": "arxiv", "sourceName": "arXiv", "sourceUrl": "https://arxiv.org/abs/2401.01234", "sourceCategory": "scientific", "doi": null, "isbn": null, "identifiers": {}, "url": null, "license": null, "rights": null, "availability": "open_access", "openAccess": true, "fileFormats": [], "previewUrl": null, "downloadUrl": null, "thumbnailUrl": null, "keywords": [], "subjects": [], "language": null, "citationCount": null, "referencedByCount": null, "references": [], "entities": [], "relations": [], "retrievedAt": "2026-11-25T12:00:00Z", "raw": {}, "provenance": { "connector": "arxiv", "query": "discovery", "endpoint": "https://export.arxiv.org/api/query", "fetchedAt": "2026-11-25T12:00:00Z" } },
+          "path": "/Users/bves/Library/Research/arxiv-2401.01234.pdf",
+          "imported": true,
+          "duplicate": false,
+          "warnings": [],
+          "licenseNote": "Open access under CC BY 4.0."
+        }
+      ]
+    },
+    "Recommendation": {
+      "title": "Recommendation",
+      "description": "Service-layer recommendation projection. Field names are proposed by this interface lock (INTERFACE.md does not pin this type); align with type-system-architect/contracts.js before implementation. `signals` and unknown properties stay open for new recommendation strategies.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "documentId", "score", "reason"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "documentId": { "type": "string", "minLength": 1, "description": "UnifiedDocument.id of the recommended document." },
+        "score": { "$ref": "#/$defs/UnitInterval" },
+        "reason": { "type": "string", "minLength": 1, "description": "Human-readable, evidence-based explanation." },
+        "signals": { "type": "object", "additionalProperties": true },
+        "document": { "$ref": "#/$defs/UnifiedDocument" },
+        "source": { "type": "string", "minLength": 1 },
+        "createdAt": { "$ref": "#/$defs/IsoDateTime" }
+      },
+      "examples": [
+        { "id": "rec:1", "documentId": "arxiv:2401.01234", "score": 0.78, "reason": "Shares three keywords with your recent reading history.", "signals": { "historyAffinity": 0.6 }, "source": "arxiv", "createdAt": "2026-11-25T12:00:00Z" }
+      ]
+    },
+    "SearchResponse": {
+      "title": "SearchResponse",
+      "description": "IPC envelope for discovery:search (INTERFACE.md section 7). Success requires data; failure requires a non-empty error. Handlers never throw across IPC; warnings remain advisory.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "data": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["documents", "total", "elapsedMs", "partial"],
+          "properties": {
+            "documents": { "type": "array", "items": { "$ref": "#/$defs/UnifiedDocument" } },
+            "total": { "type": "integer", "minimum": 0 },
+            "elapsedMs": { "type": "number", "minimum": 0 },
+            "partial": { "type": "boolean" },
+            "warnings": { "type": "array", "items": { "type": "string" } },
+            "facets": { "type": "object", "additionalProperties": true }
+          }
+        },
+        "error": { "$ref": "#/$defs/NullableString" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      },
+      "oneOf": [
+        { "required": ["ok", "data"], "properties": { "ok": { "const": true } } },
+        { "required": ["ok", "error"], "properties": { "ok": { "const": false }, "error": { "type": "string", "minLength": 1 } } }
+      ],
+      "examples": [
+        { "ok": true, "data": { "documents": [{ "id": "arxiv:2401.01234", "fingerprint": "sha256:abc", "kind": "paper", "title": "Discovery at scale", "subtitle": null, "authors": [], "year": 2024, "publishedAt": null, "abstract": "", "description": "", "source": "arxiv", "sourceName": "arXiv", "sourceUrl": "https://arxiv.org/abs/2401.01234", "sourceCategory": "scientific", "doi": null, "isbn": null, "identifiers": {}, "url": null, "license": null, "rights": null, "availability": "open_access", "openAccess": true, "fileFormats": [], "previewUrl": null, "downloadUrl": null, "thumbnailUrl": null, "keywords": [], "subjects": [], "language": null, "citationCount": null, "referencedByCount": null, "references": [], "entities": [], "relations": [], "retrievedAt": "2026-11-25T12:00:00Z", "raw": {}, "provenance": { "connector": "arxiv", "query": "discovery", "endpoint": "https://export.arxiv.org/api/query", "fetchedAt": "2026-11-25T12:00:00Z" } }], "total": 1, "elapsedMs": 950, "partial": false }, "warnings": [] },
+        { "ok": false, "error": "SCHEMA_VALIDATION_FAILED: connector arxiv returned an invalid document", "warnings": [] }
+      ]
+    }
+  }
+}

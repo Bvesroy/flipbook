@@ -38,8 +38,8 @@ const { parseRecordBody } = require('./record');
 /** Mirrors Flipbook offers. The first one is the default. */
 const MIRRORS = [
   { tld: 'gd', host: 'annas-archive.gd', label: "Anna's Archive (.gd)" },
-  { tld: 'gs', host: 'annas-archive.gs', label: "Anna's Archive (.gs)" },
-  { tld: 'se', host: 'annas-archive.se', label: "Anna's Archive (.se)" }
+  { tld: 'gl', host: 'annas-archive.gl', label: "Anna's Archive (.gl)" },
+  { tld: 'pk', host: 'annas-archive.pk', label: "Anna's Archive (.pk)" }
 ];
 
 const DEFAULT_BASE_URL = 'https://annas-archive.gd';
@@ -350,10 +350,14 @@ function createAnnasClient({
 
   /** One sentence for a page that no mirror would serve. */
   function allMirrorsFailed(tried, seen, subject = 'Anna\u2019s Archive') {
-    const rateLimited = seen.length > 0 && seen.every((error) => error.status === 429);
-    if (rateLimited) {
+    const limitedHosts = tried.filter((_, index) => seen[index] && seen[index].status === 429);
+    if (limitedHosts.length) {
+      const allLimited = seen.length > 0 && seen.every((error) => error.status === 429);
+      const reason = allLimited
+        ? `is refusing requests on every mirror (${tried.join(', ')}) — it is rate limiting this connection`
+        : `is rate limiting this connection on ${limitedHosts.join(', ')}; other mirrors did not answer`;
       return new AnnasError(
-        `${subject} is refusing requests on every mirror (${tried.join(', ')}) — it is rate limiting this connection. ` +
+        `${subject} ${reason}. ` +
           'Wait a few minutes and try again.',
         { code: 'rate', status: 429 }
       );

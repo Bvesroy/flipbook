@@ -1,0 +1,414 @@
+{
+  "generatedAt": "2026-11-25T22:05:47.249Z",
+  "runner": "node (no Electron), seeded synthetic inputs",
+  "machine": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "ramBytes": 17179869184,
+    "platform": "darwin 27.0.0",
+    "node": "26.11.1"
+  },
+  "method": {
+    "iterations": 3,
+    "warmup": 1,
+    "percentiles": "nearest-rank over measured milliseconds",
+    "claim": "measured in this run only; no speedup or extrapolation"
+  },
+  "inputs": {
+    "documents": 5000,
+    "graphNodes": 5000,
+    "graphEdges": 12000,
+    "queries": [
+      "telescope optics galaxies",
+      "blood marrow clinical",
+      "renaissance painting colour",
+      "machine learning models"
+    ]
+  },
+  "bm25": {
+    "stages": [
+      {
+        "label": "bm25.tokenize corpus",
+        "ms": {
+          "label": "bm25.tokenize corpus",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 33.051291,
+          "p50": 34.069292,
+          "p95": 37.495875,
+          "max": 37.495875,
+          "mean": 34.872153,
+          "samples": [
+            34.069292,
+            33.051291,
+            37.495875
+          ]
+        },
+        "output": {
+          "documents": 5000,
+          "tokens": 492000
+        }
+      },
+      {
+        "label": "bm25.buildCorpusStats",
+        "ms": {
+          "label": "bm25.buildCorpusStats",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 12.096666,
+          "p50": 12.828708,
+          "p95": 13.58,
+          "max": 13.58,
+          "mean": 12.835125,
+          "samples": [
+            12.096666,
+            13.58,
+            12.828708
+          ]
+        },
+        "output": {
+          "documents": 5000,
+          "uniqueTerms": 93,
+          "avgDocLength": 98.4
+        }
+      },
+      {
+        "label": "bm25.rank all docs (4 queries)",
+        "ms": {
+          "label": "bm25.rank all docs (4 queries)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 56.192167,
+          "p50": 57.189875,
+          "p95": 57.867625,
+          "max": 57.867625,
+          "mean": 57.083222,
+          "samples": [
+            57.867625,
+            57.189875,
+            56.192167
+          ]
+        },
+        "output": {
+          "queries": 4,
+          "topHits": [
+            {
+              "query": "telescope optics galaxies",
+              "id": "doc:2040",
+              "score": 12.8952
+            },
+            {
+              "query": "blood marrow clinical",
+              "id": "doc:2153",
+              "score": 12.8904
+            },
+            {
+              "query": "renaissance painting colour",
+              "id": "doc:4077",
+              "score": 13.0998
+            },
+            {
+              "query": "machine learning models",
+              "id": "doc:825",
+              "score": 12.8881
+            }
+          ]
+        }
+      }
+    ],
+    "corpus": {
+      "documents": 5000,
+      "uniqueTerms": 93,
+      "avgDocLength": 98.4
+    }
+  },
+  "graph": {
+    "stages": [
+      {
+        "label": "graph.buildIndex",
+        "ms": {
+          "label": "graph.buildIndex",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 4.511041,
+          "p50": 6.031708,
+          "p95": 7.142458,
+          "max": 7.142458,
+          "mean": 5.895069,
+          "samples": [
+            6.031708,
+            4.511041,
+            7.142458
+          ]
+        },
+        "output": {
+          "nodes": 5000,
+          "edges": 12000
+        }
+      },
+      {
+        "label": "graph.bfs (viewport bound)",
+        "ms": {
+          "label": "graph.bfs (viewport bound)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 1.573583,
+          "p50": 1.869875,
+          "p95": 1.902208,
+          "max": 1.902208,
+          "mean": 1.781889,
+          "samples": [
+            1.902208,
+            1.869875,
+            1.573583
+          ]
+        },
+        "output": {
+          "visited": 5000,
+          "maxDistance": 8,
+          "truncated": false
+        }
+      },
+      {
+        "label": "graph.dfs",
+        "ms": {
+          "label": "graph.dfs",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 1.829083,
+          "p50": 1.91025,
+          "p95": 3.075666,
+          "max": 3.075666,
+          "mean": 2.271666,
+          "samples": [
+            3.075666,
+            1.91025,
+            1.829083
+          ]
+        },
+        "output": {
+          "visited": 5000,
+          "truncated": true
+        }
+      },
+      {
+        "label": "graph.pagerank (6 iterations)",
+        "ms": {
+          "label": "graph.pagerank (6 iterations)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 8.395709,
+          "p50": 8.594125,
+          "p95": 8.677708,
+          "max": 8.677708,
+          "mean": 8.555847,
+          "samples": [
+            8.677708,
+            8.395709,
+            8.594125
+          ]
+        },
+        "output": {
+          "scoredNodes": 5000,
+          "topScore": 0.00094902
+        }
+      },
+      {
+        "label": "graph.louvainCommunities (4 passes)",
+        "ms": {
+          "label": "graph.louvainCommunities (4 passes)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 79.807417,
+          "p50": 79.956666,
+          "p95": 87.131334,
+          "max": 87.131334,
+          "mean": 82.298472,
+          "samples": [
+            87.131334,
+            79.956666,
+            79.807417
+          ]
+        },
+        "output": {
+          "groups": 305,
+          "modularity": 0.521452,
+          "levels": 2
+        }
+      },
+      {
+        "label": "graph.betweennessCentrality (80 nodes)",
+        "ms": {
+          "label": "graph.betweennessCentrality (80 nodes)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 0.537334,
+          "p50": 0.573958,
+          "p95": 0.576667,
+          "max": 0.576667,
+          "mean": 0.562653,
+          "samples": [
+            0.573958,
+            0.576667,
+            0.537334
+          ]
+        },
+        "output": {
+          "scoredNodes": 80,
+          "topScore": 0
+        }
+      },
+      {
+        "label": "graph.shortestPath",
+        "ms": {
+          "label": "graph.shortestPath",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 0.246792,
+          "p50": 0.257167,
+          "p95": 0.273583,
+          "max": 0.273583,
+          "mean": 0.259181,
+          "samples": [
+            0.246792,
+            0.257167,
+            0.273583
+          ]
+        },
+        "output": {
+          "length": 6
+        }
+      },
+      {
+        "label": "graph.jaccardSimilarity",
+        "ms": {
+          "label": "graph.jaccardSimilarity",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 0.002208,
+          "p50": 0.002792,
+          "p95": 0.0045,
+          "max": 0.0045,
+          "mean": 0.003167,
+          "samples": [
+            0.0045,
+            0.002792,
+            0.002208
+          ]
+        },
+        "output": {
+          "score": 0
+        }
+      },
+      {
+        "label": "graph.nodeSimilarity (4000 pairs)",
+        "ms": {
+          "label": "graph.nodeSimilarity (4000 pairs)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 1.443125,
+          "p50": 1.519083,
+          "p95": 2.053292,
+          "max": 2.053292,
+          "mean": 1.671833,
+          "samples": [
+            2.053292,
+            1.443125,
+            1.519083
+          ]
+        },
+        "output": {
+          "results": 10,
+          "topScore": 0.142857
+        }
+      },
+      {
+        "label": "graph.linkPrediction (4000 pairs)",
+        "ms": {
+          "label": "graph.linkPrediction (4000 pairs)",
+          "iterations": 3,
+          "warmup": 1,
+          "n": 3,
+          "min": 1.4735,
+          "p50": 1.61825,
+          "p95": 1.975292,
+          "max": 1.975292,
+          "mean": 1.689014,
+          "samples": [
+            1.975292,
+            1.61825,
+            1.4735
+          ]
+        },
+        "output": {
+          "candidates": 10,
+          "topScore": 0.142857
+        }
+      }
+    ]
+  },
+  "projection": {
+    "kind": "projection",
+    "units": "counts and algorithm outputs; no timings",
+    "requested": {
+      "nodeCount": 5000,
+      "edgeCount": 12000,
+      "cullRatio": 0.8
+    },
+    "effective": {
+      "nodeCount": 5000,
+      "edgeCount": 12000,
+      "cullRatio": 0.8
+    },
+    "viewport": {
+      "visibleNodes": 1000,
+      "culledNodes": 4000,
+      "visibleEdges": 629,
+      "culledEdges": 11371,
+      "assumption": "viewport keeps the first visibleNodes ids in sorted order"
+    },
+    "progressive": {
+      "batchSize": 250,
+      "batches": 4,
+      "firstBatchNodes": 250,
+      "assumption": "nodes are revealed in bounded batches; no timing is implied"
+    },
+    "lod": {
+      "sampleNodes": 300,
+      "sampleEdges": 56,
+      "pagerankIterations": 4
+    },
+    "algorithmOutputs": {
+      "bfsVisited": 251,
+      "bfsTruncated": true,
+      "bfsMaxDistance": 5,
+      "shortestPathLength": 6,
+      "jaccard": 0,
+      "pagerankNodesScored": 300,
+      "louvainGroups": 244,
+      "louvainModularity": 0.967498,
+      "betweennessNodesScored": 80,
+      "similarityPairs": 10,
+      "predictionCandidates": 10
+    },
+    "workUnits": {
+      "indexPass": 17000,
+      "fullTraversalBound": 1629,
+      "pagerankSamplePasses": 1200,
+      "betweennessBound": 28480,
+      "pairComparisons": 8000
+    }
+  }
+}

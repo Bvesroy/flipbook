@@ -1,7 +1,9 @@
 // test/discovery-ui.test.js
 //
 // The Discovery hub, driven through the live renderer. This asserts the shape a
-// reader actually gets: six panes on one rail, a result card that can be
+// reader actually gets: nine panes on one rail, the free engines pane with its
+// five groups, the Wikipedia pane that searches and imports, a result card that
+// can be
 // selected, a selection bar that knows what is selected, a Books pane with the
 // mirror's own filters, and an address bar that refuses a local file.
 //
@@ -45,7 +47,10 @@ if (!inElectron) {
   let shared = null;
 
   async function boot() {
-    if (shared) return shared;
+    // One window serves every case; a case that tore it down gets a new one
+    // rather than a destroyed webContents.
+    if (shared && shared.win && !shared.win.isDestroyed()) return shared;
+    shared = null;
     if (!app.isReady()) await app.whenReady();
     const { registerIpc } = require(path.join(ROOT, 'main', 'ipc.js'));
     registerIpc({ quiet: true });
@@ -77,23 +82,42 @@ if (!inElectron) {
     return shared;
   }
 
-  test('the hub is six panes on one rail, and a result can be selected', async () => {
+  test('the hub is nine panes on one rail, and a result can be selected', async () => {
     const { win, js } = await boot();
 
+    await js(`
+      const state = window.DiscoveryHub.state;
+      state.explore.profile = { topics: [], signalCount: 0 };
+      state.explore.profileKey = '0|';
+      state.explore.papers = [{ id: 'offline-fixture', title: 'Offline export fixture', source: 'arxiv', year: 2024, pdfUrl: 'https://arxiv.org/pdf/2401.00001' }];
+      state.explore.articles = [];
+      state.explore.fetchedAt = Date.now();
+      if (window.Store && window.Store.state) window.Store.state.query = '';
+    `);
+
     const panes = await js('return window.DiscoveryHub ? window.DiscoveryHub.panes() : null');
-    assert.deepStrictEqual(panes, ['search', 'browse', 'papers', 'books', 'ai', 'downloads']);
+    assert.deepStrictEqual(panes, ['search', 'export', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
 
     // The sidebar's Discovery group is the only way in: the old arXiv, Anna's
     // Archive and PDF Finder groups are gone.
-    const groups = await js(`return [...document.querySelectorAll('#discoveryGroup .navitem')].map((b) => b.dataset.discovery)`);
-    assert.deepStrictEqual(groups, ['search', 'browse', 'papers', 'books', 'ai', 'downloads']);
+    // Only buttons that actually name a Discovery pane: the Local Deep Research
+    // engine buttons live in the same group until their own entry takes them.
+    const groups = await js(`return [...document.querySelectorAll('#discoveryGroup .navitem[data-discovery]')].map((b) => b.dataset.discovery)`);
+    assert.deepStrictEqual(groups, ['search', 'export', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
     assert.strictEqual(await js(`return !!document.getElementById('researchGroup')`), false);
+
+    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="export"]').click()`);
+    const exportView = await waitFor(() => js(`return {
+      title: document.querySelector('.hub-export__title')?.textContent || null,
+      papers: document.querySelectorAll('.hub-export__grid .hub-explore-card').length
+    }`), (v) => v && v.title === 'Papers worth keeping.');
+    assert.equal(exportView.papers, 1, 'Export renders the locally cached recommendation');
 
     await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="search"]').click()`);
     const rail = await waitFor(() => js(`return { tabs: document.querySelectorAll('.hub-rail .hub-tab').length, active: document.querySelector('.hub-tab.is-active .hub-tab__label')?.textContent || null }
 
-`), (v) => v && v.tabs === 6);
-    assert.strictEqual(rail.tabs, 6);
+`), (v) => v && v.tabs === 9);
+    assert.strictEqual(rail.tabs, 9);
     assert.strictEqual(rail.active, 'Search');
 
     // Apply a result list exactly as a search response would, then select a card.
@@ -152,5 +176,109 @@ if (!inElectron) {
     assert.strictEqual(status.value.configured, false, 'a sandbox with no key must report unconfigured, not throw');
     assert.ok(typeof status.value.hint === 'string' && status.value.hint.length > 0);
 
+  });
+
+  test('the free search engines pane lists the five groups and refuses junk', async () => {
+    const { js } = await boot();
+
+    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="engines"]').click()`);
+
+    const shape = await waitFor(() => js(`return {
+      title: document.querySelector('.hub-head__title')?.textContent || null,
+      groups: [...document.querySelectorAll('.hub-engine-group__title')].map((h) => h.textContent),
+      chips: [...document.querySelectorAll('.hub-chip__label')].map((c) => c.textContent),
+      active: document.querySelector('.hub-tab.is-active .hub-tab__label')?.textContent || null,
+      note: document.querySelector('.hub-engine-note')?.textContent || null,
+      hasFetch: !!document.querySelector('.hub-urlfetch'),
+      urlLabel: document.querySelector('[aria-label="URL to fetch"]') ? true : false,
+      railLabel: document.querySelector('#discoveryGroup .navitem[data-discovery="engines"] .navitem__label')?.textContent || null
+    }`), (v) => v && v.groups && v.groups.length === 5);
+
+    assert.strictEqual(shape.title, 'Free Search Engines');
+    assert.deepStrictEqual(shape.groups, ['Academic', 'General', 'Technical', 'Archived pages', 'News']);
+    assert.deepStrictEqual(shape.chips, [
+      'arXiv', 'PubMed', 'Semantic Scholar',
+      'Wikipedia', 'SearXNG',
+      'GitHub', 'Elasticsearch',
+      'Wayback Machine',
+      'The Guardian', 'Wikinews'
+    ]);
+    assert.strictEqual(shape.active, 'Free Search Engines');
+    assert.strictEqual(shape.railLabel, 'Free Search Engines');
+    assert.strictEqual(shape.hasFetch, true, 'the archived group carries URL fetching');
+    assert.strictEqual(shape.urlLabel, true);
+    assert.match(shape.note, /Pick an engine above/);
+
+    // One character is refused with a sentence and never reaches an engine.
+    const refusal = await waitFor(() => js(`
+      const input = document.querySelector('[aria-label="Engine query"]');
+      input.value = 'q';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelectorAll('.hub-chip')[0].click();
+      await new Promise((r) => setTimeout(r, 150));
+      return {
+        error: document.querySelector('.hub-engine-error')?.textContent || null,
+        active: document.querySelector('.hub-chip.is-active .hub-chip__label')?.textContent || null
+      };
+    `), (v) => v && v.error);
+    assert.match(refusal.error, /at least two characters/);
+    assert.strictEqual(refusal.active, 'arXiv');
+
+    // URL fetching refuses anything that is not an http(s) address.
+    const fetchRefusal = await waitFor(() => js(`
+      const input = document.querySelector('[aria-label="URL to fetch"]');
+      input.value = 'not an address';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.hub-urlfetch__bar button').click();
+      await new Promise((r) => setTimeout(r, 150));
+      return { error: document.querySelector('.hub-urlfetch .hub-engine-error')?.textContent || null };
+    `), (v) => v && v.error);
+    assert.match(fetchRefusal.error, /not an address/);
+
+  });
+
+  test('the Wikipedia pane searches, refuses a single character and offers an import', async () => {
+    const { js } = await boot();
+
+    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="wiki"]').click()`);
+
+    const shape = await waitFor(() => js(`return {
+      title: document.querySelector('.hub-head__title')?.textContent || null,
+      active: document.querySelector('.hub-tab.is-active .hub-tab__label')?.textContent || null,
+      railLabel: document.querySelector('#discoveryGroup .navitem[data-discovery="wiki"] .navitem__label')?.textContent || null,
+      input: !!document.querySelector('[aria-label="Search Wikipedia"]'),
+      note: document.querySelector('.hub-wiki__note')?.textContent || null
+    }`), (v) => v && v.title === 'Wikipedia');
+
+    assert.strictEqual(shape.title, 'Wikipedia');
+    assert.strictEqual(shape.active, 'Wikipedia');
+    assert.strictEqual(shape.railLabel, 'Wikipedia');
+    assert.strictEqual(shape.input, true, 'the pane has its own search field');
+    assert.match(shape.note, /search for a topic/);
+
+    // One character is refused with a sentence, without a request to Wikipedia.
+    const refusal = await waitFor(() => js(`
+      const input = document.querySelector('[aria-label="Search Wikipedia"]');
+      input.value = 'q';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.hub-wiki__bar button').click();
+      await new Promise((r) => setTimeout(r, 150));
+      return { error: document.querySelector('.hub-wiki__error')?.textContent || null };
+    `), (v) => v && v.error);
+    assert.match(refusal.error, /at least two characters/);
+
+    // The bridge is real and closed: a bad id never reaches the network, and the
+    // refusal comes back as a sentence rather than an exception.
+    const bridge = await js(`return Object.keys(window.flipbook.wikipedia || {})`);
+    assert.deepStrictEqual(bridge.sort(), ['article', 'importArticle', 'search', 'status']);
+    const status = await js(`return window.flipbook.wikipedia.status()`);
+    assert.strictEqual(status.ok, true);
+    assert.strictEqual(status.needsKey, false);
+    const empty = await js(`return window.flipbook.wikipedia.article({ title: '' })`);
+    assert.strictEqual(empty.ok, false);
+    assert.strictEqual(empty.code, 'invalid');
+
+    BrowserWindow.getAllWindows().forEach((w) => w.destroy());
+    setTimeout(() => app.exit(process.exitCode || 0), 200);
   });
 }

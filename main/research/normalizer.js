@@ -237,6 +237,11 @@ function emptyPaper() {
     methodology: null,
     problems: [],
     references: [],
+    // Declared citation direction to the current anchor. These are facts from a
+    // citation source, not title heuristics, and must survive normalisation so
+    // the recommender can put a paper in the "citing"/"cited" sections.
+    citesTarget: null,
+    citedByTarget: null,
     citationCount: null,
     influentialCitationCount: null,
     referenceCount: null,
@@ -485,6 +490,9 @@ function normalize(raw = {}, context = {}) {
     raw.referenceCount, raw.reference_count, raw.referenced_works_count, raw.referencedWorksCount,
     Array.isArray(raw.references) ? raw.references.length : null
   ));
+
+  paper.citesTarget = raw.citesTarget === true ? true : raw.citesTarget === false ? false : null;
+  paper.citedByTarget = raw.citedByTarget === true ? true : raw.citedByTarget === false ? false : null;
 
   if (Array.isArray(raw.references)) {
     paper.references = raw.references

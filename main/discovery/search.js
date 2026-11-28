@@ -57,6 +57,9 @@ function normalizePaper(entry) {
   const arxivId = entry.arxivId ? clean(entry.arxivId, 60) : null;
   const doi = entry.doi ? clean(entry.doi, 120) : null;
   const pdfUrl = /^https?:\/\//i.test(String(entry.pdfUrl || '')) ? String(entry.pdfUrl) : null;
+  const image = entry.thumbnailUrl || entry.thumbnail;
+  const imageUrl = typeof image === 'string' ? image : image && image.url;
+  const thumbnailUrl = /^https:\/\//i.test(String(imageUrl || '')) ? clean(imageUrl, 2048) : null;
   const landingUrl = /^https?:\/\//i.test(String(entry.landingUrl || ''))
     ? String(entry.landingUrl)
     : (arxivId ? `https://arxiv.org/abs/${arxivId}` : (doi ? `https://doi.org/${doi}` : null));
@@ -69,6 +72,7 @@ function normalizePaper(entry) {
     authors: authorList(entry.authors),
     year: yearOf(entry.year || entry.published || entry.publicationDate),
     published: entry.published || entry.publicationDate || null,
+    thumbnailUrl,
     abstract: clean(entry.abstract || entry.description, 3000),
     categories: Array.isArray(entry.categories) ? entry.categories.map((c) => clean(c, 40)).slice(0, 8) : [],
     primaryCategory: entry.primaryCategory ? clean(entry.primaryCategory, 40) : null,

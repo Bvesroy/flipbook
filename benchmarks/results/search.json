@@ -1,0 +1,431 @@
+{
+  "generatedAt": "2026-11-24T20:28:26.545Z",
+  "machine": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "ramBytes": 17179869184,
+    "platform": "darwin 27.0.0",
+    "node": "20.18.0",
+    "sqlite": "bundled (better-sqlite3)"
+  },
+  "sizes": [
+    {
+      "documents": 1000,
+      "indexMs": 499.73,
+      "docsPerSecond": 2001.1,
+      "msPerDocument": 0.5,
+      "dbBytes": 8684008,
+      "bytesPerDocument": 8684,
+      "heapDeltaBytes": 3139056,
+      "chunks": 1000,
+      "terms": 190,
+      "integrityOk": true,
+      "queryLatency": [
+        {
+          "label": "single word",
+          "query": "telescope",
+          "total": 100,
+          "n": 10,
+          "p50": 2.59,
+          "p95": 3.26,
+          "p99": 3.26,
+          "min": 2.23,
+          "max": 3.26,
+          "mean": 2.64
+        },
+        {
+          "label": "two words",
+          "query": "telescope optics",
+          "total": 100,
+          "n": 10,
+          "p50": 2.67,
+          "p95": 2.94,
+          "p99": 2.94,
+          "min": 2.57,
+          "max": 2.94,
+          "mean": 2.7
+        },
+        {
+          "label": "exact phrase",
+          "query": "\"deep sky optics\"",
+          "total": 100,
+          "n": 10,
+          "p50": 6.21,
+          "p95": 6.54,
+          "p99": 6.54,
+          "min": 6.07,
+          "max": 6.54,
+          "mean": 6.29
+        },
+        {
+          "label": "boolean",
+          "query": "telescope AND optics NOT cooking",
+          "total": 100,
+          "n": 10,
+          "p50": 2.59,
+          "p95": 2.78,
+          "p99": 2.78,
+          "min": 2.52,
+          "max": 2.78,
+          "mean": 2.64
+        },
+        {
+          "label": "field filter",
+          "query": "telescope tag:astronomy",
+          "total": 100,
+          "n": 10,
+          "p50": 2.31,
+          "p95": 3.09,
+          "p99": 3.09,
+          "min": 2.13,
+          "max": 3.09,
+          "mean": 2.44
+        },
+        {
+          "label": "natural question",
+          "query": "how do you observe distant galaxies",
+          "total": 300,
+          "n": 10,
+          "p50": 18.66,
+          "p95": 20.78,
+          "p99": 20.78,
+          "min": 18.11,
+          "max": 20.78,
+          "mean": 18.9
+        },
+        {
+          "label": "typo",
+          "query": "telescpoe",
+          "total": 100,
+          "n": 10,
+          "p50": 2.12,
+          "p95": 2.42,
+          "p99": 2.42,
+          "min": 2.05,
+          "max": 2.42,
+          "mean": 2.17
+        }
+      ],
+      "suggest": {
+        "n": 10,
+        "p50": 0.1,
+        "p95": 0.23,
+        "p99": 0.23,
+        "min": 0.09,
+        "max": 0.23,
+        "mean": 0.11
+      }
+    },
+    {
+      "documents": 10000,
+      "indexMs": 5593.77,
+      "docsPerSecond": 1787.7,
+      "msPerDocument": 0.559,
+      "dbBytes": 41748608,
+      "bytesPerDocument": 4174.9,
+      "heapDeltaBytes": -6320924,
+      "chunks": 10000,
+      "terms": 1090,
+      "integrityOk": true,
+      "queryLatency": [
+        {
+          "label": "single word",
+          "query": "telescope",
+          "total": 320,
+          "n": 10,
+          "p50": 6.92,
+          "p95": 7.9,
+          "p99": 7.9,
+          "min": 6.69,
+          "max": 7.9,
+          "mean": 7.18
+        },
+        {
+          "label": "two words",
+          "query": "telescope optics",
+          "total": 320,
+          "n": 10,
+          "p50": 11.46,
+          "p95": 12.97,
+          "p99": 12.97,
+          "min": 11.08,
+          "max": 12.97,
+          "mean": 11.58
+        },
+        {
+          "label": "exact phrase",
+          "query": "\"deep sky optics\"",
+          "total": 320,
+          "n": 10,
+          "p50": 22.1,
+          "p95": 22.22,
+          "p99": 22.22,
+          "min": 21.53,
+          "max": 22.22,
+          "mean": 22.04
+        },
+        {
+          "label": "boolean",
+          "query": "telescope AND optics NOT cooking",
+          "total": 320,
+          "n": 10,
+          "p50": 11.48,
+          "p95": 11.73,
+          "p99": 11.73,
+          "min": 10.97,
+          "max": 11.73,
+          "mean": 11.47
+        },
+        {
+          "label": "field filter",
+          "query": "telescope tag:astronomy",
+          "total": 320,
+          "n": 10,
+          "p50": 8.48,
+          "p95": 10.4,
+          "p99": 10.4,
+          "min": 8.29,
+          "max": 10.4,
+          "mean": 8.96
+        },
+        {
+          "label": "natural question",
+          "query": "how do you observe distant galaxies",
+          "total": 320,
+          "n": 10,
+          "p50": 35.44,
+          "p95": 36.7,
+          "p99": 36.7,
+          "min": 34.39,
+          "max": 36.7,
+          "mean": 35.48
+        },
+        {
+          "label": "typo",
+          "query": "telescpoe",
+          "total": 200,
+          "n": 10,
+          "p50": 7.39,
+          "p95": 7.8,
+          "p99": 7.8,
+          "min": 7.27,
+          "max": 7.8,
+          "mean": 7.51
+        }
+      ],
+      "suggest": {
+        "n": 10,
+        "p50": 0.67,
+        "p95": 0.8,
+        "p99": 0.8,
+        "min": 0.66,
+        "max": 0.8,
+        "mean": 0.69
+      }
+    },
+    {
+      "documents": 50000,
+      "indexMs": 31885.73,
+      "docsPerSecond": 1568.1,
+      "msPerDocument": 0.638,
+      "dbBytes": 186563504,
+      "bytesPerDocument": 3731.3,
+      "heapDeltaBytes": 74757176,
+      "chunks": 50000,
+      "terms": 5090,
+      "integrityOk": true,
+      "queryLatency": [
+        {
+          "label": "single word",
+          "query": "telescope",
+          "total": 320,
+          "n": 10,
+          "p50": 9.11,
+          "p95": 10.16,
+          "p99": 10.16,
+          "min": 8.91,
+          "max": 10.16,
+          "mean": 9.23
+        },
+        {
+          "label": "two words",
+          "query": "telescope optics",
+          "total": 320,
+          "n": 10,
+          "p50": 49.05,
+          "p95": 50.55,
+          "p99": 50.55,
+          "min": 48.67,
+          "max": 50.55,
+          "mean": 49.42
+        },
+        {
+          "label": "exact phrase",
+          "query": "\"deep sky optics\"",
+          "total": 320,
+          "n": 10,
+          "p50": 47.52,
+          "p95": 48.46,
+          "p99": 48.46,
+          "min": 46.61,
+          "max": 48.46,
+          "mean": 47.54
+        },
+        {
+          "label": "boolean",
+          "query": "telescope AND optics NOT cooking",
+          "total": 320,
+          "n": 10,
+          "p50": 52.64,
+          "p95": 56.6,
+          "p99": 56.6,
+          "min": 52.08,
+          "max": 56.6,
+          "mean": 53.6
+        },
+        {
+          "label": "field filter",
+          "query": "telescope tag:astronomy",
+          "total": 320,
+          "n": 10,
+          "p50": 28.82,
+          "p95": 29.28,
+          "p99": 29.28,
+          "min": 28.73,
+          "max": 29.28,
+          "mean": 28.88
+        },
+        {
+          "label": "natural question",
+          "query": "how do you observe distant galaxies",
+          "total": 320,
+          "n": 10,
+          "p50": 128.76,
+          "p95": 135.72,
+          "p99": 135.72,
+          "min": 126.72,
+          "max": 135.72,
+          "mean": 130.18
+        },
+        {
+          "label": "typo",
+          "query": "telescpoe",
+          "total": 200,
+          "n": 10,
+          "p50": 44.35,
+          "p95": 53.29,
+          "p99": 53.29,
+          "min": 43.19,
+          "max": 53.29,
+          "mean": 45.77
+        }
+      ],
+      "suggest": {
+        "n": 10,
+        "p50": 12.23,
+        "p95": 12.89,
+        "p99": 12.89,
+        "min": 12.03,
+        "max": 12.89,
+        "mean": 12.27
+      }
+    }
+  ],
+  "quality": {
+    "rows": [
+      {
+        "query": "telescope",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 1.33
+      },
+      {
+        "query": "deep sky optics",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 3.09
+      },
+      {
+        "query": "night sky survey",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.91
+      },
+      {
+        "query": "pasta sauces",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.79
+      },
+      {
+        "query": "blood marrow",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.62
+      },
+      {
+        "query": "constitutional cases",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 1.02
+      },
+      {
+        "query": "training models",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.92
+      },
+      {
+        "query": "ice sheets",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.84
+      },
+      {
+        "query": "renaissance colour",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 1.16
+      },
+      {
+        "query": "estimation and testing",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.62
+      },
+      {
+        "query": "loads and beams",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 2.67
+      },
+      {
+        "query": "observe distant galaxies",
+        "hits": 120,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 8.45
+      },
+      {
+        "query": "telescpoe",
+        "hits": 40,
+        "precisionAt10": 1,
+        "recallAt10": 1,
+        "tookMs": 1.08
+      }
+    ],
+    "precisionAt10": 1,
+    "recallAt10": 1
+  }
+}

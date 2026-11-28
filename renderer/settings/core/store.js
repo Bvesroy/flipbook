@@ -452,5 +452,9 @@
   }
 
   NS.createStore = createStore;
+  // index.js reads NS.store.createStore; keep both shapes so the settings
+  // bootstrap gets a real store and the null deref in profiles.active() cannot
+  // abort renderer boot.
+  NS.store = { createStore };
   if (typeof module === 'object' && module.exports) module.exports = { createStore };
 })(typeof window !== 'undefined' ? window : globalThis);

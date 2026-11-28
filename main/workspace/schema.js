@@ -1,10 +1,9 @@
 /* ============================================================================
    Research workspace schema.
 
-   Additive only. Every table here is new, no existing table is altered, and the
-   whole file is idempotent (`IF NOT EXISTS`), so an older Flipbook database is
-   upgraded in place the first time this build runs, and an older build opening
-   the same file afterwards simply ignores the extra tables.
+   Additive only. The tables here are idempotent (`IF NOT EXISTS`), and the few
+   column migrations below are guarded so an older Flipbook database upgrades
+   safely in place.
 
    The version marker is written into `library_state` rather than `PRAGMA
    user_version` because main/store.js already owns that pragma for its own
@@ -48,8 +47,12 @@ CREATE TABLE IF NOT EXISTS research_collections (
   name TEXT NOT NULL,
   description TEXT,
   color TEXT,
+  icon TEXT,
+  source_type TEXT NOT NULL DEFAULT 'local',
+  source_url TEXT,
   cover_path TEXT,
   folder_id TEXT,
+  parent_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -158,14 +161,62 @@ CREATE INDEX IF NOT EXISTS idx_workspace_events_kind ON workspace_events(kind, c
 /** Additive migration. Safe to call on every start. */
 function ensureWorkspaceSchema(db) {
   db.exec(DDL);
-  try { db.exec('ALTER TABLE research_collections ADD COLUMN cover_path TEXT'); } catch (_) {}
-  try { db.exec('ALTER TABLE research_collections ADD COLUMN folder_id TEXT'); } catch (_) {}
+  for (const [name, type] of [
+    ['icon', 'TEXT'],
+    ['source_type', "TEXT NOT NULL DEFAULT 'local'"],
+    ['source_url', 'TEXT'],
+    ['cover_path', 'TEXT'],
+    ['folder_id', 'TEXT'],
+    ['parent_id', 'TEXT']
+  ]) {
+    try { db.exec(`ALTER TABLE research_collections ADD COLUMN ${name} ${type}`); } catch (_) {}
+  }
+  migrateLegacyCollections(db);
   const row = db.prepare("SELECT value FROM library_state WHERE key = 'workspace.schema'").get();
   if (!row) {
     db.prepare("INSERT OR REPLACE INTO library_state (key, value) VALUES ('workspace.schema', ?)")
       .run(String(SCHEMA_VERSION));
   }
   return SCHEMA_VERSION;
+}
+
+/** Promote the old one-collection-per-book folder links without losing books. */
+function migrateLegacyCollections(db) {
+  const hasFolders = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'folders'").get();
+  const hasBooks = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'books'").get();
+  if (!hasFolders || !hasBooks) return;
+
+  const folders = db.prepare("SELECT id, name FROM folders WHERE kind = 'collection' ORDER BY id").all();
+  if (!folders.length) return;
+
+  const insertCollection = db.prepare(`
+    INSERT OR IGNORE INTO research_collections (id, name, created_at, updated_at)
+    VALUES (?, ?, datetime('now'), datetime('now'))
+  `);
+  const booksForFolder = db.prepare('SELECT id, title FROM books WHERE folder_id = ? ORDER BY id');
+  const insertItem = db.prepare(`
+    INSERT OR IGNORE INTO collection_items
+      (id, collection_id, kind, ref_id, book_id, title, position, created_at)
+    VALUES (?, ?, 'book', ?, ?, ?, ?, datetime('now'))
+  `);
+  const detachBooks = db.prepare(`
+    UPDATE books SET folder_id = NULL
+    WHERE folder_id IN (SELECT id FROM folders WHERE kind = 'collection')
+  `);
+  const removeFolders = db.prepare("DELETE FROM folders WHERE kind = 'collection'");
+
+  db.transaction(() => {
+    for (const folder of folders) {
+      const collectionId = `legacy-folder-${folder.id}`;
+      insertCollection.run(collectionId, folder.name);
+      booksForFolder.all(folder.id).forEach((book, position) => {
+        const refId = `book:${book.id}`;
+        insertItem.run(`legacy-item-${folder.id}-${book.id}`, collectionId, refId, book.id, book.title, position);
+      });
+    }
+    detachBooks.run();
+    removeFolders.run();
+  })();
 }
 
 module.exports = { ensureWorkspaceSchema, SCHEMA_VERSION, DDL };

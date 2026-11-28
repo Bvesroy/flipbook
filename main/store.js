@@ -70,7 +70,9 @@ CREATE TABLE IF NOT EXISTS folders (
 );
 CREATE TABLE IF NOT EXISTS tags (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE
+  name TEXT NOT NULL UNIQUE,
+  color TEXT DEFAULT 'slate',
+  icon TEXT DEFAULT 'tag'
 );
 CREATE TABLE IF NOT EXISTS book_tags (
   book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -333,7 +335,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_research_notifications_unique ON research_
 
 CREATE TABLE IF NOT EXISTS research_sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  book_id INTEGER NOT NULL,
+  book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   anchor_key TEXT,
   depth TEXT,
   status TEXT DEFAULT 'running',
@@ -549,7 +551,7 @@ CREATE INDEX IF NOT EXISTS idx_folders_kind_path ON folders(kind, path);
 
 // The shelves a reader can put a book on by hand. `favourites` is not one of
 // them: it is the older `is_favorite` flag, which the sidebar already owns.
-const SHELF_MARKS = Object.freeze(['to-read', 'reading', 'finished']);
+const SHELF_MARKS = Object.freeze(['to-read', 'reading', 'finished', 'read']);
 
 const COLUMN_MAP = {
   title: 'title',
@@ -595,6 +597,7 @@ const COLUMN_MAP = {
   offlineState: 'offline_state',
   cloudItemId: 'cloud_item_id',
   cloudAccountId: 'cloud_account_id',
+  cloudAutoTitle: 'cloud_auto_title',
   cloud_item_id: 'cloud_item_id',
   cloud_account_id: 'cloud_account_id',
   modified_at: 'modified_at',
@@ -880,6 +883,7 @@ function migrate(db) {
   // opened also reads as reading whether or not it carries the mark, so the
   // column only ever adds a list a reader asked for.
   addIfMissing('shelf', 'TEXT');
+  addIfMissing('format', "TEXT DEFAULT 'pdf'");
   db.exec("UPDATE books SET origin = 'remote' WHERE source = 'remote' AND origin != 'remote'");
   db.exec("UPDATE books SET modified_at = created_at WHERE modified_at IS NULL AND created_at IS NOT NULL");
 
@@ -901,6 +905,16 @@ function migrate(db) {
     addFolderIfMissing('remote_id', 'TEXT');
     addFolderIfMissing('added_at', 'TEXT');
     addFolderIfMissing('last_opened_at', 'TEXT');
+  }
+
+  const hasTags = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tags'").all().length > 0;
+  if (hasTags) {
+    const tcols = db.prepare('PRAGMA table_info(tags)').all().map((c) => c.name);
+    const addTagIfMissing = (name, type) => {
+      if (!tcols.includes(name)) db.exec(`ALTER TABLE tags ADD COLUMN ${name} ${type}`);
+    };
+    addTagIfMissing('color', "TEXT DEFAULT 'slate'");
+    addTagIfMissing('icon', "TEXT DEFAULT 'tag'");
   }
 
   const hasCategories = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'categories'").all().length > 0;
@@ -1360,7 +1374,7 @@ function createStore(dbPath) {
 
     /** Shelf sizes without materialising the rows, for the chip bar. */
     shelfCounts() {
-      const counts = { 'to-read': 0, reading: 0, finished: 0 };
+      const counts = { 'to-read': 0, reading: 0, finished: 0, read: 0 };
       const rows = prepareCached(
         'SELECT shelf, COUNT(*) AS n FROM books WHERE shelf IS NOT NULL GROUP BY shelf'
       ).all();
@@ -1984,6 +1998,14 @@ function createStore(dbPath) {
       return ok;
     },
 
+    addBookTag(bookId, tagIdOrName) {
+      if (typeof tagIdOrName === 'string') {
+        const tagId = this.ensureTag(tagIdOrName);
+        return this.tagBook(bookId, tagId);
+      }
+      return this.tagBook(bookId, tagIdOrName);
+    },
+
     untagBook(bookId, tagId) {
       return this.removeBookTag(bookId, tagId);
     },
@@ -2001,16 +2023,20 @@ function createStore(dbPath) {
       return ok;
     },
 
-    setBookTags(bookId, tagNames) {
-      const names = Array.isArray(tagNames) ? tagNames : [];
+    setBookTags(bookId, tagIdsOrNames) {
+      const items = Array.isArray(tagIdsOrNames) ? tagIdsOrNames : [];
       const setTx = db.transaction(() => {
         db.prepare('DELETE FROM book_tags WHERE book_id = ?').run(bookId);
-        for (const rawName of names) {
-          const clean = String(rawName || '').trim();
-          if (clean) {
-            let row = selectTagByName.get(clean);
-            const tagId = row ? row.id : Number(insertTag.run(clean).lastInsertRowid);
-            insertBookTag.run(bookId, tagId);
+        for (const item of items) {
+          if (typeof item === 'number' && Number.isInteger(item)) {
+            insertBookTag.run(bookId, item);
+          } else {
+            const clean = String(item || '').trim();
+            if (clean) {
+              const row = selectTagByName.get(clean);
+              const tagId = row ? row.id : Number(insertTag.run(clean).lastInsertRowid);
+              insertBookTag.run(bookId, tagId);
+            }
           }
         }
       });
@@ -2023,9 +2049,17 @@ function createStore(dbPath) {
       return selectBookTags.all(bookId).map((r) => r.name);
     },
 
+    getBookTags(bookId) {
+      return this.listBookTagDetails(bookId);
+    },
+
     listBookTagDetails(bookId) {
       return db.prepare(`
-        SELECT t.id, t.name
+        SELECT
+          t.id,
+          t.name,
+          COALESCE(t.color, 'slate') AS color,
+          COALESCE(t.icon, 'tag') AS icon
         FROM book_tags bt
         JOIN tags t ON t.id = bt.tag_id
         WHERE bt.book_id = ?
@@ -2033,14 +2067,65 @@ function createStore(dbPath) {
       `).all(bookId);
     },
 
-    listAllTags() {
+    listTags() {
       return db.prepare(`
-        SELECT t.id, t.name, COUNT(bt.book_id) AS count
+        SELECT
+          t.id,
+          t.name,
+          COALESCE(t.color, 'slate') AS color,
+          COALESCE(t.icon, 'tag') AS icon,
+          COUNT(bt.book_id) AS bookCount
         FROM tags t
         LEFT JOIN book_tags bt ON bt.tag_id = t.id
-        GROUP BY t.id, t.name
+        GROUP BY t.id, t.name, t.color, t.icon
         ORDER BY t.name COLLATE NOCASE ASC
       `).all();
+    },
+
+    listAllTags() {
+      return db.prepare(`
+        SELECT
+          t.id,
+          t.name,
+          COALESCE(t.color, 'slate') AS color,
+          COALESCE(t.icon, 'tag') AS icon,
+          COUNT(bt.book_id) AS count
+        FROM tags t
+        LEFT JOIN book_tags bt ON bt.tag_id = t.id
+        GROUP BY t.id, t.name, t.color, t.icon
+        ORDER BY t.name COLLATE NOCASE ASC
+      `).all();
+    },
+
+    createTag({ name, color, icon } = {}) {
+      const clean = String(name || '').trim();
+      if (!clean) throw new Error('Tag name cannot be empty');
+      const existing = db.prepare('SELECT id, name, color, icon FROM tags WHERE name = ?').get(clean);
+      if (existing) {
+        const nextColor = color !== undefined && color !== null ? (String(color).trim() || 'slate') : (existing.color || 'slate');
+        const nextIcon = icon !== undefined && icon !== null ? (String(icon).trim() || 'tag') : (existing.icon || 'tag');
+        db.prepare('UPDATE tags SET color = ?, icon = ? WHERE id = ?').run(nextColor, nextIcon, existing.id);
+        return { id: existing.id, name: existing.name, color: nextColor, icon: nextIcon };
+      }
+      const nextColor = color !== undefined && color !== null ? (String(color).trim() || 'slate') : 'slate';
+      const nextIcon = icon !== undefined && icon !== null ? (String(icon).trim() || 'tag') : 'tag';
+      const info = db.prepare('INSERT INTO tags (name, color, icon) VALUES (?, ?, ?)').run(clean, nextColor, nextIcon);
+      return { id: Number(info.lastInsertRowid), name: clean, color: nextColor, icon: nextIcon };
+    },
+
+    updateTag(id, { name, color, icon } = {}) {
+      const existing = db.prepare('SELECT id, name, color, icon FROM tags WHERE id = ?').get(id);
+      if (!existing) return null;
+      let nextName = existing.name;
+      if (name !== undefined) {
+        const clean = String(name || '').trim();
+        if (!clean) throw new Error('Tag name cannot be empty');
+        nextName = clean;
+      }
+      const nextColor = color !== undefined && color !== null ? (String(color).trim() || 'slate') : (existing.color || 'slate');
+      const nextIcon = icon !== undefined && icon !== null ? (String(icon).trim() || 'tag') : (existing.icon || 'tag');
+      db.prepare('UPDATE tags SET name = ?, color = ?, icon = ? WHERE id = ?').run(nextName, nextColor, nextIcon, id);
+      return { id: existing.id, name: nextName, color: nextColor, icon: nextIcon };
     },
 
     deleteTag(tagId) {
@@ -2074,6 +2159,107 @@ function createStore(dbPath) {
         WHERE bt.tag_id = ?
         ${orderBy}
       `).all(tagIdOrName);
+    },
+
+    getHomeSignalSnapshot() {
+      const rawBooks = db.prepare(`
+        SELECT
+          id, title, author, format, page_count, last_page,
+          last_opened_at, created_at, folder_id, is_favorite,
+          shelf, cover_path
+        FROM books
+        ORDER BY id ASC
+      `).all();
+
+      const bookTags = db.prepare(`
+        SELECT
+          bt.book_id,
+          bt.tag_id,
+          t.name,
+          COALESCE(t.color, 'slate') AS color,
+          COALESCE(t.icon, 'tag') AS icon
+        FROM book_tags bt
+        JOIN tags t ON t.id = bt.tag_id
+        ORDER BY bt.book_id ASC, t.name COLLATE NOCASE ASC
+      `).all();
+
+      const tagsByBook = new Map();
+      for (const row of bookTags) {
+        if (!tagsByBook.has(row.book_id)) tagsByBook.set(row.book_id, []);
+        tagsByBook.get(row.book_id).push({
+          id: row.tag_id,
+          name: row.name,
+          color: row.color,
+          icon: row.icon
+        });
+      }
+
+      const collections = db.prepare(`
+        SELECT id, name, parent_id, kind
+        FROM folders
+        WHERE kind = 'collection'
+        ORDER BY name COLLATE NOCASE ASC
+      `).all();
+      const collectionIdSet = new Set(collections.map((c) => c.id));
+
+      const historyStatsRows = db.prepare(`
+        SELECT
+          book_id,
+          COUNT(DISTINCT session_started_at) AS session_count
+        FROM reading_history
+        GROUP BY book_id
+      `).all();
+      const historyStatsByBook = new Map(historyStatsRows.map((r) => [r.book_id, r.session_count]));
+
+      const bookCollections = [];
+      const books = rawBooks.map((b) => {
+        const collectionIds = [];
+        if (b.folder_id != null && collectionIdSet.has(b.folder_id)) {
+          collectionIds.push(b.folder_id);
+          bookCollections.push({ book_id: b.id, collection_id: b.folder_id });
+        }
+        const sessionCount = historyStatsByBook.get(b.id) || 0;
+        const openCount = sessionCount > 0 ? sessionCount : (b.last_opened_at ? 1 : 0);
+        return {
+          id: b.id,
+          title: b.title,
+          author: b.author || null,
+          format: b.format || 'pdf',
+          page_count: b.page_count ?? null,
+          last_page: b.last_page ?? null,
+          last_opened_at: b.last_opened_at || null,
+          added_at: b.created_at || null,
+          created_at: b.created_at || null,
+          open_count: openCount,
+          reading_time_ms: 0,
+          favorite: Boolean(b.is_favorite),
+          is_favorite: b.is_favorite ? 1 : 0,
+          shelf: b.shelf || null,
+          cover_path: b.cover_path || null,
+          tags: tagsByBook.get(b.id) || [],
+          collectionIds
+        };
+      });
+
+      const recentBookmarksRow = db.prepare(`
+        SELECT COUNT(*) AS n
+        FROM bookmarks
+        WHERE created_at >= datetime('now', '-30 days')
+      `).get();
+      const highlightsRow = db.prepare(`
+        SELECT COUNT(*) AS n
+        FROM annotations
+        WHERE type = 'highlight'
+      `).get();
+
+      return {
+        books,
+        bookTags,
+        collections,
+        bookCollections,
+        recentBookmarksCount: recentBookmarksRow ? recentBookmarksRow.n : 0,
+        highlightsCount: highlightsRow ? highlightsRow.n : 0
+      };
     },
 
     // ---------- organization / hierarchical categories ----------
@@ -2220,6 +2406,41 @@ function createStore(dbPath) {
       runTx();
       for (const b of affected) store.indexBookMetadata(b.book_id);
       return true;
+    },
+
+    /**
+     * Merge one category into another without touching the filesystem.
+     * Book links are copied with INSERT OR IGNORE, children are re-parented,
+     * then the source row is deleted. All row changes happen in one transaction.
+     * Rejects a self merge, missing ids and a target inside the source subtree
+     * (that would make the target its own descendant after re-parenting).
+     */
+    mergeCategories(sourceId, targetId) {
+      if (Number(sourceId) === Number(targetId)) {
+        throw new Error('Cannot merge a category into itself');
+      }
+      const src = this.getCategory(sourceId);
+      const dst = this.getCategory(targetId);
+      if (!src) throw new Error(`Source category with ID ${sourceId} not found`);
+      if (!dst) throw new Error(`Target category with ID ${targetId} not found`);
+      if (this.getCategoryDescendantIds(src.id).some((id) => Number(id) === Number(dst.id))) {
+        throw new Error('Cannot merge a category into one of its own subcategories (cycle detected)');
+      }
+
+      const links = db.prepare('SELECT book_id FROM book_categories WHERE category_id = ?').all(src.id);
+      const children = db.prepare('SELECT id FROM categories WHERE parent_id = ?').all(src.id);
+      const runTx = db.transaction(() => {
+        const insertLink = db.prepare('INSERT OR IGNORE INTO book_categories (book_id, category_id) VALUES (?, ?)');
+        for (const link of links) insertLink.run(link.book_id, dst.id);
+        db.prepare('DELETE FROM book_categories WHERE category_id = ?').run(src.id);
+        const reparent = db.prepare('UPDATE categories SET parent_id = ? WHERE id = ?');
+        for (const child of children) reparent.run(dst.id, child.id);
+        db.prepare('DELETE FROM categories WHERE id = ?').run(src.id);
+      });
+      runTx();
+
+      for (const link of links) store.indexBookMetadata(link.book_id);
+      return { ...this.getCategory(dst.id), movedBooks: links.length, movedChildren: children.length };
     },
 
     listCategories() {
@@ -2644,6 +2865,58 @@ function createStore(dbPath) {
       return db.prepare('SELECT * FROM folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE ASC').all(parentId);
     },
 
+    findOrCreateLinkedFolder({ name, kind, path: folderPath = null, provider = null, remote_id = null, parent_id = null }) {
+      let existing = null;
+      if (remote_id != null) {
+        existing = db.prepare('SELECT * FROM folders WHERE provider IS ? AND remote_id = ?').get(provider, remote_id);
+      } else if (folderPath != null) {
+        const resolvedPath = path.resolve(folderPath);
+        existing = db.prepare('SELECT * FROM folders WHERE path IS NOT NULL').all()
+          .find((row) => path.resolve(row.path) === resolvedPath) || null;
+      }
+      if (existing) return existing;
+
+      const info = db.prepare(`
+        INSERT INTO folders (name, parent_id, kind, path, provider, remote_id, added_at)
+        VALUES (@name, @parentId, @kind, @path, @provider, @remoteId, @addedAt)
+      `).run({
+        name,
+        parentId: parent_id,
+        kind,
+        path: folderPath == null ? null : path.resolve(folderPath),
+        provider,
+        remoteId: remote_id,
+        addedAt: new Date().toISOString()
+      });
+      return db.prepare('SELECT * FROM folders WHERE id = ?').get(Number(info.lastInsertRowid));
+    },
+
+    backfillFolderMembership() {
+      // Old extraction left the category as the only membership record; only unfiled books can be repaired from it.
+      const folders = db.prepare("SELECT id, name FROM folders WHERE parent_id IS NULL AND kind != 'collection' ORDER BY id ASC").all();
+      const categoryForName = db.prepare("SELECT id FROM categories WHERE parent_id IS NULL AND name = ? COLLATE BINARY");
+      const fileUnassigned = db.prepare(`
+        UPDATE books SET folder_id = @folderId
+        WHERE folder_id IS NULL AND id IN (
+          SELECT bc.book_id
+          FROM book_categories bc
+          JOIN categories c ON c.id = bc.category_id
+          WHERE bc.category_id = @categoryId AND c.parent_id IS NULL AND c.name = @name COLLATE BINARY
+        )
+      `);
+      let filed = 0;
+      const report = folders.map((folder) => {
+        const category = categoryForName.get(folder.name);
+        const categoryId = category ? category.id : null;
+        const count = category
+          ? fileUnassigned.run({ folderId: folder.id, categoryId, name: folder.name }).changes
+          : 0;
+        filed += count;
+        return { id: folder.id, name: folder.name, categoryId, filed: count };
+      });
+      return { folders: report, filed };
+    },
+
     updateFolder(id, patch) {
       const allowed = { name: 'name', path: 'path', bookmark: 'bookmark', provider: 'provider', remote_id: 'remote_id', kind: 'kind', parent_id: 'parent_id' };
       const cols = [];
@@ -2729,6 +3002,70 @@ function createStore(dbPath) {
      * ten-thousand-row array and slicing it in JavaScript.
      */
     listAll({ sort = 'created_at', order = null, limit, offset } = {}) {
+      if (sort === 'category') {
+        const isAsc = order == null || String(order).toLowerCase() === 'asc';
+        const dir = isAsc ? 'ASC' : 'DESC';
+        const sql = `SELECT books.*, (
+            SELECT c.name FROM book_categories bc
+            JOIN categories c ON c.id = bc.category_id
+            WHERE bc.book_id = books.id
+            ORDER BY c.name COLLATE NOCASE ASC LIMIT 1
+          ) AS sort_category
+          FROM books
+          ORDER BY (sort_category IS NULL), sort_category COLLATE NOCASE ${dir},
+                   books.title COLLATE NOCASE ASC
+          ${limitSql(limit, offset)}`;
+        return prepareCached(sql).all();
+      }
+      // Explorer-only sort keys stay here: getOrderBy is shared by favorites,
+      // home and category listings, which must not inherit these expressions.
+      const explorerSorts = {
+        published_at: {
+          expr: `NULLIF(substr(books.published_at, 1, 4), '')`,
+          ascByDefault: true
+        },
+        year: {
+          expr: `NULLIF(substr(books.published_at, 1, 4), '')`,
+          ascByDefault: true
+        },
+        subcategory: {
+          expr: `NULLIF(books.subcategory, '')`,
+          ascByDefault: true
+        },
+        reading_progress: {
+          expr: `(COALESCE(books.last_page, 0) * 1.0 / NULLIF(books.page_count, 0))`,
+          ascByDefault: false
+        },
+        most_opened: {
+          expr: `(SELECT NULLIF(COUNT(*), 0) FROM reading_history WHERE book_id = books.id)`,
+          ascByDefault: false
+        },
+        interest: {
+          expr: `(SELECT SUM(ri.weight) FROM research_interests ri
+                  WHERE books.title LIKE '%' || ri.domain || '%' COLLATE NOCASE
+                     OR books.description LIKE '%' || ri.domain || '%' COLLATE NOCASE
+                     OR EXISTS (
+                       SELECT 1 FROM book_categories bc
+                       JOIN categories c ON c.id = bc.category_id
+                       WHERE bc.book_id = books.id
+                         AND c.name LIKE '%' || ri.domain || '%' COLLATE NOCASE
+                     ))`,
+          ascByDefault: false
+        }
+      };
+      const explorerSort = explorerSorts[sort];
+      if (explorerSort) {
+        const isAsc = order != null
+          ? String(order).toLowerCase() === 'asc'
+          : explorerSort.ascByDefault;
+        const dir = isAsc ? 'ASC' : 'DESC';
+        const sql = `SELECT books.*, ${explorerSort.expr} AS sort_value
+          FROM books
+          ORDER BY (sort_value IS NULL), sort_value COLLATE NOCASE ${dir},
+                   books.title COLLATE NOCASE ASC
+          ${limitSql(limit, offset)}`;
+        return prepareCached(sql).all();
+      }
       const orderBy = getOrderBy(sort, order);
       const sql = `SELECT * FROM books ${orderBy} ${limitSql(limit, offset)}`;
       return prepareCached(sql).all();
@@ -2832,6 +3169,23 @@ function createStore(dbPath) {
         `).run(bookId, count);
       });
       runTx();
+    },
+
+    /**
+     * Verbatim page texts for a book, in page order.
+     *
+     * Consumers (quiz evidence, publication profiling) must quote text that was
+     * really extracted from the document, so this reads the stored page rows
+     * directly and never synthesises content. The limit is clamped to a
+     * positive integer because SQLite's LIMIT rejects negatives and zero would
+     * silently hide every passage.
+     */
+    getBookPageTexts(bookId, { limit } = {}) {
+      const n = Number.isFinite(limit) ? Math.floor(limit) : 600;
+      const safe = n > 0 ? n : 600;
+      return prepareCached(
+        'SELECT page, text FROM book_page_texts WHERE book_id = ? ORDER BY page ASC LIMIT ?'
+      ).all(bookId, safe);
     },
 
     /**
@@ -3121,8 +3475,12 @@ function createStore(dbPath) {
         if (f.readingStatus && f.readingStatus !== 'all') {
           if (f.readingStatus === 'unread' && book.last_opened_at) continue;
           if (f.readingStatus === 'favorite' && !book.is_favorite) continue;
+          if (f.readingStatus === 'to-read' && book.shelf !== 'to-read') continue;
+          if (f.readingStatus === 'reading' && book.shelf !== 'reading') continue;
+          if (f.readingStatus === 'read' && book.shelf !== 'read') continue;
           if (f.readingStatus === 'finished') {
-            if (!book.page_count || !book.last_page || book.last_page < book.page_count) continue;
+            const isFinishedByPages = Boolean(book.page_count && book.last_page && book.last_page >= book.page_count);
+            if (book.shelf !== 'finished' && !isFinishedByPages) continue;
           }
           if (f.readingStatus === 'inprogress') {
             if (!book.last_opened_at || (book.last_page && book.page_count && book.last_page >= book.page_count)) continue;
@@ -4036,6 +4394,209 @@ function createStore(dbPath) {
 
     researchNotificationsClear() {
       return prepareCached('DELETE FROM research_notifications').run().changes;
+    },
+
+    /**
+     * Export workspace & research tables for backup portability.
+     * Probes `sqlite_master` so absent tables never throw.
+     */
+    exportWorkspaceTables() {
+      const tableExists = (name) => Boolean(
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+      );
+      const readTable = (name, orderBy = '') => {
+        if (!tableExists(name)) return [];
+        const suffix = orderBy ? ` ORDER BY ${orderBy}` : '';
+        return db.prepare(`SELECT * FROM ${name}${suffix}`).all();
+      };
+      return {
+        workspace_snapshots: readTable('workspace_snapshots', 'created_at ASC'),
+        research_collections: readTable('research_collections', 'created_at ASC'),
+        collection_items: readTable('collection_items', 'position ASC, created_at ASC'),
+        document_links: readTable('document_links', 'created_at ASC'),
+        page_visits: readTable('page_visits', 'id ASC'),
+        research_notes: readTable('research_notes', 'created_at ASC'),
+        workspace_events: readTable('workspace_events', 'id ASC')
+      };
+    },
+
+    /**
+     * Restore workspace & research tables from a backup payload, remapping
+     * book IDs through `bookIdMap`.
+     */
+    importWorkspaceTables(payload, { bookIdMap, strategy = 'merge' } = {}) {
+      const counts = {
+        workspace_snapshots: 0,
+        research_collections: 0,
+        collection_items: 0,
+        document_links: 0,
+        page_visits: 0,
+        research_notes: 0,
+        workspace_events: 0,
+        total: 0
+      };
+      if (!payload || typeof payload !== 'object') return counts;
+
+      const tableExists = (name) => Boolean(
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+      );
+      const tableColumns = (name) => {
+        if (!tableExists(name)) return new Set();
+        return new Set(db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name));
+      };
+      const resolveBookId = (rawId) => {
+        if (rawId == null) return null;
+        if (!bookIdMap) return Number(rawId);
+        if (bookIdMap instanceof Map) {
+          if (bookIdMap.has(rawId)) return bookIdMap.get(rawId);
+          if (bookIdMap.has(Number(rawId))) return bookIdMap.get(Number(rawId));
+          if (bookIdMap.has(String(rawId))) return bookIdMap.get(String(rawId));
+          return null;
+        }
+        if (typeof bookIdMap === 'object') {
+          if (Object.prototype.hasOwnProperty.call(bookIdMap, rawId)) return bookIdMap[rawId];
+          if (Object.prototype.hasOwnProperty.call(bookIdMap, String(rawId))) return bookIdMap[String(rawId)];
+          return null;
+        }
+        return null;
+      };
+      const insertRow = (table, cols, row, conflictMode = 'IGNORE') => {
+        const usable = cols.filter((c) => Object.prototype.hasOwnProperty.call(row, c) && row[c] !== undefined);
+        if (!usable.length) return 0;
+        const sql = `INSERT OR ${conflictMode} INTO ${table} (${usable.join(', ')}) VALUES (${usable.map((c) => `@${c}`).join(', ')})`;
+        const params = {};
+        for (const c of usable) params[c] = row[c];
+        return db.prepare(sql).run(params).changes;
+      };
+
+      const isReplace = strategy === 'replace';
+      const conflictMode = isReplace ? 'REPLACE' : 'IGNORE';
+
+      const run = db.transaction(() => {
+        if (isReplace) {
+          for (const t of [
+            'workspace_events',
+            'page_visits',
+            'research_notes_fts',
+            'research_notes',
+            'document_links',
+            'collection_items',
+            'research_collections',
+            'workspace_snapshots'
+          ]) {
+            if (tableExists(t)) db.prepare(`DELETE FROM ${t}`).run();
+          }
+        }
+
+        if (Array.isArray(payload.workspace_snapshots) && tableExists('workspace_snapshots')) {
+          const cols = [...tableColumns('workspace_snapshots')];
+          for (const row of payload.workspace_snapshots) {
+            if (!row || !row.id) continue;
+            counts.workspace_snapshots += insertRow('workspace_snapshots', cols, row, conflictMode);
+          }
+        }
+
+        if (Array.isArray(payload.research_collections) && tableExists('research_collections')) {
+          const cols = [...tableColumns('research_collections')];
+          for (const row of payload.research_collections) {
+            if (!row || !row.id || !row.name) continue;
+            counts.research_collections += insertRow('research_collections', cols, row, conflictMode);
+          }
+        }
+
+        if (Array.isArray(payload.collection_items) && tableExists('collection_items')) {
+          const cols = [...tableColumns('collection_items')];
+          for (const row of payload.collection_items) {
+            if (!row || !row.id || !row.collection_id) continue;
+            const next = { ...row };
+            if (next.book_id != null) {
+              const mapped = resolveBookId(next.book_id);
+              if (mapped == null) {
+                if ((next.kind || 'book') === 'book') continue;
+                next.book_id = null;
+              } else {
+                if ((next.kind || 'book') === 'book' && (next.ref_id == null || String(next.ref_id) === String(next.book_id))) {
+                  next.ref_id = String(mapped);
+                }
+                next.book_id = mapped;
+              }
+            }
+            counts.collection_items += insertRow('collection_items', cols, next, conflictMode);
+          }
+        }
+
+        if (Array.isArray(payload.document_links) && tableExists('document_links')) {
+          const cols = [...tableColumns('document_links')];
+          for (const row of payload.document_links) {
+            if (!row || !row.id) continue;
+            const next = { ...row };
+            if (cols.includes('from_book_id') && next.from_book_id != null) {
+              const mappedFrom = resolveBookId(next.from_book_id);
+              if (mappedFrom == null) continue;
+              next.from_book_id = mappedFrom;
+            }
+            if (cols.includes('to_book_id') && next.to_book_id != null) {
+              const mappedTo = resolveBookId(next.to_book_id);
+              if (mappedTo == null) continue;
+              next.to_book_id = mappedTo;
+            }
+            if (cols.includes('book_id') && next.book_id != null) {
+              const mappedBook = resolveBookId(next.book_id);
+              if (mappedBook == null) continue;
+              next.book_id = mappedBook;
+            }
+            counts.document_links += insertRow('document_links', cols, next, conflictMode);
+          }
+        }
+
+        if (Array.isArray(payload.page_visits) && tableExists('page_visits')) {
+          const cols = [...tableColumns('page_visits')].filter((c) => isReplace || c !== 'id');
+          for (const row of payload.page_visits) {
+            if (!row || row.book_id == null) continue;
+            const mapped = resolveBookId(row.book_id);
+            if (mapped == null) continue;
+            const next = { ...row, book_id: mapped };
+            counts.page_visits += insertRow('page_visits', cols, next, conflictMode);
+          }
+        }
+
+        if (Array.isArray(payload.research_notes) && tableExists('research_notes')) {
+          const cols = [...tableColumns('research_notes')];
+          const hasFts = tableExists('research_notes_fts');
+          for (const row of payload.research_notes) {
+            if (!row || !row.id) continue;
+            const next = { ...row };
+            if (next.book_id != null) {
+              next.book_id = resolveBookId(next.book_id);
+            }
+            const changed = insertRow('research_notes', cols, next, conflictMode);
+            if (changed > 0 && hasFts) {
+              db.prepare('DELETE FROM research_notes_fts WHERE note_id = ?').run(next.id);
+              db.prepare('INSERT INTO research_notes_fts (note_id, title, body) VALUES (?, ?, ?)')
+                .run(next.id, next.title || '', next.body || '');
+            }
+            counts.research_notes += changed;
+          }
+        }
+
+        if (Array.isArray(payload.workspace_events) && tableExists('workspace_events')) {
+          const cols = [...tableColumns('workspace_events')].filter((c) => isReplace || c !== 'id');
+          for (const row of payload.workspace_events) {
+            if (!row || !row.kind) continue;
+            counts.workspace_events += insertRow('workspace_events', cols, row, conflictMode);
+          }
+        }
+      });
+
+      run();
+      counts.total = counts.workspace_snapshots
+        + counts.research_collections
+        + counts.collection_items
+        + counts.document_links
+        + counts.page_visits
+        + counts.research_notes
+        + counts.workspace_events;
+      return counts;
     }
   };
 

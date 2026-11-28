@@ -31,6 +31,7 @@
   let lastSignature = null;
   let menuTimer = null;
   let restoring = false;
+  let persistSession = true;
 
   // A shortcut can arrive twice: once through the application menu accelerator
   // and once through the renderer's own key handler. The same command must not
@@ -137,6 +138,7 @@
    * is why an idle app does no disk work at all.
    */
   function scheduleSave({ immediate = false } = {}) {
+    if (!persistSession) return;
     const signature = saveSignature();
     if (signature === lastSignature && !immediate) return;
     clearTimeout(saveTimer);
@@ -160,7 +162,7 @@
   function flushSave({ closedCleanly = true } = {}) {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (!ws) return false;
+    if (!ws || !persistSession) return false;
     const payload = sessionPayload({ closedCleanly });
     lastSignature = saveSignature();
     try {
@@ -1045,6 +1047,32 @@
     return openBook(bookId, options);
   }
 
+  function addBooksToSpace(bookIds, spaceId, books = []) {
+    if (!spaces) return { added: 0, missing: true };
+    const target = spaceById(spaceId);
+    if (!target) return { added: 0, missing: true };
+    if (target.id === spaces.activeId) captureSpace();
+    const tabState = target.id === spaces.activeId ? ws : target.tabState;
+    const existing = new Set(tabState.tabs.filter((tab) => tab.bookId != null).map((tab) => String(tab.bookId)));
+    const titles = new Map((Array.isArray(books) ? books : []).map((book) => [String(book.id), book.title || '']));
+    let added = 0;
+    for (const rawId of Array.isArray(bookIds) ? bookIds : []) {
+      if (rawId == null || existing.has(String(rawId))) continue;
+      Model.addTab(tabState, { bookId: String(rawId), title: titles.get(String(rawId)) || '' });
+      existing.add(String(rawId));
+      added++;
+    }
+    if (added) {
+      target.updatedAt = new Date().toISOString();
+      if (target.id === spaces.activeId) {
+        render();
+        if (window.Spaces && window.Spaces.refresh) window.Spaces.refresh();
+      }
+      scheduleSave({ immediate: true });
+    }
+    return { added, duplicate: Math.max(0, (Array.isArray(bookIds) ? bookIds.length : 0) - added) };
+  }
+
   function spacesList() {
     if (!spaces) return [];
     captureSpace();
@@ -1116,6 +1144,7 @@
   // ------------------------------- workspace ------------------------------
 
   function saveWorkspace() {
+    if (!persistSession) return Promise.resolve(null);
     scheduleSave({ immediate: true });
     return window.flipbook.session
       .snapshot(Model.toStorage(ws, { closedCleanly: true }), 'manual')
@@ -1131,6 +1160,7 @@
 
   function restoreSession() {
     return (async () => {
+      if (!persistSession) return false;
       const saved = await window.flipbook.session.load();
       const hasTabs = saved && (Array.isArray(saved.tabs) || Array.isArray(saved.spaces));
       if (!hasTabs) {
@@ -1215,7 +1245,8 @@
 
   // --------------------------------- boot ---------------------------------
 
-  async function init() {
+  async function init({ restoreSession: shouldRestore = true, persistSession: shouldPersist = true } = {}) {
+    persistSession = shouldPersist;
     if (ready) return true;
     if (initPromise) return initPromise;
     initPromise = (async () => {
@@ -1227,10 +1258,12 @@
       ready = true;
 
       let saved = null;
-      try {
-        saved = await window.flipbook.session.load();
-      } catch (_) {
-        saved = null;
+      if (shouldRestore && persistSession) {
+        try {
+          saved = await window.flipbook.session.load();
+        } catch (_) {
+          saved = null;
+        }
       }
       if (saved) {
         // Normalizing lifts a Phase-1/2 session (a bare tab array) into one space.
@@ -1389,6 +1422,7 @@
     moveSpace,
     moveTabToSpace,
     openBookInSpace,
+    addBooksToSpace,
     spaceOverview,
     getPanel,
     setPanel,

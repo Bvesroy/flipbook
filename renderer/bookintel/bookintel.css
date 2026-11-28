@@ -1,0 +1,88 @@
+/* Batch 4 Book Intelligence — shared shell styles. Feature panels add their
+   own bi-* classes in their own CSS files, scoped under .bookintel. */
+.bookintel {
+  --bi-bg: var(--surface, #f7f6f3);
+  --bi-panel: var(--surface-raised, #ffffff);
+  --bi-ink: var(--text, #1d1d1f);
+  --bi-muted: var(--text-muted, #6e6e73);
+  --bi-line: var(--border, rgba(0, 0, 0, 0.10));
+  --bi-accent: var(--accent, #3b6ea5);
+  --bi-accent-soft: color-mix(in srgb, var(--bi-accent) 12%, transparent);
+  --bi-radius: 12px;
+  --bi-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.05);
+  color: var(--bi-ink);
+  background: var(--bi-bg);
+  min-height: 100%;
+  padding: 28px 32px 56px;
+  box-sizing: border-box;
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+}
+.bookintel *, .bookintel *::before, .bookintel *::after { box-sizing: border-box; }
+.bookintel .bi-header { margin-bottom: 22px; }
+.bookintel .bi-title { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
+.bookintel .bi-subtitle { margin: 6px 0 0; color: var(--bi-muted); font-size: 13.5px; }
+.bookintel .bi-tabs {
+  display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 20px;
+  border-bottom: 1px solid var(--bi-line); padding-bottom: 8px;
+}
+.bookintel .bi-tab {
+  appearance: none; border: 0; background: transparent; color: var(--bi-muted);
+  font: inherit; font-size: 13px; padding: 8px 12px; border-radius: 8px;
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+.bookintel .bi-tab:hover { background: var(--bi-accent-soft); color: var(--bi-ink); }
+.bookintel .bi-tab.is-active { background: var(--bi-accent-soft); color: var(--bi-accent); font-weight: 600; }
+.bookintel .bi-tab:focus-visible { outline: 2px solid var(--bi-accent); outline-offset: 2px; }
+.bookintel .bi-tab-icon { opacity: 0.75; font-size: 12px; }
+.bookintel .bi-stage { min-height: 400px; }
+.bookintel .bi-panel { animation: bi-fade 180ms ease both; }
+@keyframes bi-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.bookintel .bi-card {
+  background: var(--bi-panel); border: 1px solid var(--bi-line);
+  border-radius: var(--bi-radius); padding: 18px; box-shadow: var(--bi-shadow);
+}
+.bookintel .bi-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.bookintel .bi-row { display: flex; align-items: center; gap: 10px; }
+.bookintel .bi-spread { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bookintel .bi-muted { color: var(--bi-muted); }
+.bookintel .bi-small { font-size: 12px; }
+.bookintel .bi-mono { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
+.bookintel .bi-btn {
+  appearance: none; border: 1px solid var(--bi-line); background: var(--bi-panel);
+  color: var(--bi-ink); font: inherit; font-size: 13px; padding: 7px 12px;
+  border-radius: 8px; cursor: pointer; transition: background 140ms ease, border-color 140ms ease;
+}
+.bookintel .bi-btn:hover { background: var(--bi-accent-soft); border-color: var(--bi-accent); }
+.bookintel .bi-btn:focus-visible { outline: 2px solid var(--bi-accent); outline-offset: 2px; }
+.bookintel .bi-btn.primary { background: var(--bi-accent); color: #fff; border-color: var(--bi-accent); }
+.bookintel .bi-input, .bookintel .bi-select {
+  width: 100%; font: inherit; font-size: 13px; padding: 8px 10px;
+  border: 1px solid var(--bi-line); border-radius: 8px;
+  background: var(--bi-panel); color: var(--bi-ink);
+}
+.bookintel .bi-input:focus-visible, .bookintel .bi-select:focus-visible { outline: 2px solid var(--bi-accent); outline-offset: 1px; }
+.bookintel .bi-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+  border-radius: 999px; font-size: 11.5px; background: var(--bi-accent-soft); color: var(--bi-accent);
+}
+.bookintel .bi-bar { height: 5px; border-radius: 999px; background: var(--bi-line); overflow: hidden; }
+.bookintel .bi-bar > span { display: block; height: 100%; background: var(--bi-accent); border-radius: inherit; }
+.bookintel .bi-empty {
+  padding: 40px 20px; text-align: center; color: var(--bi-muted);
+  border: 1px dashed var(--bi-line); border-radius: var(--bi-radius); font-size: 13.5px;
+}
+.bookintel .bi-error { color: #b3261e; font-size: 13px; padding: 12px; border-radius: 8px; background: rgba(179, 38, 30, 0.08); }
+.bookintel .bi-section-title { font-size: 15px; font-weight: 620; margin: 0 0 12px; }
+.bookintel .bi-list { list-style: none; margin: 0; padding: 0; }
+.bookintel .bi-list > li { padding: 10px 0; border-bottom: 1px solid var(--bi-line); }
+.bookintel .bi-list > li:last-child { border-bottom: 0; }
+.bookintel .bi-scroll { max-height: 520px; overflow: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .bookintel .bi-panel { animation: none; }
+  .bookintel .bi-tab { transition: none; }
+}
+@media (max-width: 720px) {
+  .bookintel { padding: 18px 16px 40px; }
+  .bookintel .bi-grid { grid-template-columns: 1fr; }
+}

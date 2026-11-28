@@ -1,0 +1,10 @@
+/* Batch 5 / drawing-studio — scoped additive styles. All selectors under [data-b5="drawing-studio"]. */
+[data-b5="drawing-studio"] { font: inherit; color: var(--fg-primary, inherit); }
+[data-b5="drawing-studio"] .b5-panel-title { font-weight: 650; font-size: 13px; letter-spacing: .02em; margin-bottom: 8px; }
+[data-b5="drawing-studio"] .b5-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+[data-b5="drawing-studio"] .b5-btn { font: inherit; font-size: 12px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border-hairline, rgba(127,127,127,.35)); background: var(--bg-elevated, rgba(127,127,127,.08)); color: inherit; cursor: pointer; }
+[data-b5="drawing-studio"] .b5-btn:hover { border-color: var(--accent, #5b8def); }
+[data-b5="drawing-studio"] .b5-btn.is-active { background: var(--accent, #5b8def); color: var(--fg-on-accent, #fff); }
+[data-b5="drawing-studio"] .b5-btn:focus-visible { outline: 2px solid var(--accent, #5b8def); outline-offset: 2px; }
+[data-b5="drawing-studio"] .b5-input, [data-b5="drawing-studio"] textarea { font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border-hairline, rgba(127,127,127,.35)); background: var(--bg-elevated, transparent); color: inherit; }
+@media (prefers-reduced-motion: reduce) { [data-b5="drawing-studio"] * { animation-duration: .001ms !important; transition-duration: .001ms !important; } }

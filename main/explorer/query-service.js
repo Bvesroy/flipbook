@@ -410,7 +410,14 @@ function createQueryService({ store } = {}) {
       add(`${SYNC_STATE_SQL} = ?`, String(filters.syncState));
     }
     if (filters.folderId != null) {
-      add('b.folder_id = ?', Number(filters.folderId));
+      add(`b.folder_id IN (
+        WITH RECURSIVE subtree(id) AS (
+          SELECT id FROM folders WHERE id = ?
+          UNION
+          SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
+        )
+        SELECT id FROM subtree
+      )`, Number(filters.folderId));
     }
     if (filters.dirPath) {
       const dir = String(filters.dirPath).replace(/[\\/]+$/, '');
@@ -718,11 +725,11 @@ function createQueryService({ store } = {}) {
   // --------------------------------- folders --------------------------------
 
   /**
-   * The user's real directory tree, derived from where their files actually are.
+   * The user's filesystem and registered folder links share one browseable tree.
    *
-   * Nothing is stored and nothing is rewritten: the hierarchy in the view is the
-   * hierarchy on disk, which is the only way "never flatten or rearrange the
-   * user's filesystem" can be true of a view as well as of an action.
+   * Local directories still follow the paths documents actually occupy; links
+   * add identity and cloud folders add a place to browse documents with no disk
+   * path at all.
    */
   function folders({ scope = 'offline', filters = {} } = {}) {
     const built = predicate({ filters: { ...filters, scope } });
@@ -748,19 +755,27 @@ function createQueryService({ store } = {}) {
       if (!dir || dir === '.' || dir === row.path) continue;
       dirs.add(nodePath.resolve(dir));
     }
-    for (const folder of store.listFolders()) {
-      if (!folder || folder.kind === 'collection' || !folder.path) continue;
-      dirs.add(nodePath.resolve(folder.path));
-    }
+    const rootFolders = store.listRootFolders();
+    const folderRows = [];
+    const seenFolders = new Set();
+    const visitFolder = (folder) => {
+      if (!folder || folder.kind === 'collection' || seenFolders.has(folder.id)) return;
+      seenFolders.add(folder.id);
+      folderRows.push(folder);
+      for (const child of store.listChildFolders(folder.id)) visitFolder(child);
+    };
+    rootFolders.forEach(visitFolder);
 
-    if (!dirs.size) return { roots: [] };
+    for (const folder of folderRows) {
+      if (folder.path) dirs.add(nodePath.resolve(folder.path));
+    }
 
     // Root the tree at the deepest directory every document shares. A single
     // library in ~/Documents/Papers therefore opens at Papers, not at "/" with
     // Users and Volumes beside it, and two libraries on different volumes open
     // at the one place they genuinely have in common.
     const split = (value) => value.split('/').filter(Boolean);
-    let prefix = split([...dirs][0]);
+    let prefix = dirs.size ? split([...dirs][0]) : [];
     for (const dir of dirs) {
       const parts = split(dir);
       let index = 0;
@@ -773,8 +788,12 @@ function createQueryService({ store } = {}) {
     const ensure = (dir) => {
       if (nodes.has(dir)) return nodes.get(dir);
       const node = {
+        key: `dir:${dir}`,
         path: dir,
         name: nodePath.basename(dir) || dir,
+        folderId: null,
+        provider: null,
+        remoteId: null,
         bookCount: 0,
         totalCount: 0,
         children: [],
@@ -797,7 +816,7 @@ function createQueryService({ store } = {}) {
         cursor = parent;
       }
     }
-    ensure(rootPath);
+    if (dirs.size) ensure(rootPath);
 
     for (const row of rows) {
       const dir = nodePath.dirname(row.path);
@@ -806,16 +825,48 @@ function createQueryService({ store } = {}) {
       if (node) node.bookCount += 1;
     }
 
-    for (const folder of store.listFolders()) {
-      if (!folder || folder.kind === 'collection' || !folder.path) continue;
-      const node = nodes.get(nodePath.resolve(folder.path));
-      if (!node) continue;
-      node.kind = 'folder-link';
-      node.folderId = folder.id;
-      try {
-        fs.statSync(node.path);
-      } catch (_) {
-        node.missing = true;
+    const folderNodes = new Map();
+    if (folderRows.length) {
+      const ids = folderRows.map((folder) => folder.id);
+      const counts = stmt(`
+        SELECT folder_id, COUNT(*) AS count
+          FROM books
+         WHERE deleted_at IS NULL AND folder_id IN (${ids.map(() => '?').join(',')})
+         GROUP BY folder_id
+      `).all(...ids);
+      const countsByFolder = new Map(counts.map((row) => [row.folder_id, row.count]));
+      for (const folder of folderRows) {
+        let node;
+        if (folder.path) {
+          node = nodes.get(nodePath.resolve(folder.path));
+          if (!node) continue;
+          node.kind = 'folder-link';
+          node.folderId = folder.id;
+          node.provider = folder.provider || null;
+          node.remoteId = folder.remote_id || null;
+          node.name = folder.name || node.name;
+          node.bookCount = countsByFolder.get(folder.id) || 0;
+          try {
+            fs.statSync(node.path);
+          } catch (_) {
+            node.missing = true;
+          }
+        } else {
+          node = {
+            key: `link:${folder.id}`,
+            name: folder.name,
+            kind: 'cloud-folder',
+            path: null,
+            folderId: folder.id,
+            provider: folder.provider || null,
+            remoteId: folder.remote_id || null,
+            bookCount: countsByFolder.get(folder.id) || 0,
+            totalCount: 0,
+            missing: false,
+            children: []
+          };
+        }
+        folderNodes.set(folder.id, node);
       }
     }
 
@@ -829,6 +880,29 @@ function createQueryService({ store } = {}) {
       const parent = nodes.get(nodePath.dirname(node.path));
       if (parent) parent.children.push(node);
       else roots.push(node);
+    }
+
+    for (const folder of folderRows) {
+      const node = folderNodes.get(folder.id);
+      if (!node) continue;
+      if (folder.parent_id != null && folderNodes.has(folder.parent_id)) {
+        const parent = folderNodes.get(folder.parent_id);
+        const hasDescendant = (candidate, target, seen = new Set()) => {
+          if (candidate === target) return true;
+          if (seen.has(candidate)) return false;
+          seen.add(candidate);
+          return candidate.children.some((child) => hasDescendant(child, target, seen));
+        };
+        if (!parent.children.includes(node) && !hasDescendant(node, parent)) parent.children.push(node);
+        const priorParent = node.path && nodes.get(nodePath.dirname(node.path));
+        if (priorParent && priorParent !== parent) {
+          priorParent.children = priorParent.children.filter((child) => child !== node);
+        }
+        const rootIndex = roots.indexOf(node);
+        if (rootIndex !== -1) roots.splice(rootIndex, 1);
+      } else if (!node.path && !roots.includes(node)) {
+        roots.push(node);
+      }
     }
 
     const rollUp = (node) => {

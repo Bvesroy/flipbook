@@ -151,8 +151,12 @@ function createWorkspaceStore({ db } = {}) {
       name: row.name,
       description: row.description || '',
       color: row.color || null,
+      icon: row.icon || null,
+      sourceType: row.source_type || 'local',
+      sourceUrl: row.source_url || null,
       coverPath: row.cover_path || null,
       folderId: row.folder_id || null,
+      parentId: row.parent_id || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       itemCount: stmt('SELECT COUNT(*) AS n FROM collection_items WHERE collection_id = ?').get(row.id).n
@@ -167,12 +171,52 @@ function createWorkspaceStore({ db } = {}) {
       .map((row) => mapCollection(row, { withItems }));
   }
 
-  function createCollection({ name, description = '', color = null, coverPath = null, folderId = null } = {}) {
+  function validateParentLink(id, parentId) {
+    if (parentId == null || parentId === '') return null;
+    const targetParentId = String(parentId);
+    if (id != null && targetParentId === id) {
+      throw new Error('Cannot link a collection inside itself or its own sub-collection');
+    }
+    const parent = stmt('SELECT id, parent_id FROM research_collections WHERE id = ?').get(targetParentId);
+    if (!parent) throw new Error('Target parent collection does not exist');
+    let cursor = parent.parent_id;
+    const seen = new Set([targetParentId]);
+    while (cursor) {
+      if (id != null && cursor === id) {
+        throw new Error('Cannot link a collection inside itself or its own sub-collection');
+      }
+      if (seen.has(cursor)) break;
+      seen.add(cursor);
+      const row = stmt('SELECT parent_id FROM research_collections WHERE id = ?').get(cursor);
+      cursor = row ? row.parent_id : null;
+    }
+    return targetParentId;
+  }
+
+  function createCollection({
+    name,
+    description = '',
+    color = null,
+    icon = null,
+    sourceType = 'local',
+    sourceUrl = null,
+    coverPath = null,
+    folderId = null,
+    parentId = null
+  } = {}) {
     const trimmed = String(name || '').trim();
     if (!trimmed) throw new Error('A collection needs a name');
+    const safeIcon = ['books', 'bookmark', 'heart', 'sparkles', 'tag', 'flask', 'doc', 'folder', 'note', 'clock'].includes(icon)
+      ? icon
+      : null;
+    const safeSourceType = sourceType === 'google-drive' ? 'google-drive' : 'local';
+    const safeSourceUrl = safeSourceType === 'google-drive' && sourceUrl ? String(sourceUrl).trim() : null;
+    const safeParentId = validateParentLink(null, parentId);
     const id = newId('col');
-    stmt('INSERT INTO research_collections (id, name, description, color, cover_path, folder_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, trimmed, description, color, coverPath, folderId, now(), now());
+    stmt(`INSERT INTO research_collections
+      (id, name, description, color, icon, source_type, source_url, cover_path, folder_id, parent_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, trimmed, description, color, safeIcon, safeSourceType, safeSourceUrl, coverPath, folderId, safeParentId, now(), now());
     return mapCollection(stmt('SELECT * FROM research_collections WHERE id = ?').get(id), { withItems: true });
   }
 
@@ -181,17 +225,42 @@ function createWorkspaceStore({ db } = {}) {
     if (!row) return null;
     const coverVal = patch.coverPath !== undefined ? patch.coverPath : (patch.cover !== undefined ? patch.cover : row.cover_path);
     const folderVal = patch.folderId !== undefined ? patch.folderId : row.folder_id;
-    stmt('UPDATE research_collections SET name = ?, description = ?, color = ?, cover_path = ?, folder_id = ?, updated_at = ? WHERE id = ?')
+    const parentVal = patch.parentId !== undefined ? validateParentLink(id, patch.parentId) : row.parent_id;
+    const iconVal = patch.icon !== undefined
+      ? (['books', 'bookmark', 'heart', 'sparkles', 'tag', 'flask', 'doc', 'folder', 'note', 'clock'].includes(patch.icon) ? patch.icon : null)
+      : row.icon;
+    const sourceType = patch.sourceType === undefined
+      ? (row.source_type || 'local')
+      : (patch.sourceType === 'google-drive' ? 'google-drive' : 'local');
+    const sourceUrl = sourceType === 'google-drive'
+      ? (patch.sourceUrl !== undefined ? (patch.sourceUrl ? String(patch.sourceUrl).trim() : null) : row.source_url)
+      : null;
+    stmt(`UPDATE research_collections
+      SET name = ?, description = ?, color = ?, icon = ?, source_type = ?, source_url = ?, cover_path = ?, folder_id = ?, parent_id = ?, updated_at = ?
+      WHERE id = ?`)
       .run(patch.name != null ? String(patch.name).trim() || row.name : row.name,
         patch.description != null ? patch.description : row.description,
         patch.color !== undefined ? patch.color : row.color,
-        coverVal, folderVal,
+        iconVal, sourceType, sourceUrl, coverVal, folderVal, parentVal,
         now(), id);
+    return mapCollection(stmt('SELECT * FROM research_collections WHERE id = ?').get(id), { withItems: true });
+  }
+
+  function linkCollection(id, parentId) {
+    const row = stmt('SELECT * FROM research_collections WHERE id = ?').get(id);
+    if (!row) throw new Error('Unknown collection');
+    const safeParentId = validateParentLink(id, parentId);
+    stmt('UPDATE research_collections SET parent_id = ?, updated_at = ? WHERE id = ?')
+      .run(safeParentId, now(), id);
     return mapCollection(stmt('SELECT * FROM research_collections WHERE id = ?').get(id), { withItems: true });
   }
 
   function deleteCollection(id) {
     db.transaction(() => {
+      const row = stmt('SELECT parent_id FROM research_collections WHERE id = ?').get(id);
+      if (row) {
+        stmt('UPDATE research_collections SET parent_id = ? WHERE parent_id = ?').run(row.parent_id || null, id);
+      }
       stmt('DELETE FROM collection_items WHERE collection_id = ?').run(id);
       stmt('DELETE FROM research_collections WHERE id = ?').run(id);
     })();
@@ -228,6 +297,27 @@ function createWorkspaceStore({ db } = {}) {
     return stmt('SELECT * FROM collection_items WHERE collection_id = ? ORDER BY position ASC, rowid ASC')
       .all(collectionId)
       .map(mapCollectionItem);
+  }
+
+  function collectionBooks(collectionId, { sort = 'created_at', order = 'desc' } = {}) {
+    const sortColumns = {
+      title: 'b.title',
+      author: 'b.author',
+      category: 'b.category',
+      subcategory: 'b.subcategory',
+      created_at: 'b.created_at',
+      last_opened_at: 'b.last_opened_at',
+      page_count: 'b.page_count',
+      published_at: 'b.published_at',
+      file_size: 'b.file_size'
+    };
+    const column = sortColumns[sort] || sortColumns.created_at;
+    const direction = String(order).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+    return stmt(`SELECT b.* FROM books b
+      JOIN collection_items i ON i.book_id = b.id
+      WHERE i.collection_id = ? AND i.kind = 'book'
+      ORDER BY (${column} IS NULL), ${column} COLLATE NOCASE ${direction}, b.title COLLATE NOCASE ASC`)
+      .all(collectionId);
   }
 
   function moveCollectionItem(itemId, targetCollectionId) {
@@ -798,10 +888,12 @@ function createWorkspaceStore({ db } = {}) {
     listCollections,
     createCollection,
     updateCollection,
+    linkCollection,
     deleteCollection,
     addCollectionItem,
     removeCollectionItem,
     listCollectionItems,
+    collectionBooks,
     collectionsForBook,
     moveCollectionItem,
     searchCollection,

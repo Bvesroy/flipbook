@@ -261,10 +261,15 @@
   // -------------------------------- navigation ------------------------------
 
   function open(scope = null, options = {}) {
-    const next = commit({
-      scope: scope && ['offline', 'cloud', 'all'].includes(scope) ? scope : currentState().scope,
-      ...options
-    });
+    const nextScope = scope && ['offline', 'cloud', 'all'].includes(scope) ? scope : currentState().scope;
+    const changes = { scope: nextScope, ...options };
+    // A folder key means "this node of this scope's tree". Carrying it into a
+    // section that does not contain the node would open a view of nothing.
+    if (nextScope !== currentState().scope && !('folderKey' in options)) {
+      changes.folderKey = null;
+      changes.folderPath = null;
+    }
+    const next = commit(changes);
     if (!root) return;
     syncChrome();
     load();
@@ -278,15 +283,29 @@
     // Folders and categories keep their drill state; every other mode reads the
     // whole section, so the drill filter is cleared rather than silently
     // narrowing a view that has no breadcrumb to explain it.
-    if (mode !== 'folders' && currentState().folderPath) {
-      commit((state) => ({ ...state, folderPath: null, filters: { ...state.filters } }));
+    const state = currentState();
+    if (mode !== 'folders' && (state.folderKey || state.folderPath)) {
+      commit((next) => ({ ...next, folderKey: null, folderPath: null, filters: { ...next.filters } }));
     }
     syncChrome();
     load();
   }
 
-  function enterFolder(path) {
-    commit((state) => ({ ...state, folderPath: path, mode: 'folders' }));
+  /**
+   * Drill into a folder node.
+   *
+   * The view names a node by its `key` (`dir:/a/b` or `link:12`), which is the
+   * one identifier that works for a directory and a Drive folder alike. A plain
+   * path is still accepted because that is what older callers pass, and `null`
+   * goes back to the root of the tree.
+   */
+  function enterFolder(target) {
+    let key = null;
+    if (typeof target === 'string' && target) {
+      key = /^(dir:|link:)/.test(target) ? target : `dir:${target}`;
+    }
+    const folderPath = key && key.startsWith('dir:') ? key.slice(4) : null;
+    commit((state) => ({ ...state, folderKey: key, folderPath, mode: 'folders', selection: [], anchorId: null }));
     syncChrome();
     load();
   }
@@ -306,7 +325,14 @@
 
   function paramsFor(state) {
     const filters = { ...state.filters };
-    if (state.mode === 'folders' && state.folderPath) filters.dirPath = state.folderPath;
+    // A folder key is one idea with two ways of being stored: a directory is a
+    // path prefix on `books.path`, a registered folder (Drive included) is a
+    // row in `folders` and matches by membership.
+    const key = state.folderKey || (state.folderPath ? `dir:${state.folderPath}` : null);
+    if (state.mode === 'folders' && key) {
+      if (key.startsWith('dir:')) filters.dirPath = key.slice(4);
+      else if (key.startsWith('link:')) filters.folderId = Number(key.slice(5));
+    }
     if (state.smartCollectionId != null) filters.smartCollectionId = state.smartCollectionId;
     return {
       scope: state.scope,
@@ -442,6 +468,7 @@
       sort: state.sort,
       order: state.order,
       folderPath: state.folderPath || null,
+      folderKey: state.folderKey || (state.folderPath ? `dir:${state.folderPath}` : null),
       smartCollectionId: state.smartCollectionId == null ? null : state.smartCollectionId,
       selection: new Set(state.selection || []),
       focusId: state.focusId || null,
@@ -973,8 +1000,12 @@
       enterFolder,
       upFolder: () => {
         const state = currentState();
-        if (!state.folderPath) return;
-        const parts = state.folderPath.split('/');
+        const key = state.folderKey || (state.folderPath ? `dir:${state.folderPath}` : null);
+        if (!key) return;
+        // A registered folder's parent is the tree's business, not a string's:
+        // the view climbs it through the breadcrumb, which knows the ancestors.
+        if (!key.startsWith('dir:')) return;
+        const parts = key.slice(4).split('/');
         parts.pop();
         enterFolder(parts.join('/') || null);
       },

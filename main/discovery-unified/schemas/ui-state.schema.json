@@ -1,0 +1,378 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flipbook.local/schemas/discovery-unified/ui-state.schema.json",
+  "title": "FDE renderer state snapshot",
+  "description": "Shape of the snapshot returned by renderer/discovery-v2/core/state.js createState().get() and passed to every subscriber. Authority: DEFAULT_DISCOVERY_STATE in renderer/discovery-v2/core/state.js:25-47 (the complete whitelist: query, results, status, error, progress, sources, recentSearches, suggestions, history, preferences, selection, graph, updatedAt). Only 'preferences' and 'recentSearches' are persisted; all other fields are rebuilt each run. get() returns a clone, so validation of a snapshot never sees live state.",
+  "$comment": "Enum values are copied from main/discovery-unified/constants.js (SOURCE_STATUS, QUERY_INTENTS, QUERY_SCOPES, SORT_ORDERS) and the status comment in state.js:31. Document payloads carried by results/sources/graph are validated with ../schema.json ($defs UnifiedDocument / ConnectorDescriptor / GraphNode / GraphEdge). This schema constrains the renderer-facing shell only and is intentionally open where the state container merges arbitrary initial patches.",
+  "type": "object",
+  "required": [
+    "query",
+    "results",
+    "status",
+    "error",
+    "progress",
+    "sources",
+    "recentSearches",
+    "suggestions",
+    "history",
+    "preferences",
+    "selection",
+    "graph",
+    "updatedAt"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "query": { "$ref": "#/$defs/QueryState" },
+    "results": {
+      "title": "Results",
+      "description": "Current ranked or streamed result rows. Each row is a UnifiedDocument; full validation uses https://flipbook.local/schemas/discovery-unified.json#/$defs/UnifiedDocument.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/ResultDocument" }
+    },
+    "status": { "$ref": "#/$defs/FdeStatus" },
+    "error": { "$ref": "#/$defs/NullableStateError" },
+    "progress": { "$ref": "#/$defs/Progress" },
+    "sources": {
+      "title": "Sources",
+      "description": "Connector descriptors from registry.list(); full validation uses ../schema.json#/$defs/ConnectorDescriptor.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/SourceDescriptor" }
+    },
+    "recentSearches": {
+      "title": "RecentSearches",
+      "description": "Persisted under discovery.v2.recentSearches. Entries are query text strings; object entries are tolerated because hydrate() merges whatever the settings bridge returns.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/TextOrRecord" }
+    },
+    "suggestions": {
+      "title": "Suggestions",
+      "description": "Autocomplete candidates; may be plain strings or label-bearing records.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/TextOrRecord" }
+    },
+    "history": {
+      "title": "History",
+      "description": "Search-history entries from the unified store, in most-recent-first order.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/OpenRecord" }
+    },
+    "preferences": { "$ref": "#/$defs/Preferences" },
+    "selection": { "$ref": "#/$defs/Selection" },
+    "graph": { "$ref": "#/$defs/NullableGraphState" },
+    "updatedAt": { "$ref": "#/$defs/NullableIsoDateTime" }
+  },
+  "$defs": {
+    "OpenRecord": {
+      "title": "OpenRecord",
+      "description": "Deliberately open object: the state container merges arbitrary initial patches and store records, so unknown keys are preserved rather than rejected.",
+      "type": "object",
+      "additionalProperties": true
+    },
+    "TextOrRecord": {
+      "title": "TextOrRecord",
+      "description": "A search/suggestion entry. Producers should prefer plain text; record form is accepted because hydrate() reads values back from the settings bridge verbatim.",
+      "oneOf": [
+        { "type": "string" },
+        { "$ref": "#/$defs/OpenRecord" }
+      ]
+    },
+    "NullableString": {
+      "oneOf": [{ "type": "string" }, { "type": "null" }]
+    },
+    "NullableIsoDateTime": {
+      "title": "NullableIsoDateTime",
+      "description": "updatedAt is null until the first set(); after that it is the ISO timestamp written by state.js:197.",
+      "oneOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$"
+        },
+        { "type": "null" }
+      ]
+    },
+    "FdeStatus": {
+      "title": "FdeStatus",
+      "description": "Top-level UI status vocabulary from state.js:31. 'partial' means some sources failed but usable results were kept; it is not a success synonym.",
+      "type": "string",
+      "enum": ["idle", "searching", "complete", "partial", "failed", "cancelled"]
+    },
+    "SourceStatus": {
+      "title": "SourceStatus",
+      "description": "Per-source status from constants.js SOURCE_STATUS, mirrored by ipc-contract.js EVENTS.statuses.",
+      "type": "string",
+      "enum": ["searching", "complete", "failed", "unavailable", "cancelled"]
+    },
+    "Intent": {
+      "type": "string",
+      "enum": ["keyword", "semantic", "question", "entity"]
+    },
+    "Scope": {
+      "type": "string",
+      "enum": ["all", "external", "library"]
+    },
+    "SortOrder": {
+      "type": "string",
+      "enum": ["relevance", "date", "citations", "title"]
+    },
+    "DocumentKind": {
+      "type": "string",
+      "enum": ["book", "paper", "article", "dataset", "code", "webpage", "document", "audio", "image"]
+    },
+    "Availability": {
+      "type": "string",
+      "enum": ["open_access", "preview", "licensed", "restricted", "unknown"]
+    },
+    "OperatorState": {
+      "title": "OperatorState",
+      "description": "Query operators. Defaults to {} in state.js; the query layer fills the documented keys, so all are optional and unknown keys are preserved.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "exact": { "type": "array", "items": { "type": "string" } },
+        "exclude": { "type": "array", "items": { "type": "string" } },
+        "site": { "type": "array", "items": { "type": "string" } },
+        "author": { "type": "string" },
+        "yearFrom": { "oneOf": [{ "type": "integer" }, { "type": "null" }] },
+        "yearTo": { "oneOf": [{ "type": "integer" }, { "type": "null" }] }
+      }
+    },
+    "FilterState": {
+      "title": "FilterState",
+      "description": "Query filters. Defaults to {} in state.js; optional keys mirror ipc-contract.js RULES['unified:search'].filters.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "kind": { "$ref": "#/$defs/DocumentKind" },
+        "yearFrom": { "oneOf": [{ "type": "integer" }, { "type": "null" }] },
+        "yearTo": { "oneOf": [{ "type": "integer" }, { "type": "null" }] },
+        "openAccess": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/NullableString" },
+        "license": { "type": "string" },
+        "availability": { "$ref": "#/$defs/Availability" }
+      }
+    },
+    "QueryState": {
+      "title": "QueryState",
+      "description": "Renderer query snapshot; field-for-field the SearchQuery shape in ../schema.json#/$defs/SearchQuery with the same defaults as state.js:26-29.",
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["text", "expanded", "intent", "operators", "filters", "scope", "sources", "sort", "advanced"],
+      "properties": {
+        "text": { "type": "string" },
+        "expanded": { "type": "array", "items": { "type": "string" } },
+        "intent": { "$ref": "#/$defs/Intent" },
+        "operators": { "$ref": "#/$defs/OperatorState" },
+        "filters": { "$ref": "#/$defs/FilterState" },
+        "scope": { "$ref": "#/$defs/Scope" },
+        "sources": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "sort": { "$ref": "#/$defs/SortOrder" },
+        "advanced": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Open extension bag; ipc-contract.js also carries limit/offset/searchId/force here in some call paths."
+        }
+      },
+      "examples": [
+        {
+          "text": "semantic search",
+          "expanded": [],
+          "intent": "semantic",
+          "operators": {},
+          "filters": {},
+          "scope": "all",
+          "sources": [],
+          "sort": "relevance",
+          "advanced": {}
+        }
+      ]
+    },
+    "ResultDocument": {
+      "title": "ResultDocument",
+      "description": "Minimal renderer-side contract for one result row: a stable id. Validate the full record against ../schema.json#/$defs/UnifiedDocument at the IPC boundary.",
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "score": { "oneOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] }
+      }
+    },
+    "SourceDescriptor": {
+      "title": "SourceDescriptor",
+      "description": "Minimal renderer-side connector descriptor: stable id. Full descriptor validation uses ../schema.json#/$defs/ConnectorDescriptor.",
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["scientific", "books", "general", "additional"] }
+      }
+    },
+    "StateError": {
+      "title": "StateError",
+      "description": "Set by bootstrap.js as {message: errorMessage(err)}; some callers also include a code. code is an open string because renderer-local codes (NO_IPC_BRIDGE, IPC_ERROR, DOWNLOAD_NOT_PERMITTED, NO_URL) are not IPC bridge codes.",
+      "type": "object",
+      "required": ["message"],
+      "additionalProperties": true,
+      "properties": {
+        "message": { "type": "string" },
+        "code": { "type": "string" }
+      }
+    },
+    "NullableStateError": {
+      "oneOf": [{ "$ref": "#/$defs/StateError" }, { "type": "null" }]
+    },
+    "SourceProgress": {
+      "title": "SourceProgress",
+      "description": "One connector's live progress. keyed by source id in progress; ms and error are nullable because bootstrap.js:153-155 writes null when the event omits them.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "status": { "$ref": "#/$defs/SourceStatus" },
+        "count": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+        "ms": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+        "error": { "$ref": "#/$defs/NullableString" }
+      },
+      "examples": [
+        { "status": "complete", "count": 42, "error": null },
+        { "status": "searching", "count": 3, "ms": 1200, "error": null }
+      ]
+    },
+    "ProgressSummary": {
+      "title": "ProgressSummary",
+      "description": "The 'summary' key is written by the 'done' event handler (bootstrap.js:163-168); it is not a source status record.",
+      "type": "object",
+      "required": ["total", "elapsedMs", "partial"],
+      "additionalProperties": true,
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "elapsedMs": { "type": "number", "minimum": 0 },
+        "partial": { "type": "boolean" }
+      }
+    },
+    "Progress": {
+      "title": "Progress",
+      "description": "source-id -> SourceProgress, plus an optional 'summary' entry from the done event.",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/SourceProgress" },
+          { "$ref": "#/$defs/ProgressSummary" }
+        ]
+      }
+    },
+    "Preferences": {
+      "title": "Preferences",
+      "description": "The only whitelisted persisted preference bag (state.js:49). hydrate() merges stored values over these defaults, so all four defaults are always present; unknown keys are preserved for forward compatibility.",
+      "type": "object",
+      "required": ["density", "showAbstract", "pageSize", "virtualizeThreshold"],
+      "additionalProperties": true,
+      "properties": {
+        "density": { "type": "string", "enum": ["comfortable", "compact"] },
+        "showAbstract": { "type": "boolean" },
+        "pageSize": { "type": "integer", "minimum": 1 },
+        "virtualizeThreshold": { "type": "integer", "minimum": 0 }
+      },
+      "examples": [
+        { "density": "comfortable", "showAbstract": true, "pageSize": 50, "virtualizeThreshold": 200 }
+      ]
+    },
+    "Selection": {
+      "title": "Selection",
+      "description": "Currently focused result row and graph node; both null when nothing is selected.",
+      "type": "object",
+      "required": ["resultId", "nodeId"],
+      "additionalProperties": true,
+      "properties": {
+        "resultId": { "$ref": "#/$defs/NullableString" },
+        "nodeId": { "$ref": "#/$defs/NullableString" }
+      }
+    },
+    "GraphNodeState": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": {
+          "type": "string",
+          "enum": ["topic", "book", "paper", "author", "researcher", "institution", "technology", "discipline", "collection", "citation"]
+        },
+        "label": { "type": "string" },
+        "evidence": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } },
+            { "type": "object", "additionalProperties": true },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "GraphEdgeState": {
+      "type": "object",
+      "required": ["id", "source", "target", "type"],
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1 },
+        "target": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "enum": ["cites", "related", "authored", "published_at", "part_of", "same_as", "derived_from"]
+        },
+        "weight": { "type": "number", "minimum": 0, "maximum": 1 },
+        "evidence": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } },
+            { "type": "object", "additionalProperties": true }
+          ]
+        }
+      }
+    },
+    "GraphState": {
+      "title": "GraphState",
+      "description": "Result of graph.buildGraph (main/discovery-unified/graph/builder.js -> {nodes,edges}); extra keys such as graphId or stats are allowed. Every edge must cite evidence backed by UnifiedDocument.raw - enforced by the builder, not by this shape.",
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "additionalProperties": true,
+      "properties": {
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/GraphNodeState" } },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/GraphEdgeState" } }
+      }
+    },
+    "NullableGraphState": {
+      "oneOf": [{ "$ref": "#/$defs/GraphState" }, { "type": "null" }]
+    }
+  },
+  "examples": [
+    {
+      "query": {
+        "text": "semantic search",
+        "expanded": [],
+        "intent": "semantic",
+        "operators": {},
+        "filters": {},
+        "scope": "all",
+        "sources": [],
+        "sort": "relevance",
+        "advanced": {}
+      },
+      "results": [],
+      "status": "idle",
+      "error": null,
+      "progress": {},
+      "sources": [],
+      "recentSearches": [],
+      "suggestions": [],
+      "history": [],
+      "preferences": { "density": "comfortable", "showAbstract": true, "pageSize": 50, "virtualizeThreshold": 200 },
+      "selection": { "resultId": null, "nodeId": null },
+      "graph": null,
+      "updatedAt": null
+    }
+  ]
+}

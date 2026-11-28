@@ -79,6 +79,10 @@
     const diagnostics = (NS.diagnostics && NS.diagnostics.createDiagnosticsDashboard)
       ? NS.diagnostics.createDiagnosticsDashboard({ store })
       : null;
+    // The live dashboard is reachable from the consumer actions, so a change to
+    // the sampling interval restarts a running timer instead of waiting for the
+    // next launch.
+    if (diagnostics && NS.diagnostics) NS.diagnostics.instance = diagnostics;
 
     const shortcutsManager = (NS.shortcutsUi && NS.shortcutsUi.createShortcutsManager)
       ? NS.shortcutsUi.createShortcutsManager({ store, persistence, toast })

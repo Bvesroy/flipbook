@@ -21,7 +21,7 @@
    ========================================================================== */
 
 /** The hub's panes, in the order the rail shows them. */
-const PANES = ['search', 'browse', 'papers', 'books', 'ai', 'downloads'];
+const PANES = ['search', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads'];
 
 /** Sources the hub can fan a single query out to. */
 const SOURCES = [
@@ -51,7 +51,12 @@ const PANE_ALIASES = {
   research: 'papers',
   annas: 'books',
   web: 'browse',
-  assistant: 'ai'
+  assistant: 'ai',
+  free: 'engines',
+  engines: 'engines',
+  'search-engines': 'engines',
+  wiki: 'wiki',
+  wikipedia: 'wiki'
 };
 
 /** Download worker pool. */

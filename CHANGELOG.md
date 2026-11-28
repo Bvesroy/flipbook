@@ -4,6 +4,29 @@ Notable changes to Flipbook. Entries are grouped by the phase of work that produ
 
 ## [Unreleased]
 
+### Added
+
+- **A Wikipedia pane that searches any article and imports it as a book.**
+  Discovery gained a Wikipedia pane (`renderer/discovery-hub.js`, sidebar entry
+  `data-discovery="wiki"`): one search field over the MediaWiki API, a row per
+  article with its one-sentence extract and word count, a preview of the real
+  article text, and an **Import** action. Import is three steps in `main/`: fetch
+  the article's plain text (`main/wikipedia/client.js`), render it to a PDF here
+  on this machine with pdf-lib — title, source address, retrieval date, section
+  headings, page numbers, CC BY-SA footer (`main/wikipedia/pdf.js`) — then hand
+  that file to the ordinary `importPdf` path, so the result is an ordinary book
+  with a real page count, a real cover and the normal reader. The article's own
+  language and page id are its identity, so importing twice reuses the row
+  instead of shelving a duplicate. No API key, no third-party PDF service, and
+  no HTML scraping: the text comes from `prop=extracts&explaintext`, which is
+  also why sections survive into the PDF. IPC: `wikipedia:search`,
+  `wikipedia:article`, `wikipedia:import`, `wikipedia:status`, exposed as
+  `window.flipbook.wikipedia`; the renderer names a query or a title and never a
+  path. `test/wikipedia.test.js` (10 cases, injected fetch) covers the refusals,
+  the ranking, the not-found sentence, the language-as-hostname guard, the
+  multi-page PDF and the temp-directory cleanup; `test/discovery-ui.test.js`
+  drives the pane in a real Electron window.
+
 ### Fixed
 
 - **Anna's Archive search survives a dead mirror, and says why it failed.** The
@@ -23,6 +46,35 @@ Notable changes to Flipbook. Entries are grouped by the phase of work that produ
   search against the real keychain and mirror for diagnosis.
 
 ### Added
+
+- **Discovery → Free Search Engines.** A seventh pane in the Discovery hub, with
+  its own entry in the left sidebar, collects the ten keyless sources in five
+  groups exactly as the rail presents them: Academic (arXiv, PubMed, Semantic
+  Scholar), General (Wikipedia, SearXNG), Technical (GitHub, Elasticsearch),
+  Archived pages (Wayback Machine plus a URL-fetching box that reads one page as
+  text), News (The Guardian, Wikinews). One question is typed once and asked of
+  whichever engine is selected; results come back through the Local Deep
+  Research bridge, so every URL is validated, pacing is the shared limiter and a
+  stale reply from an engine the reader has already moved off is dropped. The
+  pane asks main which engines this build ships before painting, so a chip can
+  never be offered and then refused, and an engine with an unmet prerequisite
+  says so ("The Guardian needs an API key") instead of reporting an empty query.
+
+- **Local Deep Research bridge: academic sources, benchmarking and export.**
+  Three scholarly engines join the closed bridge vocabulary, so the renderer,
+  IPC validator, REST API and strategies all know them at once: arXiv (Atom API,
+  entries re-linked from validated ids), PubMed (E-utilities `esearch` /
+  `esummary`, optional batched `efetch` abstracts, identity params) and Semantic
+  Scholar (Graph API with TLDR-preferred snippets, optional key, year and field
+  filters). Detailed Research now leads with the academic set when a question is
+  plainly scholarly and no engine was chosen, and the adaptive agent has an
+  `academic` engine set. New `ldr:evals:*` channels expose the benchmark suite
+  store (run, list, get, compare) with the suite panel in the LDR Analytics tab
+  and a `POST /api/v1/benchmark` route; results stay labelled
+  `scientificBenchmark: false`. New `ldr:export:pdf` and `ldr:export:save`
+  channels write a research run to Markdown or PDF with pdf-lib, into a
+  main-owned directory the renderer cannot name — the run detail view offers
+  both formats.
 
 - **One settings service.** Every preference now has a registered descriptor and a
   single writer in the main process: id, category, group, name, description, type,
