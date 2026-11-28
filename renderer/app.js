@@ -2243,10 +2243,9 @@
     loadHome().then(() => {
       renderSidebar();
       window.Library.render();
-      // Restoring the workspace is a tab operation, so it runs after the library
-      // has painted: a session that reopens the reader should not race the
-      // first view of the shelves.
-      if (window.TabManager) window.TabManager.init().catch(() => {});
+      // Restore tab metadata without mounting a document. The main window always
+      // starts on Home; selecting a tab mounts it through the normal reader path.
+      if (window.TabManager) window.TabManager.init({ mountRestored: false }).catch(() => {});
       // Batch 5 features extend the reader; they never replace it. Faults are
       // contained by bootstrap.js and cannot stop the library from painting.
       if (window.Batch5Boot && window.Batch5Boot.start) {

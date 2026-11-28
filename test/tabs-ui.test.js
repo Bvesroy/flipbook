@@ -433,7 +433,7 @@ if (!inElectron) {
     // ------------------------------ persistence -----------------------------
 
     let savedTabs = null;
-    await t.test('the workspace is written to disk and restored by a reload', async () => {
+    await t.test('the workspace is restored without leaving Home', async () => {
       // A deliberate final arrangement: rename, colour, group, activate the
       // second tab, then let the debounced save land.
       await js(`
@@ -479,6 +479,7 @@ if (!inElectron) {
           labels: ${tabLabels},
           tabs: window.TabManager.workspace.tabs.map((t) => ({ bookId: t.bookId, title: t.title, color: t.color })),
           active: window.TabManager.workspace.activeTabId,
+          view: window.Store.state.view,
           reader: ${readerStateExpr}
         };
       `);
@@ -486,10 +487,19 @@ if (!inElectron) {
       assert.deepEqual(restored.tabs.map((t) => t.bookId), savedTabs.map((t) => t.bookId), 'in the same order');
       assert.ok(restored.tabs.some((t) => t.title === 'Kept Open'), 'custom names survive');
       assert.ok(restored.tabs.some((t) => t.color === 'purple'), 'colours survive');
-      assert.ok(restored.active, 'an active tab is restored');
-      assert.equal(restored.reader.open, true, 'the reader is showing the restored session');
-      assert.ok(restored.reader.page >= 1, 'the restored tab is on a real page');
-      assert.ok(restored.active, `active tab ${activeBefore} restored`);
+      assert.equal(restored.active, activeBefore, 'the active tab is remembered');
+      assert.equal(restored.view, 'home', 'a reload starts on Home');
+      assert.equal(restored.reader.open, false, 'the saved PDF is not mounted at startup');
+
+      await js(`await window.TabManager.activateTab(${JSON.stringify(activeBefore)}); return true;`);
+      await waitFor(
+        () => js(`return ${readerStateExpr};`),
+        (state) => state.open && state.page >= 1,
+        12000
+      );
+      const opened = await js(`return ${readerStateExpr};`);
+      assert.equal(opened.open, true, 'selecting the restored tab opens the reader');
+      assert.ok(opened.page >= 1, 'the restored tab is on a real page');
     });
 
     await t.test('no renderer errors were logged during the run', () => {

@@ -1245,7 +1245,7 @@
 
   // --------------------------------- boot ---------------------------------
 
-  async function init({ restoreSession: shouldRestore = true, persistSession: shouldPersist = true } = {}) {
+  async function init({ restoreSession: shouldRestore = true, persistSession: shouldPersist = true, mountRestored = true } = {}) {
     persistSession = shouldPersist;
     if (ready) return true;
     if (initPromise) return initPromise;
@@ -1278,7 +1278,7 @@
         bar.render(ws);
         lastSignature = saveSignature();
         syncMenu();
-        if (ws.tabs.length) {
+        if (ws.tabs.length && mountRestored) {
           warmOpenTabs();
           const active = Model.activeTab(ws);
           restoring = true;
