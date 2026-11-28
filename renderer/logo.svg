@@ -1,26 +1,153 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Flipbook app icon">
-  <rect width="128" height="128" rx="28" fill="#f4ecd8"/>
+  <defs>
+    <!-- Warm charcoal-to-ink squircle backdrop -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="30%" y2="100%">
+      <stop offset="0%" stop-color="#252629"/>
+      <stop offset="45%" stop-color="#181a1e"/>
+      <stop offset="100%" stop-color="#0f1013"/>
+    </linearGradient>
 
-  <!-- two open pages meeting at a spine -->
-  <path d="M22 40 Q46 33 62 41 L62 92 Q46 84 22 91 Z" fill="#fdfcfa" stroke="#c9bda3" stroke-width="1.5"/>
-  <path d="M106 40 Q82 33 66 41 L66 92 Q82 84 106 91 Z" fill="#fdfcfa" stroke="#c9bda3" stroke-width="1.5"/>
-  <path d="M64 40 L64 92" stroke="#a8977a" stroke-width="1.6"/>
+    <!-- Archival cobalt ambient glow behind book -->
+    <radialGradient id="cobaltGlow" cx="53%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#6f93ff" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#1f3fb0" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0f1013" stop-opacity="0"/>
+    </radialGradient>
 
-  <!-- text rules on the pages, darker on the reading side -->
-  <g stroke="#cfc4ae" stroke-width="2" stroke-linecap="round">
-    <line x1="30" y1="52" x2="55" y2="49"/>
-    <line x1="30" y1="61" x2="55" y2="58"/>
-    <line x1="30" y1="70" x2="55" y2="67"/>
-    <line x1="30" y1="79" x2="48" y2="76"/>
+    <!-- Top inner specular rim -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="22%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="70%" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.09"/>
+    </linearGradient>
+
+    <!-- Architectural cover base -->
+    <linearGradient id="coverGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#36383e"/>
+      <stop offset="100%" stop-color="#1d1e22"/>
+    </linearGradient>
+
+    <!-- Left & right archival ivory pages -->
+    <linearGradient id="leftPageGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f9f7f2"/>
+      <stop offset="75%" stop-color="#f0ece3"/>
+      <stop offset="100%" stop-color="#d6d0c5"/>
+    </linearGradient>
+    <linearGradient id="rightPageGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#cfc9be"/>
+      <stop offset="20%" stop-color="#ebe6dc"/>
+      <stop offset="100%" stop-color="#f5f2eb"/>
+    </linearGradient>
+
+    <!-- Spine gutter shadow -->
+    <linearGradient id="spineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#111214" stop-opacity="0"/>
+      <stop offset="48%" stop-color="#111214" stop-opacity="0.28"/>
+      <stop offset="52%" stop-color="#111214" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#111214" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Cobalt chapter accent -->
+    <linearGradient id="cobaltBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1f3fb0"/>
+      <stop offset="100%" stop-color="#5aa9ff"/>
+    </linearGradient>
+
+    <!-- Frosted translucent turning page -->
+    <linearGradient id="curlGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="45%" stop-color="#f3f4fc" stop-opacity="0.88"/>
+      <stop offset="80%" stop-color="#d8e2fc" stop-opacity="0.76"/>
+      <stop offset="100%" stop-color="#b6caf8" stop-opacity="0.68"/>
+    </linearGradient>
+
+    <!-- Glassmorphic curl border -->
+    <linearGradient id="curlBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#6f93ff" stop-opacity="0.55"/>
+    </linearGradient>
+
+    <!-- Diagonal glass specular sheen -->
+    <linearGradient id="sheenGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Sculpted 3D azure-to-cobalt curl ribbon -->
+    <linearGradient id="ribbonGrad" x1="70%" y1="0%" x2="30%" y2="100%">
+      <stop offset="0%" stop-color="#5aa9ff"/>
+      <stop offset="45%" stop-color="#3566e8"/>
+      <stop offset="100%" stop-color="#1f3fb0"/>
+    </linearGradient>
+
+    <!-- Clip for diagonal sheen inside turning page -->
+    <clipPath id="curlClip">
+      <path d="M64 34.5 C75 23 95.5 25 104 39.5 C108.5 53.5 105.5 80 97 97.5 C85.5 95 73 97.5 64 100 Z"/>
+    </clipPath>
+
+    <!-- Soft drop shadow for turning page -->
+    <filter id="curlShadow" x="-15%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="2" dy="3.5" stdDeviation="3.5" flood-color="#0e1224" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+
+  <!-- 1. Squircle background + ambient cobalt glow -->
+  <rect width="128" height="128" rx="28" fill="url(#bgGrad)"/>
+  <rect width="128" height="128" rx="28" fill="url(#cobaltGlow)"/>
+
+  <!-- 2. Architectural book cover base plate -->
+  <rect x="14.5" y="36" width="99" height="70" rx="5.5" fill="url(#coverGrad)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.75"/>
+
+  <!-- 3. Layered stepped page edges -->
+  <rect x="14.5" y="35" width="50.5" height="68" rx="3.5" fill="#9c9890" fill-opacity="0.58"/>
+  <rect x="15.8" y="34" width="49.2" height="68" rx="3.5" fill="#d5d0c7" fill-opacity="0.88"/>
+  <rect x="63" y="35" width="50.5" height="68" rx="3.5" fill="#949088" fill-opacity="0.55"/>
+  <rect x="63" y="34" width="49.2" height="68" rx="3.5" fill="#cec9c0" fill-opacity="0.86"/>
+
+  <!-- 4. Main Left & Right archival ivory pages -->
+  <path d="M20.5 33 L64 34.5 L64 100 L20.5 101.5 Q17 101.5 17 98 L17 36.5 Q17 33 20.5 33 Z"
+        fill="url(#leftPageGrad)" stroke="#ffffff" stroke-opacity="0.75" stroke-width="0.75"/>
+  <path d="M64 34.5 L107.5 33 Q111 33 111 36.5 L111 98 Q111 101.5 107.5 101.5 L64 100 Z"
+        fill="url(#rightPageGrad)"/>
+
+  <!-- 5. Editorial chapter rule & ink lines on left page -->
+  <rect x="24" y="42.5" width="11" height="2" rx="1" fill="url(#cobaltBar)"/>
+  <rect x="24" y="47.5" width="27" height="2.8" rx="1" fill="#141414" fill-opacity="0.78"/>
+  <g fill="#141414">
+    <rect x="24" y="55" width="30.5" height="1.8" rx="0.9" fill-opacity="0.22"/>
+    <rect x="24" y="59.5" width="27.5" height="1.8" rx="0.9" fill-opacity="0.20"/>
+    <rect x="24" y="64" width="29" height="1.8" rx="0.9" fill-opacity="0.20"/>
+    <rect x="24" y="68.5" width="21.5" height="1.8" rx="0.9" fill-opacity="0.16"/>
+    <rect x="24" y="76.5" width="29.5" height="1.8" rx="0.9" fill-opacity="0.18"/>
+    <rect x="24" y="81" width="25" height="1.8" rx="0.9" fill-opacity="0.16"/>
+    <rect x="24" y="85.5" width="27" height="1.8" rx="0.9" fill-opacity="0.16"/>
   </g>
-  <g stroke="#1c1a18" stroke-width="2" stroke-linecap="round" opacity="0.72">
-    <line x1="73" y1="49" x2="98" y2="52"/>
-    <line x1="73" y1="58" x2="98" y2="61"/>
-    <line x1="73" y1="67" x2="98" y2="70"/>
-    <line x1="73" y1="76" x2="88" y2="78"/>
+
+  <!-- Subtle right-page ink rules visible beneath translucent curl -->
+  <g fill="#141414">
+    <rect x="71" y="76.5" width="28.5" height="1.8" rx="0.9" fill-opacity="0.15"/>
+    <rect x="71" y="81" width="24" height="1.8" rx="0.9" fill-opacity="0.15"/>
+    <rect x="71" y="85.5" width="26.5" height="1.8" rx="0.9" fill-opacity="0.12"/>
   </g>
 
-  <!-- page turn lifting off the right half -->
-  <path d="M66 41 Q88 30 106 40 L106 52 Q86 44 66 53 Z" fill="#ffffff" stroke="#c9bda3" stroke-width="1.2"/>
-  <path d="M64 41 Q86 28 107 39" fill="none" stroke="#0a84ff" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- 6. Center spine gutter shadow -->
+  <rect x="60" y="34" width="8" height="66" fill="url(#spineGrad)"/>
+
+  <!-- 7. Sweeping 3D glassmorphic turning page -->
+  <path d="M64 34.5 C75 23 95.5 25 104 39.5 C108.5 53.5 105.5 80 97 97.5 C85.5 95 73 97.5 64 100 Z"
+        fill="url(#curlGrad)" stroke="url(#curlBorder)" stroke-width="0.9" filter="url(#curlShadow)"/>
+
+  <!-- Diagonal glass specular sheen -->
+  <polygon points="68,23 81.5,23 99.5,101.5 84.5,101.5" fill="url(#sheenGrad)" clip-path="url(#curlClip)"/>
+
+  <!-- 8. Sculpted 3D azure-to-cobalt page-curl ribbon -->
+  <path d="M104 39.5 C109 53.5 106.5 80.5 97 97.5 C92.5 96.7 88.8 95.6 87.2 94.6 C98.5 76 102.5 54.5 100.2 40.8 C101.8 39.8 103 39.5 104 39.5 Z"
+        fill="url(#ribbonGrad)"/>
+  <path d="M100.2 40.8 C102.5 54.5 98.5 76 87.2 94.6"
+        fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="0.8" stroke-linecap="round"/>
+
+  <!-- 9. Crisp top inner specular rim -->
+  <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="27.25" fill="none" stroke="url(#rimGrad)" stroke-width="1.5"/>
 </svg>
