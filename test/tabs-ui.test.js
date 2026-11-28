@@ -126,7 +126,25 @@ if (!inElectron) {
     const beta = await makePdf(path.join(sandbox, 'Beta Chemistry.pdf'), 5);
     const gamma = await makePdf(path.join(sandbox, 'Gamma Notes.pdf'), 4);
 
+    const corruptSession = '{"tabs":[null]}';
+    const sessionPath = path.join(sandbox, 'workspace.json');
+    fs.writeFileSync(sessionPath, corruptSession, 'utf8');
+
     const { win, js, errors } = await boot();
+    const corruptStartup = await js(`
+      return {
+        view: window.Store.state.view,
+        readerOpen: !document.getElementById('reader').hidden,
+        tabCount: document.querySelectorAll('#tabScroller .tab').length,
+        flushed: window.TabManager.flushSave()
+      };
+    `);
+    assert.equal(corruptStartup.view, 'home', 'a corrupt session still starts on Home');
+    assert.equal(corruptStartup.readerOpen, false, 'a corrupt session cannot mount a reader');
+    assert.equal(corruptStartup.tabCount, 0, 'the fallback strip is rendered');
+    assert.equal(corruptStartup.flushed, false, 'an unreadable session is not overwritten on unload');
+    assert.equal(fs.readFileSync(sessionPath, 'utf8'), corruptSession, 'the original session remains on disk');
+    await js(`await window.flipbook.session.clear(); return true;`);
 
     const imported = await js(`
       const res = await window.flipbook.importPaths(${JSON.stringify([alpha, beta, gamma])});

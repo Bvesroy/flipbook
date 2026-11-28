@@ -73,12 +73,22 @@ test('a corrupt primary file falls back to the previous good one', () => {
   }
 });
 
-test('a file that is not a workspace is not a session', () => {
+test('an unreadable workspace is reported without being treated as an empty session', () => {
   const { store, done } = tmpStore();
   try {
-    for (const text of ['{}', '{"tabs":"nope"}', '[]', 'null', 'not json at all']) {
+    for (const text of [
+      '{}',
+      '{"tabs":"nope"}',
+      '{"tabs":[null]}',
+      '{"tabs":[],"groups":[null]}',
+      '{"workspaces":[{"tabState":{"tabs":[],"groups":[null]}}]}',
+      '[]',
+      'null',
+      'not json at all'
+    ]) {
       fs.writeFileSync(store.primaryPath, text, 'utf8');
-      assert.equal(store.load(), null, `refused: ${text}`);
+      assert.deepEqual(store.load(), { loadFailed: true }, `reported unreadable: ${text}`);
+      assert.equal(fs.readFileSync(store.primaryPath, 'utf8'), text, 'loading leaves the file untouched');
     }
   } finally {
     done();

@@ -187,11 +187,25 @@ test('a Phase-1/2 session is lifted into one workspace instead of being discarde
 });
 
 test('corrupt input degrades to an empty workspace rather than throwing', () => {
-  for (const bad of [null, undefined, 42, 'nope', {}, { workspaces: 'x' }, { workspaces: [null, 3] }]) {
+  for (const bad of [
+    null,
+    undefined,
+    42,
+    'nope',
+    {},
+    { workspaces: 'x' },
+    { workspaces: [null, 3] },
+    { tabs: [null] },
+    { tabs: 'nope', layout: { panes: [{ tabId: 'ghost' }] } },
+    { workspaces: [{ tabState: { tabs: [], groups: [null] } }] }
+  ]) {
     const state = Space.normalize(bad);
     assert.equal(state.workspaces.length, 1);
     assert.ok(Space.active(state));
   }
+  const partial = Space.normalize({ tabs: [null, { id: 'kept', bookId: 4, title: 'Still readable' }] });
+  assert.equal(Space.active(partial).tabState.tabs.length, 1, 'valid legacy tabs survive malformed neighbours');
+  assert.equal(Space.active(partial).tabState.tabs[0].id, 'kept');
   const odd = Space.normalize({
     workspaces: [{ id: 'w', name: '   ', color: 'not-a-colour', layout: { panes: [{ tabId: 'ghost' }] } }],
     activeId: 'missing'

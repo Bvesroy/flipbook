@@ -179,7 +179,9 @@
     const source = input && typeof input === 'object' ? input : {};
     const ws = createWorkspace();
 
-    ws.groups = uniqueIds(Array.isArray(source.groups) ? source.groups.map((g) => createGroup(g)) : []);
+    ws.groups = uniqueIds((Array.isArray(source.groups) ? source.groups : [])
+      .filter((g) => g && typeof g === 'object')
+      .map((g) => createGroup(g)));
 
     const groupIds = new Set(ws.groups.map((g) => g.id));
     const seenTabs = new Set();

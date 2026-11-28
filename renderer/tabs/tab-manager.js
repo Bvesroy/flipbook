@@ -32,6 +32,7 @@
   let menuTimer = null;
   let restoring = false;
   let persistSession = true;
+  let sessionLoadFailed = false;
 
   // A shortcut can arrive twice: once through the application menu accelerator
   // and once through the renderer's own key handler. The same command must not
@@ -141,6 +142,7 @@
     if (!persistSession) return;
     const signature = saveSignature();
     if (signature === lastSignature && !immediate) return;
+    sessionLoadFailed = false;
     clearTimeout(saveTimer);
     const write = () => {
       saveTimer = null;
@@ -162,7 +164,7 @@
   function flushSave({ closedCleanly = true } = {}) {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (!ws || !persistSession) return false;
+    if (!ws || !persistSession || sessionLoadFailed) return false;
     const payload = sessionPayload({ closedCleanly });
     lastSignature = saveSignature();
     try {
@@ -1246,9 +1248,10 @@
   // --------------------------------- boot ---------------------------------
 
   async function init({ restoreSession: shouldRestore = true, persistSession: shouldPersist = true, mountRestored = true } = {}) {
-    persistSession = shouldPersist;
     if (initPromise) return initPromise;
     if (ready) return true;
+    persistSession = shouldPersist;
+    sessionLoadFailed = false;
     initPromise = (async () => {
       const root = $('readerTabBar');
       if (!root) return false;
@@ -1261,13 +1264,28 @@
       if (shouldRestore && persistSession) {
         try {
           saved = await window.flipbook.session.load();
+          if (saved && saved.loadFailed) {
+            sessionLoadFailed = true;
+            saved = null;
+          }
         } catch (_) {
+          sessionLoadFailed = true;
           saved = null;
         }
       }
+
+      let restored = null;
       if (saved) {
-        // Normalizing lifts a Phase-1/2 session (a bare tab array) into one space.
-        spaces = Space.normalize(saved);
+        try {
+          // Normalizing lifts a Phase-1/2 session (a bare tab array) into one space.
+          restored = Space.normalize(saved);
+        } catch (_) {
+          sessionLoadFailed = true;
+        }
+      }
+
+      if (restored) {
+        spaces = restored;
         const space = Space.active(spaces);
         ws = space.tabState;
         paneTabs[0] = space.paneTabs && space.paneTabs[0] ? space.paneTabs[0] : null;
@@ -1300,6 +1318,9 @@
         if (window.Spaces && window.Spaces.onSpaceChanged) window.Spaces.onSpaceChanged(space);
       } else {
         bar.render(ws);
+        if (sessionLoadFailed) {
+          toast('The saved workspace could not be restored. It was left untouched until you open a tab.', { kind: 'error' });
+        }
       }
 
       window.addEventListener('pagehide', () => flushSave({ closedCleanly: true }));

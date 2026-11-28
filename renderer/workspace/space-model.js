@@ -116,14 +116,15 @@
 
     // Phase-1/2 session: a single workspace with a tab array.
     if (!Array.isArray(raw.workspaces) && (Array.isArray(raw.tabs) || raw.layout)) {
+      const legacyTabs = (Array.isArray(raw.tabs) ? raw.tabs : []).filter((t) => t && typeof t === 'object');
       const tabState = TabModel.normalize({
-        tabs: (raw.tabs || []).map((t) => ({
+        tabs: legacyTabs.map((t) => ({
           id: t.id,
           bookId: t.bookId,
           title: t.title,
           view: (raw.paneStates && raw.paneStates[t.id]) || undefined
         })),
-        activeTabId: (raw.tabs && raw.tabs[0] && raw.tabs[0].id) || null
+        activeTabId: (legacyTabs[0] && legacyTabs[0].id) || null
       });
       const ws = createWorkspace({
         id: 'space_legacy',

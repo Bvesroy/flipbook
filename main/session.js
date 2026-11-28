@@ -36,7 +36,8 @@ function isWorkspace(value) {
     return value.workspaces.every((ws) => ws && typeof ws === 'object' && isWorkspace(ws.tabState));
   }
   if (!Array.isArray(value.tabs)) return false;
-  if (value.groups != null && !Array.isArray(value.groups)) return false;
+  if (!value.tabs.every((tab) => tab && typeof tab === 'object')) return false;
+  if (value.groups != null && (!Array.isArray(value.groups) || !value.groups.every((group) => group && typeof group === 'object'))) return false;
   return true;
 }
 
@@ -88,6 +89,7 @@ function createWorkspaceStore({ dir }) {
     if (isWorkspace(previous)) {
       return { ...previous, recoveredFromBackup: true };
     }
+    if (fs.existsSync(primaryPath) || fs.existsSync(previousPath)) return { loadFailed: true };
     return null;
   }
 
