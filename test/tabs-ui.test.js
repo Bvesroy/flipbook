@@ -473,13 +473,14 @@ if (!inElectron) {
         12000
       );
       assert.equal(restoredCount, stored.tabs.length, 'the strip filled before the assertions run');
-      await wait(600);
+      await wait(1600);
       const restored = await js(`
         return {
           labels: ${tabLabels},
           tabs: window.TabManager.workspace.tabs.map((t) => ({ bookId: t.bookId, title: t.title, color: t.color })),
           active: window.TabManager.workspace.activeTabId,
           view: window.Store.state.view,
+          workspaceHidden: document.getElementById('workspace').hidden,
           reader: ${readerStateExpr}
         };
       `);
@@ -489,6 +490,7 @@ if (!inElectron) {
       assert.ok(restored.tabs.some((t) => t.color === 'purple'), 'colours survive');
       assert.equal(restored.active, activeBefore, 'the active tab is remembered');
       assert.equal(restored.view, 'home', 'a reload starts on Home');
+      assert.equal(restored.workspaceHidden, true, 'the split workspace does not cover Home');
       assert.equal(restored.reader.open, false, 'the saved PDF is not mounted at startup');
 
       await js(`await window.TabManager.activateTab(${JSON.stringify(activeBefore)}); return true;`);

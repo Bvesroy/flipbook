@@ -1247,8 +1247,8 @@
 
   async function init({ restoreSession: shouldRestore = true, persistSession: shouldPersist = true, mountRestored = true } = {}) {
     persistSession = shouldPersist;
-    if (ready) return true;
     if (initPromise) return initPromise;
+    if (ready) return true;
     initPromise = (async () => {
       const root = $('readerTabBar');
       if (!root) return false;

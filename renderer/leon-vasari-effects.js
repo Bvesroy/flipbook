@@ -68,6 +68,7 @@
 
       // Check hover targets for cursor styling
       const target = e.target;
+      if (!target || !target.closest) return;
       const bookEl = target.closest('.book') || target.closest('.continuecard');
       const btnEl = target.closest('button') || target.closest('.btn') || target.closest('.box-btn') || target.closest('.tab');
       const spineEl = target.closest('.book__spine') || target.closest('.sidebar');
@@ -107,6 +108,7 @@
 
     // 4. Pointer Parallax 3D Tilt on Book covers
     document.addEventListener('pointermove', (e) => {
+      if (!e.target || !e.target.closest) return;
       const book = e.target.closest('.book');
       if (!book) return;
       const rect = book.getBoundingClientRect();
@@ -123,6 +125,7 @@
     }, { passive: true });
 
     document.addEventListener('pointerout', (e) => {
+      if (!e.target || !e.target.closest) return;
       const book = e.target.closest('.book');
       if (book && !book.contains(e.relatedTarget)) {
         book.style.removeProperty('--tilt-x');

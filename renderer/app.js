@@ -2240,12 +2240,13 @@
     updateSearchUI();
     content.focus();
 
+    // Lock the Home-first policy before any lazy open path can initialize tabs.
+    // Saved tabs return as metadata; selecting one mounts it through the reader.
+    if (window.TabManager) window.TabManager.init({ mountRestored: false }).catch(() => {});
+
     loadHome().then(() => {
       renderSidebar();
       window.Library.render();
-      // Restore tab metadata without mounting a document. The main window always
-      // starts on Home; selecting a tab mounts it through the normal reader path.
-      if (window.TabManager) window.TabManager.init({ mountRestored: false }).catch(() => {});
       // Batch 5 features extend the reader; they never replace it. Faults are
       // contained by bootstrap.js and cannot stop the library from painting.
       if (window.Batch5Boot && window.Batch5Boot.start) {

@@ -1828,6 +1828,7 @@
     openWith,
     openSplit,
     close,
+    restore: restoreSaved,
     toggleSplit,
     addDocument: (bookId, title) => {
       open({ bookId, title });
@@ -1857,8 +1858,6 @@
     _destroy: destroyAll
   };
 
-  // Boot restore. A launch that was left in the library stays in the library:
-  // only a session that ended inside the workspace brings it back.
   /**
    * The reader's split button is the front door. It is bound here to keep the
    * reader unaware of the workspace's internals, and it is idempotent so a
@@ -1879,13 +1878,10 @@
     });
   }
 
+  // The main window always starts on Home. A saved split arrangement remains in
+  // storage and can be restored explicitly through window.Workspace.restore().
   function boot() {
     bindReaderEntry();
-    if (window.location && /(?:\?|&)noworkspace/.test(window.location.search)) return;
-    if (window.__workspaceNoRestore) return;
-    setTimeout(() => {
-      restoreSaved().catch(() => {});
-    }, 450);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

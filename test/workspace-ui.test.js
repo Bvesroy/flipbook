@@ -229,8 +229,8 @@ if (!inElectron) {
           bubbles: true, cancelable: true, clientX: cx, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true
         }));
         send('pointerdown', x);
-        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 140, clientY: y, pointerId: 1 }));
-        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 140, clientY: y, pointerId: 1 }));
+        splitter.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 140, clientY: y, pointerId: 1 }));
+        splitter.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 140, clientY: y, pointerId: 1 }));
         return {
           sizes: window.Workspace.state().layout.sizes,
           docs: [...document.querySelectorAll('.pane')].map((p) => p.dataset.bookId),
@@ -460,7 +460,7 @@ if (!inElectron) {
       assert.ok(Array.isArray(report.caveats), 'caveats travel with the report');
     });
 
-    await t.test('the arrangement survives a restart', async () => {
+    await t.test('the arrangement is preserved and restorable after starting on Home', async () => {
       const saved = await js(`
         const raw = localStorage.getItem('flipbook.workspace.v1');
         const state = window.Workspace.state();
@@ -478,9 +478,21 @@ if (!inElectron) {
       assert.equal(saved.stored, true, 'the layout was written to storage');
       assert.equal(saved.open, true, 'and it remembers that the workspace was open');
 
-      // Restart: reload the renderer with the stored state in place.
+      // Restart: the main window must show Home, while the saved arrangement
+      // remains available for an explicit workspace restore.
       await win.webContents.reload();
       await wait(2200);
+      const startup = await js(`
+        return {
+          view: window.Store.state.view,
+          workspaceHidden: document.getElementById('workspace').hidden,
+          storedOpen: JSON.parse(localStorage.getItem('flipbook.workspace.v1') || 'null').open
+        };
+      `);
+      assert.equal(startup.view, 'home', 'a restart begins on Home');
+      assert.equal(startup.workspaceHidden, true, 'the saved workspace does not cover Home');
+      assert.equal(startup.storedOpen, true, 'the arrangement is still saved');
+      assert.equal(await js(`return await window.Workspace.restore();`), true, 'the saved workspace can be restored explicitly');
       await until(`!!window.Workspace && !document.getElementById('workspace').hidden`, {
         what: 'the workspace restored itself',
         timeout: 20000
