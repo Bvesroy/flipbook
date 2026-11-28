@@ -109,6 +109,7 @@
       "!.gitsy/**",
       "!.tmp.driveupload/**",
       "!.tmp.drivedownload/**",
+      "!.tmp-agent/**",
       "!*.tmp.js",
       "!*.md"
     ],
