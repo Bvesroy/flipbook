@@ -8,8 +8,12 @@ const {
   getLibrarySummary,
   createBackup,
   inspectBackup,
-  restoreBackup
+  restoreBackup,
+  listBackups,
+  verifyBackup,
+  deleteBackup
 } = require('../main/backup-service.js');
+const { ensureWorkspaceSchema } = require('../main/workspace/schema.js');
 const {
   BACKUP_FORMAT_IDENTIFIER,
   BACKUP_FORMAT_VERSION,
@@ -483,6 +487,271 @@ test('merge strategy preserves existing books while adding new ones', async () =
     assert.ok(all.some((b) => b.title === 'New Book 2'));
 
     cleanDir(otherDir);
+  } finally {
+    cleanDir(tempDir);
+  }
+});
+
+test('cross-device backup & restore preserves shelves, paginated PDFs, workspace tables, and workspace.json session', async () => {
+  const srcDir = createTempDir('fb-xdev-src-');
+  const dstDir = createTempDir('fb-xdev-dst-');
+
+  try {
+    const srcDbPath = path.join(srcDir, 'flipbook.db');
+    const srcBooksDir = path.join(srcDir, 'books');
+    const srcOfflineDir = path.join(srcDir, 'offline');
+    const srcPaginatedDir = path.join(srcDir, 'paginated');
+    const srcSessionDir = path.join(srcDir, 'session');
+    fs.mkdirSync(srcBooksDir, { recursive: true });
+    fs.mkdirSync(srcOfflineDir, { recursive: true });
+    fs.mkdirSync(srcPaginatedDir, { recursive: true });
+    fs.mkdirSync(srcSessionDir, { recursive: true });
+
+    const srcStore = createStore(srcDbPath);
+    ensureWorkspaceSchema(srcStore.getDb());
+
+    // Create 4 books covering all 4 shelf statuses: to-read, reading, finished, read
+    const shelves = [
+      { title: 'To Read Book', file: 'toread.pdf', shelf: 'to-read' },
+      { title: 'Reading Book', file: 'reading.pdf', shelf: 'reading' },
+      { title: 'Finished Book', file: 'finished.pdf', shelf: 'finished' },
+      { title: 'Read Book', file: 'read.pdf', shelf: 'read' }
+    ];
+    const srcBookIds = {};
+    const srcBookPaths = {};
+    for (const item of shelves) {
+      const p = path.join(srcBooksDir, item.file);
+      fs.writeFileSync(p, `%PDF-1.4 ${item.title}`);
+      const id = srcStore.addBook({ title: item.title, path: p, sizeBytes: 24, pageCount: 100 });
+      srcStore.setShelf(id, item.shelf);
+      srcBookIds[item.shelf] = id;
+      srcBookPaths[item.shelf] = p;
+    }
+
+    // Add paginated PDF for 'reading' book
+    const srcPagPath = path.join(srcPaginatedDir, 'reading-paginated.pdf');
+    const pagContent = Buffer.from('%PDF-1.4 paginated reflowed content');
+    fs.writeFileSync(srcPagPath, pagContent);
+    srcStore.updateBook(srcBookIds.reading, {
+      paginatedPath: srcPagPath,
+      paginatedFormat: 'a4'
+    });
+
+    // Populate workspace tables
+    const db = srcStore.getDb();
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO research_collections (id, name, description, color, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run('col-1', 'Quantum Notes', 'Core reading list', '#1f3fb0', now, now);
+
+    db.prepare(
+      `INSERT INTO collection_items (id, collection_id, kind, book_id, title, position, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run('ci-1', 'col-1', 'book', srcBookIds.reading, 'Reading Book', 0, now);
+
+    db.prepare(
+      `INSERT INTO document_links (id, from_book_id, to_book_id, kind, source, explanation, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run('dl-1', srcBookIds.reading, srcBookIds.read, 'cites', 'manual', 'Cross-reference', now);
+
+    db.prepare(
+      `INSERT INTO research_notes (id, workspace_id, book_id, page, title, body, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('rn-1', 'ws-main', srcBookIds.reading, 12, 'Key Lemma', 'Remember this derivation', now, now);
+
+    db.prepare(
+      `INSERT INTO workspace_snapshots (id, name, state_json, created_at)
+       VALUES (?, ?, ?, ?)`
+    ).run(
+      'ws-1',
+      'Study Session',
+      JSON.stringify({ tabs: [{ bookId: srcBookIds.reading, filePath: srcBookPaths.reading, page: 12 }] }),
+      now
+    );
+
+    // Write live workspace.json session file
+    const srcWorkspaceJson = {
+      version: 1,
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          bookId: srcBookIds.reading,
+          filePath: srcBookPaths.reading,
+          title: 'Reading Book',
+          page: 12
+        },
+        {
+          id: 'tab-2',
+          bookId: srcBookIds.read,
+          filePath: srcBookPaths.read,
+          title: 'Read Book',
+          page: 4
+        }
+      ]
+    };
+    fs.writeFileSync(path.join(srcSessionDir, 'workspace.json'), JSON.stringify(srcWorkspaceJson, null, 2));
+
+    // Create backup
+    const backupFile = path.join(srcDir, 'xdev.flipbookbackup');
+    const createRes = await createBackup({
+      store: srcStore,
+      booksDir: srcBooksDir,
+      offlineDir: srcOfflineDir,
+      paginatedDir: srcPaginatedDir,
+      sessionDir: srcSessionDir,
+      outputPath: backupFile,
+      options: { includeAll: true, includeWorkspace: true }
+    });
+    assert.equal(createRes.ok, true);
+
+    // Setup clean destination device with an unrelated pre-existing book so IDs shift!
+    const dstDbPath = path.join(dstDir, 'flipbook.db');
+    const dstBooksDir = path.join(dstDir, 'books');
+    const dstOfflineDir = path.join(dstDir, 'offline');
+    const dstPaginatedDir = path.join(dstDir, 'paginated');
+    const dstSessionDir = path.join(dstDir, 'session');
+    fs.mkdirSync(dstBooksDir, { recursive: true });
+    fs.mkdirSync(dstOfflineDir, { recursive: true });
+    fs.mkdirSync(dstPaginatedDir, { recursive: true });
+    fs.mkdirSync(dstSessionDir, { recursive: true });
+
+    const dstStore = createStore(dstDbPath);
+    ensureWorkspaceSchema(dstStore.getDb());
+    // Seed 2 dummy books in destination to shift auto-increment IDs under merge
+    dstStore.addBook({ title: 'Preexisting 1', path: path.join(dstBooksDir, 'pre1.pdf') });
+    dstStore.addBook({ title: 'Preexisting 2', path: path.join(dstBooksDir, 'pre2.pdf') });
+
+    const restoreRes = await restoreBackup({
+      store: dstStore,
+      booksDir: dstBooksDir,
+      offlineDir: dstOfflineDir,
+      paginatedDir: dstPaginatedDir,
+      sessionDir: dstSessionDir,
+      archivePath: backupFile,
+      options: {
+        conflictStrategy: 'merge',
+        restoreWorkspace: true
+      }
+    });
+    assert.equal(restoreRes.ok, true);
+
+    // Verify all 4 shelf statuses restored
+    const dstBooks = dstStore.listAll();
+    const dstReading = dstBooks.find((b) => b.title === 'Reading Book');
+    const dstRead = dstBooks.find((b) => b.title === 'Read Book');
+    const dstToRead = dstBooks.find((b) => b.title === 'To Read Book');
+    const dstFinished = dstBooks.find((b) => b.title === 'Finished Book');
+    assert.equal(dstToRead.shelf, 'to-read');
+    assert.equal(dstReading.shelf, 'reading');
+    assert.equal(dstFinished.shelf, 'finished');
+    assert.equal(dstRead.shelf, 'read');
+    assert.notEqual(dstReading.id, srcBookIds.reading, 'IDs should be remapped on merge');
+
+    // Verify paginated PDF archived & remapped to dstPaginatedDir
+    assert.ok(dstReading.paginated_path, 'Restored book should have paginated_path');
+    assert.ok(
+      dstReading.paginated_path.startsWith(dstPaginatedDir),
+      `Expected ${dstReading.paginated_path} to be inside ${dstPaginatedDir}`
+    );
+    assert.ok(fs.existsSync(dstReading.paginated_path), 'Paginated PDF must exist on destination');
+    assert.equal(fs.readFileSync(dstReading.paginated_path).toString(), pagContent.toString());
+
+    // Verify workspace tables restored with remapped book IDs
+    const dstDb = dstStore.getDb();
+    const cols = dstDb.prepare('SELECT * FROM research_collections').all();
+    assert.equal(cols.length, 1);
+    assert.equal(cols[0].name, 'Quantum Notes');
+
+    const items = dstDb.prepare('SELECT * FROM collection_items').all();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].book_id, dstReading.id);
+
+    const links = dstDb.prepare('SELECT * FROM document_links').all();
+    assert.equal(links.length, 1);
+    assert.equal(links[0].from_book_id, dstReading.id);
+    assert.equal(links[0].to_book_id, dstRead.id);
+
+    const notes = dstDb.prepare('SELECT * FROM research_notes').all();
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].book_id, dstReading.id);
+
+    const snaps = dstDb.prepare('SELECT * FROM workspace_snapshots').all();
+    assert.equal(snaps.length, 1);
+    const snapState = JSON.parse(snaps[0].state_json);
+    assert.equal(snapState.tabs[0].bookId, dstReading.id);
+
+    // Verify workspace.json restored with remapped bookId & filePath
+    const dstSessionPath = path.join(dstSessionDir, 'workspace.json');
+    assert.ok(fs.existsSync(dstSessionPath), 'workspace.json should be restored');
+    const dstSession = JSON.parse(fs.readFileSync(dstSessionPath, 'utf8'));
+    assert.equal(dstSession.tabs[0].bookId, dstReading.id);
+    assert.equal(dstSession.tabs[0].filePath, dstReading.path);
+    assert.equal(dstSession.tabs[1].bookId, dstRead.id);
+    assert.equal(dstSession.tabs[1].filePath, dstRead.path);
+  } finally {
+    cleanDir(srcDir);
+    cleanDir(dstDir);
+  }
+});
+
+test('listBackups, verifyBackup, and deleteBackup manage archives safely', async () => {
+  const tempDir = createTempDir('fb-manage-');
+  try {
+    const dbPath = path.join(tempDir, 'flipbook.db');
+    const booksDir = path.join(tempDir, 'books');
+    const offlineDir = path.join(tempDir, 'offline');
+    const backupsDir = path.join(tempDir, 'backups');
+    fs.mkdirSync(booksDir, { recursive: true });
+    fs.mkdirSync(offlineDir, { recursive: true });
+    fs.mkdirSync(backupsDir, { recursive: true });
+
+    const store = createStore(dbPath);
+    const pdfPath = path.join(booksDir, 'doc.pdf');
+    fs.writeFileSync(pdfPath, '%PDF-1.4 Manage test');
+    store.addBook({ title: 'Managed Doc', path: pdfPath, sizeBytes: 19 });
+
+    const archive1 = path.join(backupsDir, 'backup-1.flipbookbackup');
+    const archive2 = path.join(backupsDir, 'backup-2.flipbookbackup');
+    await createBackup({ store, booksDir, offlineDir, outputPath: archive1 });
+    await createBackup({ store, booksDir, offlineDir, outputPath: archive2 });
+
+    // listBackups
+    const listed = listBackups(backupsDir);
+    assert.equal(listed.length, 2);
+    assert.ok(listed.every((b) => b.valid === true));
+    assert.ok(listed.some((b) => b.name === 'backup-1.flipbookbackup'));
+    assert.ok(listed.some((b) => b.name === 'backup-2.flipbookbackup'));
+
+    // verifyBackup valid
+    const verified = verifyBackup(archive1);
+    assert.equal(verified.ok, true);
+    assert.equal(verified.valid, true);
+    assert.equal(verified.counts.books, 1);
+
+    // verifyBackup corrupted
+    const corrupt = path.join(backupsDir, 'corrupt.flipbookbackup');
+    fs.writeFileSync(corrupt, 'not-a-zip-archive');
+    const badVerify = verifyBackup(corrupt);
+    assert.equal(badVerify.ok, false);
+    assert.equal(badVerify.valid, false);
+
+    // deleteBackup refuses paths outside backupsDir
+    const outsidePath = path.join(tempDir, 'outside.flipbookbackup');
+    fs.writeFileSync(outsidePath, 'outside');
+    assert.throws(() => deleteBackup(outsidePath, backupsDir), /outside backups directory/i);
+    assert.ok(fs.existsSync(outsidePath), 'Outside file must not be deleted');
+
+    // deleteBackup deletes valid target inside backupsDir
+    const delRes = deleteBackup(archive1, backupsDir);
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.deleted, true);
+    assert.ok(!fs.existsSync(archive1));
+
+    const afterDelete = listBackups(backupsDir).filter((b) => b.valid);
+    assert.equal(afterDelete.length, 1);
+    assert.equal(afterDelete[0].name, 'backup-2.flipbookbackup');
   } finally {
     cleanDir(tempDir);
   }

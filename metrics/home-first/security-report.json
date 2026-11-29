@@ -1,0 +1,53 @@
+{
+  "session_id": "flipbook-home-first-20261128232746260",
+  "generated_at": "2026-11-28T23:29:04.009Z",
+  "scope": "task-modified startup/session code, credential handling review, and packaged artifact; dependency audit is reported separately as residual risk",
+  "scanner": "targeted added-line secret scan, keychain metadata verification, malformed-session regression tests, bundle byte verification",
+  "blockers": 0,
+  "critical": 0,
+  "high": 0,
+  "medium": 0,
+  "low": 0,
+  "checks_passed": 6,
+  "findings": [],
+  "checks": [
+    {
+      "name": "added-line secret scan",
+      "passed": true
+    },
+    {
+      "name": "Gemini keychain metadata exists without reading the secret",
+      "passed": true
+    },
+    {
+      "name": "corrupt and unreadable sessions do not crash or overwrite data",
+      "passed": true
+    },
+    {
+      "name": "installed bundle matches the working tree byte-for-byte",
+      "passed": true
+    },
+    {
+      "name": "packaged app starts on Home with zero mounted documents",
+      "passed": true
+    },
+    {
+      "name": "saved PDF resumes manually with no renderer errors",
+      "passed": true
+    }
+  ],
+  "dependency_audit": {
+    "command": "npm audit --omit=dev --json",
+    "exit_code": 0,
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 5,
+    "critical": 1,
+    "total": 6,
+    "disposition": "pre-existing production dependency advisories; no dependency changes were made for this startup fix"
+  },
+  "residual_risks": [
+    "Production dependency audit reports 1 critical and 5 high advisories in tar, adm-zip, pdfjs-dist, zod, and transitive packages; remediating them is separate work."
+  ]
+}

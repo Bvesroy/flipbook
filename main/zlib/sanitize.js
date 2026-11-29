@@ -52,25 +52,41 @@ function safeLanguage(value) {
   return text;
 }
 
+function isBlockedIpv4(a, b) {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
 /** True for addresses a request carrying a credential must never be sent to. */
 function isBlockedHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!host) return true;
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
-  if (host === '::1' || host === '::' || host === '0.0.0.0') return true;
+  if (host === '::1' || host === '::' || host === '0.0.0.0' || /^(?:0+:){7}0*[01]$/.test(host)) return true;
+
+  // IPv4-mapped IPv6 addresses (::ffff:127.0.0.1, ::ffff:7f00:1, 0:0:0:0:0:ffff:...)
+  const mappedV4 = /^(?:::ffff:|(?:0+:){5}ffff:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(host);
+  if (mappedV4) {
+    return isBlockedIpv4(Number(mappedV4[1]), Number(mappedV4[2]));
+  }
+  const mappedHex = /^(?:::ffff:|(?:0+:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    return isBlockedIpv4((hi >> 8) & 0xff, hi & 0xff);
+  }
+  if (/^(?:::ffff:|(?:0+:){5}ffff:)/i.test(host)) return true;
+
   // IPv6 unique-local (fc00::/7) and link-local (fe80::/10).
   const flat = host.replace(/:/g, '');
   if (/^(fc|fd)/i.test(flat) || /^fe[89ab]/i.test(flat)) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (v4) {
-    const a = Number(v4[1]);
-    const b = Number(v4[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
+    return isBlockedIpv4(Number(v4[1]), Number(v4[2]));
   }
   return false;
 }
@@ -160,6 +176,41 @@ function safeStem(title, id, max = 80) {
   return base ? `${fallback}-${base}` : fallback;
 }
 
+/**
+ * Sanitize a server-supplied filename: strip path traversal, control/bidi
+ * characters, OS-unsafe characters, and trailing Z-Library branding suffixes.
+ */
+function sanitizeFilename(value, max = 160) {
+  let name = String(value == null ? '' : value)
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop() || '';
+  // Strip ASCII control chars (0x00-0x1f, 0x7f) and Unicode bidi overrides.
+  name = name.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+  name = name.replace(/[<>:"|?*]+/g, '_').replace(/^\.+/, '').trim();
+  if (!name || name === '.' || name === '..') return 'download';
+
+  const dot = name.lastIndexOf('.');
+  const hasExt = dot > 0 && dot < name.length - 1;
+  let base = hasExt ? name.slice(0, dot) : name;
+  const ext = hasExt ? name.slice(dot) : '';
+
+  // Strip trailing " (z-library.sk, ...)" or " (z-lib...)" branding.
+  const idx = base.lastIndexOf(' (');
+  if (idx >= 0) {
+    const tail = base.slice(idx + 2);
+    if (tail.endsWith(')') && /z-lib|1lib|zlib/i.test(tail)) {
+      base = base.slice(0, idx).trim();
+    }
+  }
+  base = base.replace(/[. ]+$/, '');
+  if (!base || /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(base)) {
+    base = base ? `_${base}` : 'download';
+  }
+  const combined = `${base}${ext}`.slice(0, max).trim();
+  return combined || 'download';
+}
+
 module.exports = {
   cleanText,
   safeInt,
@@ -174,6 +225,7 @@ module.exports = {
   safeCoverUrl,
   safeFilenameHint,
   safeStem,
+  sanitizeFilename,
   isBlockedHost,
   KNOWN_FORMATS,
   READABLE_FORMATS

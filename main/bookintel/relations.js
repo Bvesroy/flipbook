@@ -1016,9 +1016,36 @@ function createRelationsService({ store, jobs, text, events = () => {}, services
     return out;
   }
 
+  async function inferWithGemini(bookIds, opts = {}) {
+    const base = infer(bookIds);
+    const ids = Array.isArray(bookIds) ? bookIds.map((x) => Number(x && typeof x === 'object' ? pick(x, ['bookId', 'id']) : x)).filter((n) => Number.isFinite(n) && n > 0) : [];
+    if (ids.length < 2) return { ...base, gemini: null };
+    try {
+      const gem = (services && typeof services.get === 'function' && services.get('gemini'))
+        || (services && services.gemini)
+        || require('./gemini');
+      const status = gem && typeof gem.getGeminiStatus === 'function' ? await gem.getGeminiStatus() : null;
+      if (!status || !status.configured || !status.enabled) return { ...base, gemini: null };
+
+      const sortedKey = ids.slice().sort((a, b) => a - b).join(',');
+      const cacheKey = C.stableId('gemini:relations', sortedKey);
+      let gemRes = !opts.force && store && typeof store.readCache === 'function' ? store.readCache(cacheKey) : null;
+      if (!gemRes || !gemRes.ok) {
+        const books = ids.slice(0, 12).map((id) => summary(id, metadataFor(id, getDoc(id))));
+        gemRes = await gem.synthesizeBooks(books, opts.topic || 'Discover relationships (companion, prerequisite, sequel, edition, or thematic bridge) between these books.');
+        if (gemRes && gemRes.ok && store && typeof store.touchCache === 'function') {
+          store.touchCache(cacheKey, gemRes, 7 * 24 * 3600 * 1000);
+        }
+      }
+      return { ...base, gemini: gemRes && gemRes.ok ? gemRes : null };
+    } catch (_) {
+      return { ...base, gemini: null };
+    }
+  }
+
   return {
     name: 'relations',
-    infer, list, chronology, set, confirm, reject, groups,
+    infer, inferWithGemini, list, chronology, set, confirm, reject, groups,
     // exposed for other in-process callers / tests; not registered on IPC
     compare: compareForRelation,
     summary

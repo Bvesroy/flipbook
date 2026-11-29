@@ -896,10 +896,40 @@
     var why = el('p', { class: 'bi-passages-why bi-small' });
     appendText(why, 'Why this matched: ' + hit.explanation);
 
+    var explainHost = el('div', {});
+    var explainBtn = el('button', {
+      class: 'bi-btn gemini bi-passages-explain', type: 'button', text: '✦ Explain with Gemini',
+      'aria-label': 'Explain passage with Gemini for ' + pageRef(hit)
+    });
+    function runExplain() {
+      var bridge = api();
+      if (!bridge || typeof bridge.geminiExplain !== 'function' || !B.gemini) {
+        if (B.gemini) B.gemini.renderExplainBox(explainHost, { error: new Error('Gemini explain bridge is unavailable.') });
+        return;
+      }
+      explainBtn.disabled = true;
+      B.gemini.renderExplainBox(explainHost, { loading: true });
+      Promise.resolve(bridge.geminiExplain({
+        type: 'passage',
+        item: hit,
+        text: hit.text,
+        bookId: hit.bookId,
+        bookTitle: hit.bookTitle
+      })).then(function (r) {
+        explainBtn.disabled = false;
+        B.gemini.renderExplainBox(explainHost, { data: B.gemini.unwrap(r) }, function () { explainHost.innerHTML = ''; });
+      }).catch(function (err) {
+        explainBtn.disabled = false;
+        B.gemini.renderExplainBox(explainHost, { error: err, retry: runExplain });
+      });
+    }
+    explainBtn.addEventListener('click', runExplain);
+
     var footer = el('div', { class: 'bi-passages-card-foot' }, [
       hit.score !== null
         ? appendTextEl('span', 'bi-passages-score bi-small bi-muted', 'Index score: ' + hit.score.toFixed(2))
         : null,
+      explainBtn,
       el('button', {
         class: 'bi-btn bi-passages-open', type: 'button', text: 'Open page',
         'aria-label': 'Open page for ' + pageRef(hit),
@@ -908,7 +938,7 @@
     ]);
 
     var card = el('article', { class: 'bi-passages-card' }, [
-      meta, passage, why, footer
+      meta, passage, why, footer, explainHost
     ]);
     card.setAttribute('aria-label', hit.bookTitle + (hit.chapter ? ', ' + hit.chapter : '') +
       (hit.page ? ', page ' + hit.page : ''));

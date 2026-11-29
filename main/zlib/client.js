@@ -36,20 +36,30 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
-const { safeDomain, safeBookId, safeHash, safeFormat, safeFilenameHint, isBlockedHost } = require('./sanitize');
+const {
+  safeDomain, safeBookId, safeHash, safeFormat, safeCoverUrl, safeFilenameHint, sanitizeFilename, isBlockedHost
+} = require('./sanitize');
 const { parseSearch, parseBook, parseUser, parseFileError } = require('./parse');
 
 /** Mirrors Flipbook offers. The first one is the default. */
 const OFFICIAL_MIRRORS = [
   { host: 'z-library.sk', label: 'Z-Library (.sk)' },
   { host: 'z-lib.gd', label: 'Z-Library (.gd)' },
+  { host: 'z-lib.gl', label: 'Z-Library (.gl)' },
+  { host: 'z-library.ec', label: 'Z-Library (.ec)' },
+  { host: 'zlib.bz', label: 'Z-Library (.bz)' },
   { host: '1lib.sk', label: 'Z-Library (1lib.sk)' },
-  { host: 'z-library.biz', label: 'Z-Library (.biz)' }
+  { host: 'z-library.biz', label: 'Z-Library (.biz)' },
+  { host: 'z-lib.fm', label: 'Z-Library (.fm)' },
+  { host: 'z-lib.gs', label: 'Z-Library (.gs)' }
 ];
 const OFFICIAL_HOSTS = OFFICIAL_MIRRORS.map((entry) => entry.host);
 const DEFAULT_DOMAIN = OFFICIAL_MIRRORS[0].host;
 
 const TIMEOUTS = { request: 20000, search: 30000, detail: 20000, download: 120000 };
+const STALL_TIMEOUT_MS = 120000;
+const COVER_TIMEOUT_MS = 6000;
+const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const MIN_INTERVAL_MS = 400;
 const RETRIES = 2;
 const MAX_REDIRECTS = 4;
@@ -80,7 +90,37 @@ function asZlibError(err, fallback = 'error') {
 
 /** True when a code means "this will not change if we immediately retry". */
 function isTerminalCode(code) {
-  return code === 'auth' || code === 'quota' || code === 'notfound' || code === 'invalid' || code === 'blocked';
+  return code === 'auth' || code === 'quota' || code === 'notfound' || code === 'invalid' || code === 'blocked' || code === 'bot_protection';
+}
+
+function headerValue(headers, name) {
+  if (!headers) return '';
+  if (typeof headers.get === 'function') return String(headers.get(name) || '');
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (String(k).toLowerCase() === lower) return String(v || '');
+  }
+  return '';
+}
+
+/** Detect DiamWall, Cloudflare, or similar anti-bot interstitials. */
+function isBotProtectionResponse(status, headers, bodyText = '') {
+  const text = String(bodyText || '');
+  const cfMitigated = headerValue(headers, 'cf-mitigated').toLowerCase();
+  if (cfMitigated === 'challenge') return true;
+  if (headerValue(headers, 'x-diamwall')) return true;
+  if (/diamwall|__diamwall|cf-browser-verification|attention required! \| cloudflare|just a moment\.\.\./i.test(text)) {
+    return true;
+  }
+  if ((status === 403 || status === 503) && /verify you are human|checking your browser|enable javascript and cookies/i.test(text)) {
+    return true;
+  }
+  return false;
+}
+
+function isChallengePage(bodyText = '') {
+  const text = String(bodyText || '');
+  return /<!doctype html|<html/i.test(text) && /captcha|verify you are human|challenge|checking your browser/i.test(text);
 }
 
 /** Full jitter, capped, so a burst of failures does not synchronise. */
@@ -183,6 +223,12 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
         }
         const res = await schedule(() => doFetch(url, { method, headers, body: payload, signal: controller.signal, redirect: 'manual' }));
         const text = await res.text();
+        if (isBotProtectionResponse(res.status, res.headers, text)) {
+          throw new ZlibError(
+            'Z-Library returned a bot-protection check (DiamWall/Cloudflare). Open the mirror in your browser, finish the check, then try again.',
+            { code: 'bot_protection', status: res.status }
+          );
+        }
         if (res.status === 429) {
           const retryAfter = Number(res.headers && res.headers.get ? res.headers.get('retry-after') : 0) || null;
           lastError = new ZlibError('Z-Library is rate limiting this connection. Try again in a minute.', {
@@ -235,49 +281,164 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
     throw lastError || new ZlibError('Z-Library could not be reached.', { code: 'network' });
   }
 
+  /**
+   * Probe candidate mirrors against `/eapi/info/domains` (or `/eapi/user/profile`)
+   * without credentials to identify healthy mirrors.
+   */
+  async function probeOneMirror(hostOrUrl, { timeoutMs = 10000, signal = null } = {}) {
+    const started = now();
+    const parsed = safeDomain(hostOrUrl, { official: OFFICIAL_HOSTS });
+    if (!parsed) {
+      return { host: String(hostOrUrl || ''), origin: null, status: 'invalid_domain', httpStatus: 0, latencyMs: 0, detail: 'Invalid mirror domain', domains: [] };
+    }
+    let currentUrl = `${parsed.origin}/eapi/info/domains`;
+    const seen = new Set();
+    let sawDiamWallCookie = false;
+    for (let hop = 0; hop <= 3; hop += 1) {
+      if (seen.has(currentUrl)) {
+        return {
+          host: parsed.host,
+          origin: parsed.origin,
+          status: sawDiamWallCookie ? 'bot_protection' : 'redirect_loop',
+          httpStatus: 0,
+          latencyMs: Math.max(0, now() - started),
+          detail: sawDiamWallCookie ? 'DiamWall redirect loop' : 'Redirect loop',
+          domains: []
+        };
+      }
+      seen.add(currentUrl);
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      if (signal) {
+        if (signal.aborted) return { host: parsed.host, origin: parsed.origin, status: 'network_error', httpStatus: 0, latencyMs: 0, detail: 'Cancelled', domains: [] };
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await doFetch(currentUrl, {
+          method: 'GET',
+          headers: { accept: 'application/json', 'user-agent': baseHeaders()['user-agent'] },
+          redirect: 'manual',
+          signal: controller.signal
+        });
+        const setCookie = headerValue(res.headers, 'set-cookie').toLowerCase();
+        if (setCookie.includes('__diamwall')) sawDiamWallCookie = true;
+        const location = headerValue(res.headers, 'location');
+        const rawBuf = await res.arrayBuffer().catch(() => null);
+        const bodyText = rawBuf ? Buffer.from(rawBuf).toString('utf8') : '';
+        if (isBotProtectionResponse(res.status, res.headers, bodyText)) {
+          return { host: parsed.host, origin: parsed.origin, status: 'bot_protection', httpStatus: res.status, latencyMs: Math.max(0, now() - started), detail: 'DiamWall/Cloudflare bot protection', domains: [] };
+        }
+        if (isChallengePage(bodyText)) {
+          return { host: parsed.host, origin: parsed.origin, status: 'challenged', httpStatus: res.status, latencyMs: Math.max(0, now() - started), detail: 'HTML challenge; EAPI unavailable', domains: [] };
+        }
+        if (res.status >= 300 && res.status < 400 && location) {
+          const next = new URL(location, currentUrl);
+          if (next.protocol !== 'https:' || isBlockedHost(next.hostname)) {
+            return { host: parsed.host, origin: parsed.origin, status: 'invalid_domain', httpStatus: res.status, latencyMs: Math.max(0, now() - started), detail: 'Unsafe redirect', domains: [] };
+          }
+          currentUrl = next.toString();
+          continue;
+        }
+        if (res.status >= 200 && res.status < 300) {
+          try {
+            const json = JSON.parse(bodyText);
+            const list = Array.isArray(json.domains) ? json.domains.map((d) => (typeof d === 'string' ? d : d && d.domain)).filter(Boolean) : [];
+            return { host: parsed.host, origin: parsed.origin, status: 'healthy', httpStatus: res.status, latencyMs: Math.max(0, now() - started), detail: 'Healthy EAPI', domains: list };
+          } catch (_) {
+            return { host: parsed.host, origin: parsed.origin, status: 'http_error', httpStatus: res.status, latencyMs: Math.max(0, now() - started), detail: 'EAPI returned non-JSON', domains: [] };
+          }
+        }
+        return { host: parsed.host, origin: parsed.origin, status: 'http_error', httpStatus: res.status, latencyMs: Math.max(0, now() - started), detail: `HTTP ${res.status}`, domains: [] };
+      } catch (err) {
+        return { host: parsed.host, origin: parsed.origin, status: 'network_error', httpStatus: 0, latencyMs: Math.max(0, now() - started), detail: err && err.message ? err.message : 'Network error', domains: [] };
+      } finally {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      }
+    }
+    return { host: parsed.host, origin: parsed.origin, status: sawDiamWallCookie ? 'bot_protection' : 'redirect_loop', httpStatus: 0, latencyMs: Math.max(0, now() - started), detail: 'Too many redirects', domains: [] };
+  }
+
+  async function probeMirrors({ timeoutMs = 10000, domains = null, signal = null } = {}) {
+    const targets = Array.isArray(domains) && domains.length ? domains : OFFICIAL_HOSTS;
+    const mirrors = await Promise.all(targets.map((host) => probeOneMirror(host, { timeoutMs, signal })));
+    return {
+      ok: true,
+      mirrors,
+      healthy: mirrors.filter((m) => m.status === 'healthy').map((m) => m.host)
+    };
+  }
+
+  /** Try official fallback mirrors when the active official mirror fails with network/bot_protection. */
+  async function withMirrorFailover(domain, fn, { autoFailover = true } = {}) {
+    const resolved = resolveDomain(domain);
+    try {
+      return await fn(resolved.host);
+    } catch (err) {
+      const wrapped = asZlibError(err);
+      const shouldFailover = autoFailover && !resolved.custom && (wrapped.code === 'network' || wrapped.code === 'bot_protection');
+      if (!shouldFailover) throw wrapped;
+      const fallbacks = OFFICIAL_HOSTS.filter((h) => h !== resolved.host).slice(0, 2);
+      for (const alt of fallbacks) {
+        try {
+          return await fn(alt);
+        } catch (altErr) {
+          const altWrapped = asZlibError(altErr);
+          if (altWrapped.code !== 'network' && altWrapped.code !== 'bot_protection') throw altWrapped;
+        }
+      }
+      throw wrapped;
+    }
+  }
+
   // ---------------------------------------------------------------- verbs --
 
   /**
    * Exchange an email and password for the session credential.
    * The password is used once and is not retained by this client.
    */
-  async function login({ credentials, domain = DEFAULT_DOMAIN, signal = null } = {}) {
-    const origin = resolveDomain(domain).origin;
+  async function login({ credentials, domain = DEFAULT_DOMAIN, signal = null, autoFailover = true } = {}) {
     if (!credentials || credentials.mode !== 'password' || !credentials.email || !credentials.password) {
       throw new ZlibError('Email and password are both needed to sign in.', { code: 'invalid' });
     }
     note('login');
-    const res = await request(`${origin}/eapi/user/login`, {
-      method: 'POST',
-      body: {
-        email: String(credentials.email),
-        password: String(credentials.password),
-        site_mode: 'books',
-        action: 'login',
-        isSingleLogin: '1',
-        redirectUrl: '',
-        gg_json_mode: '1'
-      },
-      timeoutMs: TIMEOUTS.request,
-      signal,
-      allowAnonymous: true
-    });
-    const parsed = parseUser(res.json);
-    if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
-    return parsed.user;
+    return withMirrorFailover(domain, async (activeHost) => {
+      const origin = resolveDomain(activeHost).origin;
+      const res = await request(`${origin}/eapi/user/login`, {
+        method: 'POST',
+        body: {
+          email: String(credentials.email),
+          password: String(credentials.password),
+          site_mode: 'books',
+          action: 'login',
+          isSingleLogin: '1',
+          redirectUrl: '',
+          gg_json_mode: '1'
+        },
+        timeoutMs: TIMEOUTS.request,
+        signal,
+        allowAnonymous: true
+      });
+      const parsed = parseUser(res.json);
+      if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
+      return parsed.user;
+    }, { autoFailover });
   }
 
   /** Prove a stored token still works and read the quota that comes with it. */
-  async function profile({ session, domain = DEFAULT_DOMAIN, signal = null } = {}) {
+  async function profile({ session, domain = DEFAULT_DOMAIN, signal = null, autoFailover = true } = {}) {
     if (!session || !session.userId || !session.userKey) {
       throw new ZlibError('No Z-Library session is stored.', { code: 'auth' });
     }
-    const origin = resolveDomain(domain).origin;
     note('profile');
-    const res = await request(`${origin}/eapi/user/profile`, { session, timeoutMs: TIMEOUTS.request, signal, allowAnonymous: false });
-    const parsed = parseUser(res.json);
-    if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
-    return parsed.user;
+    return withMirrorFailover(domain, async (activeHost) => {
+      const origin = resolveDomain(activeHost).origin;
+      const res = await request(`${origin}/eapi/user/profile`, { session, timeoutMs: TIMEOUTS.request, signal, allowAnonymous: false });
+      const parsed = parseUser(res.json);
+      if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
+      return parsed.user;
+    }, { autoFailover });
   }
 
   /**
@@ -293,12 +454,11 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
   async function search({
     session = null, domain = DEFAULT_DOMAIN, query, page = 1, limit = 20,
     extensions = null, languages = null, yearFrom = null, yearTo = null, order = null,
-    contentType = null, signal = null
+    contentType = null, signal = null, autoFailover = true
   } = {}) {
     const text = String(query == null ? '' : query).trim();
     if (!text) throw new ZlibError('Enter something to search for.', { code: 'invalid' });
     if (text.length > 200) throw new ZlibError('That search text is too long.', { code: 'invalid' });
-    const origin = resolveDomain(domain).origin;
     const body = {
       message: text,
       page: String(Math.max(1, Math.min(100, Number(page) || 1))),
@@ -310,33 +470,40 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
     if (langs.length) body['languages[]'] = langs;
     if (Number(yearFrom)) body.yearFrom = String(Math.trunc(Number(yearFrom)));
     if (Number(yearTo)) body.yearTo = String(Math.trunc(Number(yearTo)));
-    if (order === 'popular' || order === 'date' || order === 'title') body.order = order;
+    if (order === 'popular' || order === 'date' || order === 'title' || order === 'bestmatch' || order === 'newest' || order === 'year') {
+      body.order = order;
+    }
     // The EAPI keeps books and articles in separate pools behind the `e` filter.
     // `e=article` is a filter, not a mode switch: an empty answer means the
     // article pool had nothing, which is a result and not an error.
     if (contentType === 'article') body.e = 'article';
 
     note('search');
-    const res = await request(`${origin}/eapi/book/search`, {
-      method: 'POST', body, session, timeoutMs: TIMEOUTS.search, signal
-    });
-    const parsed = parseSearch(res.json, { domain: resolveDomain(domain).host });
-    if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
-    return parsed;
+    return withMirrorFailover(domain, async (activeHost) => {
+      const resolved = resolveDomain(activeHost);
+      const res = await request(`${resolved.origin}/eapi/book/search`, {
+        method: 'POST', body, session, timeoutMs: TIMEOUTS.search, signal
+      });
+      const parsed = parseSearch(res.json, { domain: resolved.host });
+      if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
+      return parsed;
+    }, { autoFailover });
   }
 
   /** One full record. Required before a download so the hash is the file's own. */
-  async function detail({ session = null, domain = DEFAULT_DOMAIN, id, hash, signal = null } = {}) {
+  async function detail({ session = null, domain = DEFAULT_DOMAIN, id, hash, signal = null, autoFailover = true } = {}) {
     const clean = requireId(id, hash);
-    const origin = resolveDomain(domain).origin;
     note('detail');
-    const res = await request(`${origin}/eapi/book/${clean.id}/${clean.hash}`, {
-      session, timeoutMs: TIMEOUTS.detail, signal
-    });
-    const parsed = parseBook(res.json, { domain: resolveDomain(domain).host });
-    if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
-    if (!parsed.book.hash) parsed.book.hash = clean.hash;
-    return parsed.book;
+    return withMirrorFailover(domain, async (activeHost) => {
+      const resolved = resolveDomain(activeHost);
+      const res = await request(`${resolved.origin}/eapi/book/${clean.id}/${clean.hash}`, {
+        session, timeoutMs: TIMEOUTS.detail, signal
+      });
+      const parsed = parseBook(res.json, { domain: resolved.host });
+      if (!parsed.ok) throw new ZlibError(parsed.message, { code: parsed.code, status: res.status });
+      if (!parsed.book.hash) parsed.book.hash = clean.hash;
+      return parsed.book;
+    }, { autoFailover });
   }
 
   /**
@@ -349,14 +516,14 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
    */
   async function resolveFileUrl({ session, domain = DEFAULT_DOMAIN, id, hash, signal = null } = {}) {
     const clean = requireId(id, hash);
-    const { origin, host } = resolveDomain(domain);
+    const { origin } = resolveDomain(domain);
     let url = `${origin}/eapi/book/${clean.id}/${clean.hash}/file`;
     let auth = session;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const target = new URL(url);
       if (target.protocol !== 'https:') throw new ZlibError('Z-Library pointed the download at a non-https address.', { code: 'invalid' });
       if (isBlockedHost(target.hostname)) throw new ZlibError('Refusing a download address that points inside the local network.', { code: 'invalid' });
-      const sendAuth = target.hostname === host || target.hostname.endsWith(`.${host}`);
+      const sendAuth = target.origin === origin;
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       if (signal) {
@@ -371,10 +538,18 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
           redirect: 'manual',
           signal: controller.signal
         }));
-        // Any body is drained and discarded: only the Location header matters.
         const location = res.headers && res.headers.get ? res.headers.get('location') : null;
         const type = (res.headers && res.headers.get ? res.headers.get('content-type') : '') || '';
-        await res.arrayBuffer().catch(() => null);
+        // Read body once so error inspection never hits a consumed stream.
+        const rawBuf = await res.arrayBuffer().catch(() => null);
+        const bodyText = rawBuf ? Buffer.from(rawBuf).toString('utf8') : '';
+
+        if (isBotProtectionResponse(res.status, res.headers, bodyText)) {
+          throw new ZlibError(
+            'Z-Library returned a bot-protection check (DiamWall/Cloudflare). Open the mirror in your browser, finish the check, then try again.',
+            { code: 'bot_protection', status: res.status }
+          );
+        }
         if (res.status >= 300 && res.status < 400 && location) {
           url = new URL(location, url).toString();
           continue;
@@ -384,10 +559,15 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
         }
         if (res.status === 404) throw new ZlibError('That file is no longer on this mirror.', { code: 'notfound', status: 404 });
         if (res.status === 429) throw new ZlibError('Z-Library is rate limiting downloads. Try again shortly.', { code: 'blocked', status: 429 });
-        if (res.status >= 400) throw new ZlibError(`Z-Library answered the download with HTTP ${res.status}.`, { code: 'network', status: res.status });
+        if (res.status >= 400) {
+          const classified = bodyText ? parseFileError(bodyText) : null;
+          throw new ZlibError(
+            (classified && classified.message) || `Z-Library answered the download with HTTP ${res.status}.`,
+            { code: classified && classified.code !== 'error' ? classified.code : 'network', status: res.status }
+          );
+        }
         if (/application\/json|text\/html/i.test(type)) {
-          const text = await res.text().catch(() => '');
-          const classified = parseFileError(text);
+          const classified = parseFileError(bodyText);
           throw new ZlibError(classified.message, { code: classified.code === 'error' ? 'invalid' : classified.code, status: res.status });
         }
         return { url, contentType: type || null };
@@ -410,7 +590,8 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
    */
   async function download({
     session, domain = DEFAULT_DOMAIN, id, hash, targetPath,
-    expectedBytes = null, fallbackFormat = null, signal = null, onProgress = null
+    expectedBytes = null, fallbackFormat = null, signal = null, onProgress = null,
+    stallTimeoutMs = STALL_TIMEOUT_MS, autoFailover = true
   } = {}) {
     const clean = requireId(id, hash);
     if (!targetPath) throw new ZlibError('A download needs a destination.', { code: 'invalid' });
@@ -418,11 +599,15 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
       throw new ZlibError('Downloads need your Z-Library account. Add it in Settings → Z-Library.', { code: 'auth' });
     }
 
-    const resolved = await resolveFileUrl({ session, domain, id: clean.id, hash: clean.hash, signal });
+    const resolved = await withMirrorFailover(
+      domain,
+      (activeHost) => resolveFileUrl({ session, domain: activeHost, id: clean.id, hash: clean.hash, signal })
+        .then((res) => ({ ...res, activeHost })),
+      { autoFailover }
+    );
 
-    const { host } = resolveDomain(domain);
-    const target = new URL(resolved.url);
-    const sendAuth = target.hostname === host || target.hostname.endsWith(`.${host}`);
+    const { origin } = resolveDomain(resolved.activeHost || domain);
+    let currentUrl = resolved.url;
 
     const controller = new AbortController();
     const onAbort = () => controller.abort();
@@ -430,30 +615,66 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
       if (signal.aborted) throw new ZlibError('The download was cancelled.', { code: 'cancelled' });
       signal.addEventListener('abort', onAbort, { once: true });
     }
-    const timer = setTimeout(() => controller.abort(), TIMEOUTS.download);
+    let stalled = false;
+    const totalTimer = setTimeout(() => controller.abort(), Math.max(TIMEOUTS.download, stallTimeoutMs));
+    let stallTimer = null;
+    const armStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        stalled = true;
+        controller.abort();
+      }, stallTimeoutMs);
+    };
 
     let handle = null;
     let received = 0;
     let total = null;
     let lastProgress = 0;
     try {
-      const res = await schedule(() => doFetch(resolved.url, {
-        method: 'GET',
-        headers: { ...baseHeaders(), ...(sendAuth ? authHeaders(session) : {}) },
-        redirect: 'follow',
-        signal: controller.signal
-      }));
+      let res = null;
+      let target = new URL(currentUrl);
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+        target = new URL(currentUrl);
+        if (target.protocol !== 'https:') throw new ZlibError('Z-Library pointed the download at a non-https address.', { code: 'invalid' });
+        if (isBlockedHost(target.hostname)) throw new ZlibError('Refusing a download address that points inside the local network.', { code: 'invalid' });
+        // Strict cross-origin credential stripping: never send session headers/cookies to a CDN or another origin.
+        const sendAuth = target.origin === origin;
+        res = await schedule(() => doFetch(currentUrl, {
+          method: 'GET',
+          headers: { ...baseHeaders(), ...(sendAuth ? authHeaders(session) : {}) },
+          redirect: 'manual',
+          signal: controller.signal
+        }));
+        const location = res.headers && res.headers.get ? res.headers.get('location') : null;
+        if (res.status >= 300 && res.status < 400 && location) {
+          await res.arrayBuffer().catch(() => null);
+          currentUrl = new URL(location, currentUrl).toString();
+          continue;
+        }
+        break;
+      }
+      if (!res || (res.status >= 300 && res.status < 400)) {
+        throw new ZlibError('Z-Library redirected the download too many times.', { code: 'invalid' });
+      }
 
       if (res.status === 401 || res.status === 403) throw new ZlibError('Z-Library refused the download for this session.', { code: 'auth', status: res.status });
       if (res.status === 404) throw new ZlibError('That file is no longer on this mirror.', { code: 'notfound', status: res.status });
       if (res.status === 429) throw new ZlibError('Z-Library is rate limiting downloads. Try again shortly.', { code: 'blocked', status: res.status });
-      if (!res.ok) throw new ZlibError(`Z-Library answered the download with HTTP ${res.status}.`, { code: res.status >= 500 ? 'network' : 'invalid', status: res.status });
 
       const type = (res.headers.get('content-type') || '').toLowerCase();
-      if (/application\/json|text\/(html|plain)/.test(type)) {
+      if (!res.ok || /application\/json|text\/(html|plain)/.test(type)) {
         const text = await res.text().catch(() => '');
-        const classified = parseFileError(text);
-        throw new ZlibError(classified.message, { code: classified.code === 'error' ? 'invalid' : classified.code, status: res.status });
+        if (isBotProtectionResponse(res.status, res.headers, text)) {
+          throw new ZlibError(
+            'Z-Library returned a bot-protection check (DiamWall/Cloudflare). Open the mirror in your browser, finish the check, then try again.',
+            { code: 'bot_protection', status: res.status }
+          );
+        }
+        if (/application\/json|text\/(html|plain)/.test(type)) {
+          const classified = parseFileError(text);
+          throw new ZlibError(classified.message, { code: classified.code === 'error' ? 'invalid' : classified.code, status: res.status });
+        }
+        throw new ZlibError(`Z-Library answered the download with HTTP ${res.status}.`, { code: res.status >= 500 ? 'network' : 'invalid', status: res.status });
       }
 
       const declared = Number(res.headers.get('content-length'));
@@ -462,7 +683,8 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
         throw new ZlibError('That file is larger than Flipbook will download in one piece.', { code: 'invalid' });
       }
       const disposition = res.headers.get('content-disposition') || '';
-      const filename = safeFilenameHint(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)?.[1] || target.pathname.split('/').pop());
+      const rawFilename = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)?.[1] || target.pathname.split('/').pop();
+      const filename = safeFilenameHint(sanitizeFilename(rawFilename)) || sanitizeFilename(rawFilename);
       const format = safeFormat((filename || '').split('.').pop()) || safeFormat(fallbackFormat) || null;
 
       await fsp.mkdir(path.dirname(targetPath), { recursive: true });
@@ -471,8 +693,10 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
 
       if (res.body && typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
+        armStall();
         for (;;) {
           const { done, value } = await reader.read();
+          armStall();
           if (done) break;
           if (!value || !value.byteLength) continue;
           received += value.byteLength;
@@ -508,14 +732,98 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
 
       return { path: targetPath, bytes: received, contentType: type || null, filename, format };
     } catch (err) {
+      if (stalled) {
+        counters.errors += 1;
+        throw new ZlibError('The download stalled with no data received for 2 minutes.', { code: 'network', cause: err });
+      }
       const wrapped = asZlibError(err);
       if (wrapped.code === 'cancelled') throw wrapped;
       counters.errors += 1;
       throw wrapped;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(totalTimer);
+      if (stallTimer) clearTimeout(stallTimer);
       if (signal) signal.removeEventListener('abort', onAbort);
       if (handle) await handle.close().catch(() => {});
+    }
+  }
+
+  /**
+   * Fetch an untrusted cover image in the main process without sending account
+   * credentials. Enforces HTTPS, non-private hosts, image Content-Type, and 2MB cap.
+   */
+  async function fetchCover(url, { timeoutMs = COVER_TIMEOUT_MS, maxBytes = MAX_COVER_BYTES, signal = null } = {}) {
+    let current = safeCoverUrl(url);
+    if (!current) return { ok: false, error: 'Invalid cover URL' };
+
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) return { ok: false, error: 'Cancelled' };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      let res = null;
+      for (let hop = 0; hop <= 5; hop += 1) {
+        res = await doFetch(current, {
+          method: 'GET',
+          headers: { accept: 'image/*,*/*;q=0.8', 'user-agent': baseHeaders()['user-agent'] },
+          redirect: 'manual',
+          signal: controller.signal
+        });
+        const location = res.headers && res.headers.get ? res.headers.get('location') : null;
+        if (res.status >= 300 && res.status < 400 && location) {
+          await res.arrayBuffer().catch(() => null);
+          const next = safeCoverUrl(new URL(location, current).toString());
+          if (!next) return { ok: false, error: 'Unsafe cover redirect' };
+          current = next;
+          continue;
+        }
+        break;
+      }
+      if (!res || !res.ok) return { ok: false, error: 'Cover unavailable' };
+      const contentType = ((res.headers && res.headers.get ? res.headers.get('content-type') : '') || '').split(';')[0].trim().toLowerCase();
+      if (!contentType.startsWith('image/')) return { ok: false, error: 'Cover is not an image' };
+
+      const declared = Number(res.headers && res.headers.get ? res.headers.get('content-length') : 0);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        return { ok: false, error: 'Cover exceeds size limit' };
+      }
+
+      let buf;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let totalRead = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || !value.byteLength) continue;
+          totalRead += value.byteLength;
+          if (totalRead > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return { ok: false, error: 'Cover exceeds size limit' };
+          }
+          chunks.push(Buffer.from(value));
+        }
+        buf = Buffer.concat(chunks);
+      } else {
+        buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength > maxBytes) return { ok: false, error: 'Cover exceeds size limit' };
+      }
+      if (!buf.byteLength) return { ok: false, error: 'Cover is empty' };
+      return {
+        ok: true,
+        dataUrl: `data:${contentType};base64,${buf.toString('base64')}`,
+        contentType,
+        bytes: buf.byteLength
+      };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'Cover unavailable' };
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -523,12 +831,14 @@ function createZlibClient({ fetchImpl = null, log = () => {}, now = () => Date.n
     OFFICIAL_MIRRORS,
     DEFAULT_DOMAIN,
     resolveDomain,
+    probeMirrors,
     login,
     profile,
     search,
     detail,
     resolveFileUrl,
     download,
+    fetchCover,
     counters: () => ({ ...counters })
   };
 }
@@ -538,10 +848,13 @@ module.exports = {
   createLimiter,
   asZlibError,
   isTerminalCode,
+  isBotProtectionResponse,
   ZlibError,
   OFFICIAL_MIRRORS,
   OFFICIAL_HOSTS,
   DEFAULT_DOMAIN,
   MAX_DOWNLOAD_BYTES,
+  STALL_TIMEOUT_MS,
+  MAX_COVER_BYTES,
   TIMEOUTS
 };

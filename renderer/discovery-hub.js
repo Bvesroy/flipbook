@@ -31,8 +31,10 @@
   if (!api) return;
 
   const PANES = [
-    { id: 'search', label: 'Search', icon: 'search', hint: 'Both catalogues, one query' },
+    { id: 'search', label: 'Explore', icon: 'sparkles', hint: 'Personalized reading trail & live research' },
     { id: 'export', label: 'Export', icon: 'download', hint: 'Recent papers matched to your interests' },
+    { id: 'libgen', label: 'LibGen', icon: 'book', hint: 'Direct book search & import' },
+    { id: 'zlib', label: 'Z-Library', icon: 'books', hint: 'Search, preview and import books from Z-Library' },
     { id: 'browse', label: 'Browse', icon: 'compass', hint: 'The open web' },
     { id: 'engines', label: 'Free Search Engines', icon: 'flask', hint: 'Ten free sources, one query each' },
     { id: 'wiki', label: 'Wikipedia', icon: 'book', hint: 'Search any article and import it as a PDF' },
@@ -214,6 +216,25 @@
     browse: { url: '', state: null, page: null, reading: false, error: null },
     ai: { conversation: [], streaming: false, text: '', error: null, mode: 'summarise', configured: null, question: '' },
     downloads: { items: [], stats: null, loading: false },
+    zlib: {
+      query: '',
+      page: 1,
+      filters: { extensions: '', languages: '', yearFrom: '', yearTo: '', order: 'popular' },
+      targetFolderId: '',
+      folders: [],
+      foldersLoaded: false,
+      results: [],
+      total: 0,
+      hasMore: false,
+      loading: false,
+      error: null,
+      status: null,
+      verifying: false,
+      probing: false,
+      probeResult: null,
+      downloads: new Map(),
+      detailItem: null
+    },
     concurrency: 4,
     history: []
   };
@@ -344,6 +365,7 @@
     const names = {
       arxiv: 'arXiv',
       annas: 'Anna’s Archive',
+      libgen: 'LibGen',
       semanticscholar: 'Semantic Scholar',
       openalex: 'OpenAlex',
       crossref: 'Crossref',
@@ -526,6 +548,10 @@
       recent: 'search',
       research: 'papers',
       annas: 'books',
+      'libgen-direct': 'libgen',
+      'library-genesis': 'libgen',
+      zlibrary: 'zlib',
+      'z-library': 'zlib',
       web: 'browse',
       assistant: 'ai',
       free: 'engines',
@@ -544,6 +570,10 @@
       state.subview = 'downloads';
     } else if (key === 'export') {
       state.subview = 'export';
+    } else if (key === 'libgen') {
+      state.subview = 'libgen';
+    } else if (key === 'zlib' || key === 'zlibrary' || key === 'z-library') {
+      state.subview = 'zlib';
     } else if (key === 'search' && !state.subview) {
       state.subview = 'discover';
     }
@@ -560,6 +590,7 @@
       { id: 'export', label: 'Export papers', icon: 'download' },
       { id: 'papers', label: 'Research papers', icon: 'note' },
       { id: 'books', label: 'Books', icon: 'book' },
+      { id: 'zlib', label: 'Z-Library', icon: 'books' },
       { id: 'journals', label: 'Journals', icon: 'books' },
       { id: 'topics', label: 'Topics', icon: 'tag' },
       { id: 'collections', label: 'Collections', icon: 'folder' },
@@ -571,9 +602,15 @@
     for (const item of items) {
       const btn = el('button', 'hub-top-nav__item');
       btn.type = 'button';
-      const isActive = item.id === 'export' ? state.pane === 'export' : state.subview === item.id;
+      const isActive = item.id === 'export'
+        ? state.pane === 'export'
+        : item.id === 'zlib'
+          ? state.pane === 'zlib'
+          : state.subview === item.id;
       btn.classList.toggle('is-active', isActive);
+      if (item.id === 'discover') btn.classList.add('hub-top-nav__item--explore');
       if (item.id === 'export') btn.classList.add('hub-top-nav__item--export');
+      if (item.id === 'zlib') btn.classList.add('hub-top-nav__item--zlib');
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
       btn.tabIndex = isActive ? 0 : -1;
@@ -595,6 +632,8 @@
           state.pane = 'papers';
         } else if (item.id === 'books') {
           state.pane = 'books';
+        } else if (item.id === 'zlib') {
+          state.pane = 'zlib';
         } else if (item.id === 'downloads') {
           state.pane = 'downloads';
         } else {
@@ -602,6 +641,7 @@
         }
         paint(state.host, state.pane);
         if (item.id === 'discover' || item.id === 'export') void loadExploreRecommendations();
+        if (item.id === 'zlib') void loadZlibContext();
       });
       nav.appendChild(btn);
     }
@@ -1043,7 +1083,10 @@
     const wrap = el('div', 'hub-explore');
     const head = el('header', 'hub-explore__masthead');
     const intro = el('div', 'hub-explore__intro');
-    intro.appendChild(el('p', 'hub-explore__eyebrow', 'A reading trail, shaped by you'));
+    const eyebrowWrap = el('div', 'hub-explore__eyebrow-wrap');
+    eyebrowWrap.appendChild(el('span', 'hub-explore__badge', 'Personalized Feed'));
+    eyebrowWrap.appendChild(el('p', 'hub-explore__eyebrow', 'A reading trail, shaped by you'));
+    intro.appendChild(eyebrowWrap);
     intro.appendChild(el('h2', 'hub-explore__title', 'Follow the questions that stay with you.'));
     intro.appendChild(el('p', 'hub-explore__description', 'Explore fresh research and encyclopedia articles connected to what you read, save and search. Your reading signals stay on this device; only topic queries go to public sources.'));
     head.appendChild(intro);
@@ -1751,6 +1794,748 @@
     return dash;
   }
 
+  // ----------------------------------------------------------------- zlib --
+
+  const zlibCoverCache = new Map(); // coverUrl -> dataUrl | 'error'
+  const zlibCoverPending = new Map(); // coverUrl -> Promise<string | null>
+
+  function zlibBridge() {
+    return window.flipbook && window.flipbook.zlib ? window.flipbook.zlib : null;
+  }
+
+  function zlibItemKey(item) {
+    if (!item) return '';
+    const id = item.id != null ? String(item.id) : '';
+    const hash = item.hash ? String(item.hash) : '';
+    return hash ? `${id}:${hash}` : id;
+  }
+
+  function findZlibDownloadState(item) {
+    const key = zlibItemKey(item);
+    if (!key) return null;
+    if (state.zlib.downloads.has(key)) return state.zlib.downloads.get(key);
+    const id = item && item.id != null ? String(item.id) : '';
+    if (id && state.zlib.downloads.has(id)) return state.zlib.downloads.get(id);
+    return null;
+  }
+
+  async function loadZlibContext() {
+    const zlib = zlibBridge();
+    const tasks = [];
+    if (zlib && typeof zlib.status === 'function') {
+      tasks.push(
+        zlib.status()
+          .then((res) => {
+            if (res && res.ok !== false) state.zlib.status = res;
+          })
+          .catch(() => {})
+      );
+    }
+    if (window.flipbook && typeof window.flipbook.listFolders === 'function') {
+      tasks.push(
+        window.flipbook.listFolders()
+          .then((res) => {
+            const list = Array.isArray(res)
+              ? res
+              : (res && Array.isArray(res.folders) ? res.folders : (res && Array.isArray(res.value) ? res.value : []));
+            state.zlib.folders = list;
+            state.zlib.foldersLoaded = true;
+          })
+          .catch(() => {})
+      );
+    }
+    if (!tasks.length) return;
+    await Promise.all(tasks);
+    if (state.pane === 'zlib') paint(state.host, 'zlib');
+  }
+
+  async function runZlibSearch({ page = 1, append = false } = {}) {
+    const zlib = zlibBridge();
+    if (!zlib || typeof zlib.search !== 'function') {
+      state.zlib.error = 'Z-Library bridge is unavailable.';
+      paint(state.host, 'zlib');
+      return;
+    }
+    const query = (state.zlib.query || '').trim();
+    if (query.length < 2) {
+      state.zlib.error = 'Type at least two characters to search Z-Library.';
+      paint(state.host, 'zlib');
+      return;
+    }
+    state.zlib.page = page;
+    state.zlib.loading = true;
+    state.zlib.error = null;
+    if (!append) state.zlib.results = [];
+    paint(state.host, 'zlib');
+
+    const f = state.zlib.filters;
+    const params = {
+      query,
+      page,
+      limit: 24,
+      order: f.order || 'popular',
+      extensions: f.extensions ? [f.extensions] : undefined,
+      languages: f.languages ? [f.languages] : undefined,
+      yearFrom: f.yearFrom ? Number(f.yearFrom) : undefined,
+      yearTo: f.yearTo ? Number(f.yearTo) : undefined
+    };
+
+    try {
+      const res = await zlib.search(params);
+      state.zlib.loading = false;
+      if (!res || res.ok === false) {
+        state.zlib.error = (res && res.error) || 'Z-Library search failed.';
+        paint(state.host, 'zlib');
+        return;
+      }
+      const books = Array.isArray(res.books)
+        ? res.books
+        : (Array.isArray(res.items)
+          ? res.items
+          : (res.value && Array.isArray(res.value.books)
+            ? res.value.books
+            : (res.value && Array.isArray(res.value.items) ? res.value.items : [])));
+      state.zlib.results = append ? [...state.zlib.results, ...books] : books;
+      state.zlib.total = Number(res.totalItems ?? res.total ?? (res.value && (res.value.totalItems ?? res.value.total)) ?? state.zlib.results.length);
+      state.zlib.hasMore = Boolean(
+        res.hasMore
+        || (res.value && res.value.hasMore)
+        || (res.totalPages && (res.page || 1) < res.totalPages)
+        || (res.value && res.value.totalPages && (res.value.page || 1) < res.value.totalPages)
+      );
+    } catch (err) {
+      state.zlib.loading = false;
+      state.zlib.error = (err && err.message) || 'Z-Library search failed.';
+    }
+    paint(state.host, 'zlib');
+  }
+
+  function formatZlibPhase(phase) {
+    const p = String(phase || '').toLowerCase();
+    if (p === 'start') return 'Starting…';
+    if (p === 'resolving') return 'Resolving…';
+    if (p === 'downloading') return 'Downloading…';
+    if (p === 'verifying') return 'Verifying…';
+    if (p === 'importing') return 'Importing…';
+    if (p === 'done') return 'Imported';
+    if (p === 'failed') return 'Failed';
+    if (p === 'cancelled') return 'Cancelled';
+    return 'Working…';
+  }
+
+  async function downloadZlibItem(item) {
+    const zlib = zlibBridge();
+    if (!zlib || typeof zlib.download !== 'function' || !item) return;
+    const key = zlibItemKey(item);
+    if (!key) return;
+
+    const status = state.zlib.status || (typeof zlib.status === 'function' ? await zlib.status().catch(() => null) : null);
+    if (status && status.ok !== false) state.zlib.status = status;
+    if (status && status.configured === false) {
+      toast('Sign in to Z-Library in Settings → Z-Library first.');
+      if (window.Settings && typeof window.Settings.open === 'function') window.Settings.open('zlib');
+      return;
+    }
+
+    state.zlib.downloads.set(key, {
+      id: item.id,
+      hash: item.hash,
+      phase: 'resolving',
+      received: 0,
+      total: Number(item.sizeBytes) || 0,
+      percent: 0,
+      error: null
+    });
+    if (state.pane === 'zlib') paint(state.host, 'zlib');
+
+    try {
+      const res = await zlib.download({
+        id: item.id,
+        hash: item.hash,
+        title: item.title || null,
+        folderId: state.zlib.targetFolderId || undefined,
+        record: {
+          title: item.title || null,
+          authors: item.authors || [],
+          year: item.year || null,
+          publisher: item.publisher || null,
+          description: item.description || null,
+          pages: item.pages || null,
+          sizeBytes: item.sizeBytes || null,
+          extension: item.extension || null,
+          isbn: item.isbn || null,
+          language: item.language || null,
+          coverUrl: item.coverUrl || null
+        }
+      });
+
+      if (!res || res.ok === false) {
+        const msg = (res && res.error) || 'Could not download book.';
+        state.zlib.downloads.set(key, {
+          ...(state.zlib.downloads.get(key) || {}),
+          phase: 'failed',
+          error: msg,
+          code: res && res.code
+        });
+        if (res && res.code === 'auth' && window.Settings && typeof window.Settings.open === 'function') {
+          window.Settings.open('zlib');
+        }
+        toast(msg);
+      } else {
+        const ext = String(res.format || item.extension || '').toLowerCase();
+        state.zlib.downloads.set(key, {
+          ...(state.zlib.downloads.get(key) || {}),
+          phase: 'done',
+          percent: 100,
+          received: res.bytes || Number(item.sizeBytes) || 0,
+          total: res.bytes || Number(item.sizeBytes) || 0,
+          bookId: res.bookId || null,
+          format: ext || null,
+          filePath: res.path || res.filePath || null,
+          error: null
+        });
+        toast(res.reused ? 'Already in your library' : `Imported “${String(item.title || 'Book').slice(0, 48)}”`);
+        if (window.Library && typeof window.Library.refresh === 'function') {
+          void window.Library.refresh();
+        }
+      }
+    } catch (err) {
+      const msg = (err && err.message) || 'Download failed.';
+      state.zlib.downloads.set(key, {
+        ...(state.zlib.downloads.get(key) || {}),
+        phase: 'failed',
+        error: msg
+      });
+      toast(msg);
+    }
+    if (state.pane === 'zlib') paint(state.host, 'zlib');
+  }
+
+  async function cancelZlibDownload(item) {
+    const zlib = zlibBridge();
+    if (!zlib || !item) return;
+    const key = zlibItemKey(item);
+    const fn = zlib.cancelDownload || zlib.cancel;
+    if (typeof fn === 'function') {
+      try { await fn(item.id != null ? item.id : key); } catch (_) {}
+    }
+    state.zlib.downloads.set(key, {
+      ...(state.zlib.downloads.get(key) || {}),
+      phase: 'cancelled',
+      error: null
+    });
+    if (state.pane === 'zlib') paint(state.host, 'zlib');
+  }
+
+  function loadZlibCoverInto(url, container, title, extension) {
+    const renderFallback = () => {
+      container.replaceChildren();
+      const ph = el('div', 'hub-zlib-card__cover-placeholder');
+      ph.appendChild(el('span', 'hub-zlib-card__cover-ext', String(extension || 'BOOK').toUpperCase()));
+      ph.appendChild(el('span', 'hub-zlib-card__cover-mono', String(title || 'Z').trim().slice(0, 1).toUpperCase()));
+      container.appendChild(ph);
+    };
+
+    if (!url) {
+      renderFallback();
+      return;
+    }
+    const cached = zlibCoverCache.get(url);
+    if (cached && cached !== 'error') {
+      const img = el('img', 'hub-zlib-card__cover-img');
+      img.src = cached;
+      img.alt = '';
+      img.addEventListener('error', renderFallback);
+      container.replaceChildren(img);
+      return;
+    }
+    renderFallback();
+    if (cached === 'error') return;
+
+    const attachResolved = (promise) => {
+      void promise.then((dataUrl) => {
+        if (dataUrl && container.isConnected) {
+          const img = el('img', 'hub-zlib-card__cover-img');
+          img.src = dataUrl;
+          img.alt = '';
+          img.addEventListener('error', renderFallback);
+          container.replaceChildren(img);
+        }
+      });
+    };
+
+    const existingPromise = zlibCoverPending.get(url);
+    if (existingPromise) {
+      attachResolved(existingPromise);
+      return;
+    }
+
+    const zlib = zlibBridge();
+    if (!zlib || typeof zlib.cover !== 'function') return;
+    const promise = zlib.cover(url).then((res) => {
+      const dataUrl = res && res.ok !== false ? (res.dataUrl || res.value || (typeof res === 'string' ? res : null)) : null;
+      zlibCoverPending.delete(url);
+      if (dataUrl) {
+        zlibCoverCache.set(url, dataUrl);
+        return dataUrl;
+      }
+      zlibCoverCache.set(url, 'error');
+      return null;
+    }).catch(() => {
+      zlibCoverPending.delete(url);
+      zlibCoverCache.set(url, 'error');
+      return null;
+    });
+    zlibCoverPending.set(url, promise);
+    attachResolved(promise);
+  }
+
+  function openZlibDetailSheet(item) {
+    const existing = document.getElementById('hubZlibDetailSheet');
+    if (existing) existing.remove();
+    const sheet = el('div', 'hub-sheet hub-zlib-detail');
+    sheet.id = 'hubZlibDetailSheet';
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', item.title || 'Book details');
+
+    const closeSheet = () => {
+      sheet.remove();
+      document.removeEventListener('keydown', onKey, true);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeSheet();
+      }
+    };
+
+    const head = el('header', 'hub-sheet__head');
+    head.appendChild(el('h3', 'hub-sheet__title', item.title || 'Book details'));
+    head.appendChild(button(null, { className: 'iconbtn iconbtn--sm', icon: 'close', ariaLabel: 'Close', onClick: closeSheet }));
+    sheet.appendChild(head);
+
+    const body = el('div', 'hub-sheet__body hub-zlib-detail__body');
+    const hero = el('div', 'hub-zlib-detail__hero');
+    const coverBox = el('div', 'hub-zlib-detail__cover');
+    loadZlibCoverInto(item.coverUrl, coverBox, item.title, item.extension);
+    hero.appendChild(coverBox);
+
+    const metaCol = el('div', 'hub-zlib-detail__meta');
+    const authors = authorsLine(item);
+    if (authors) metaCol.appendChild(el('p', 'hub-zlib-detail__authors', authors));
+    const specs = [
+      item.year ? `Year: ${item.year}` : null,
+      item.language ? `Language: ${item.language}` : null,
+      item.extension ? `Format: ${String(item.extension).toUpperCase()}` : null,
+      item.filesize || (item.sizeBytes ? formatBytes(item.sizeBytes) : null) ? `Size: ${item.filesize || formatBytes(item.sizeBytes)}` : null,
+      item.publisher ? `Publisher: ${item.publisher}` : null,
+      item.isbn ? `ISBN: ${item.isbn}` : null
+    ].filter(Boolean);
+    if (specs.length) {
+      const list = el('div', 'hub-zlib-detail__specs');
+      for (const s of specs) list.appendChild(el('span', 'hub-zlib-detail__spec', s));
+      metaCol.appendChild(list);
+    }
+    const catsWrap = el('div', 'hub-zlib-detail__cats');
+    if (Array.isArray(item.categories) && item.categories.length) {
+      for (const c of item.categories.slice(0, 6)) catsWrap.appendChild(el('span', 'hub-zlib-tag', c));
+    }
+    metaCol.appendChild(catsWrap);
+    hero.appendChild(metaCol);
+    body.appendChild(hero);
+
+    const descEl = el('p', 'hub-zlib-detail__desc', item.description || 'Loading full description…');
+    body.appendChild(descEl);
+    sheet.appendChild(body);
+
+    const foot = el('div', 'hub-sheet__foot');
+    foot.appendChild(button('Download & Import', {
+      className: 'btn btn--primary btn--sm',
+      icon: 'download',
+      onClick: () => {
+        closeSheet();
+        void downloadZlibItem(item);
+      }
+    }));
+    if (item.readOnlineUrl) {
+      foot.appendChild(button('Read online', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'compass',
+        onClick: () => {
+          const zlib = zlibBridge();
+          if (zlib && typeof zlib.openExternal === 'function') void zlib.openExternal(item.readOnlineUrl);
+        }
+      }));
+    }
+    sheet.appendChild(foot);
+    document.body.appendChild(sheet);
+    document.addEventListener('keydown', onKey, true);
+    const closeBtn = sheet.querySelector('.iconbtn');
+    if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus({ preventScroll: true });
+
+    const zlib = zlibBridge();
+    if (zlib && typeof zlib.detail === 'function' && item.id && item.hash) {
+      void zlib.detail({ id: item.id, hash: item.hash }).then((res) => {
+        const full = res && res.ok !== false ? (res.book || res.value || res) : null;
+        if (!full || !sheet.isConnected) return;
+        if (full.description) descEl.textContent = full.description;
+        else if (!item.description) descEl.textContent = 'No description available.';
+        if (Array.isArray(full.categories) && full.categories.length && !catsWrap.childElementCount) {
+          for (const c of full.categories.slice(0, 6)) catsWrap.appendChild(el('span', 'hub-zlib-tag', c));
+        }
+      }).catch(() => {
+        if (sheet.isConnected && !item.description) descEl.textContent = 'No description available.';
+      });
+    } else if (!item.description) {
+      descEl.textContent = 'No description available.';
+    }
+  }
+
+  function renderZlibCard(item) {
+    const key = zlibItemKey(item);
+    const dl = findZlibDownloadState(item);
+    const isActive = dl && ['start', 'resolving', 'downloading', 'verifying', 'importing'].includes(dl.phase);
+    const card = el('article', 'hub-zlib-card');
+    card.dataset.zlibKey = key;
+
+    const coverBox = el('div', 'hub-zlib-card__cover');
+    loadZlibCoverInto(item.coverUrl, coverBox, item.title, item.extension);
+    card.appendChild(coverBox);
+
+    const body = el('div', 'hub-zlib-card__body');
+    const titleRow = el('div', 'hub-zlib-card__title-row');
+    const ext = String(item.extension || '').toUpperCase();
+    if (ext) {
+      const extCls = ext === 'PDF' ? 'hub-zlib-badge--pdf' : ext === 'EPUB' ? 'hub-zlib-badge--epub' : '';
+      titleRow.appendChild(el('span', `hub-badge hub-zlib-badge ${extCls}`.trim(), ext));
+    }
+    titleRow.appendChild(el('h3', 'hub-card__title', item.title || 'Untitled'));
+    body.appendChild(titleRow);
+
+    const metaBits = [
+      authorsLine(item),
+      item.year,
+      item.language,
+      item.filesize || (item.sizeBytes ? formatBytes(item.sizeBytes) : null),
+      item.publisher
+    ].filter(Boolean);
+    if (metaBits.length) body.appendChild(el('p', 'hub-card__meta', metaBits.join(' · ')));
+
+    if (item.description) {
+      body.appendChild(el('p', 'hub-card__abstract', item.description));
+    }
+
+    if (dl && dl.phase && dl.phase !== 'failed' && dl.phase !== 'cancelled') {
+      const prog = el('div', 'hub-zlib-progress');
+      const pct = Number.isFinite(dl.percent) ? Math.max(0, Math.min(100, Math.round(dl.percent))) : 0;
+      const bar = el('div', 'hub-zlib-progress__track');
+      const fill = el('div', 'hub-zlib-progress__fill');
+      fill.style.width = `${pct}%`;
+      bar.appendChild(fill);
+      prog.appendChild(bar);
+      const stats = [formatZlibPhase(dl.phase), `${pct}%`];
+      if (dl.received > 0) {
+        stats.push(dl.total > 0 ? `${formatBytes(dl.received)} / ${formatBytes(dl.total)}` : formatBytes(dl.received));
+      }
+      const metaRow = el('div', 'hub-zlib-progress__meta');
+      metaRow.appendChild(el('span', null, stats.join(' · ')));
+      if (isActive) {
+        metaRow.appendChild(button('Cancel', {
+          className: 'btn btn--ghost btn--xs',
+          onClick: () => void cancelZlibDownload(item)
+        }));
+      }
+      prog.appendChild(metaRow);
+      body.appendChild(prog);
+    }
+
+    if (dl && dl.phase === 'failed' && dl.error) {
+      const errBox = el('div', 'hub-zlib-card__error');
+      errBox.appendChild(el('span', null, dl.error));
+      errBox.appendChild(button('Retry', {
+        className: 'btn btn--ghost btn--xs',
+        onClick: () => void downloadZlibItem(item)
+      }));
+      body.appendChild(errBox);
+    }
+
+    const actions = el('div', 'hub-card__actions');
+    if (dl && dl.bookId) {
+      const fmt = String(dl.format || item.extension || '').toLowerCase();
+      if (fmt === 'pdf') {
+        actions.appendChild(button('Open in Reader', {
+          className: 'btn btn--primary btn--xs',
+          icon: 'book',
+          onClick: () => {
+            if (window.Library && typeof window.Library.openBook === 'function') {
+              void window.Library.openBook({ id: dl.bookId });
+            } else if (window.flipbook && typeof window.flipbook.openBook === 'function') {
+              void window.flipbook.openBook(dl.bookId);
+            }
+          }
+        }));
+      }
+      actions.appendChild(button('Add to Folder', {
+        className: 'btn btn--ghost btn--xs',
+        icon: 'folder',
+        onClick: () => {
+          if (window.Library && typeof window.Library.assignCollection === 'function') {
+            window.Library.assignCollection({ id: dl.bookId, title: item.title });
+          } else {
+            toast('Book imported to library');
+          }
+        }
+      }));
+    } else {
+      actions.appendChild(button(isActive ? 'Downloading…' : 'Download & Import', {
+        className: 'btn btn--primary btn--xs',
+        icon: 'download',
+        disabled: isActive,
+        onClick: () => void downloadZlibItem(item)
+      }));
+    }
+
+    actions.appendChild(button('Details', {
+      className: 'btn btn--ghost btn--xs',
+      icon: 'note',
+      onClick: () => openZlibDetailSheet(item)
+    }));
+
+    if (item.readOnlineUrl) {
+      actions.appendChild(button('Read online', {
+        className: 'btn btn--ghost btn--xs',
+        icon: 'compass',
+        onClick: () => {
+          const zlib = zlibBridge();
+          if (zlib && typeof zlib.openExternal === 'function') void zlib.openExternal(item.readOnlineUrl);
+        }
+      }));
+    }
+
+    body.appendChild(actions);
+    card.appendChild(body);
+    return card;
+  }
+
+  function buildZlibPane() {
+    const wrap = el('div', 'hub-search hub-zlib-wrap');
+    wrap.appendChild(buildTopNav());
+
+    const main = el('div', 'hub-zlib');
+    const banner = el('header', 'hub-zlib__banner');
+    const intro = el('div', 'hub-zlib__intro');
+    const titleRow = el('div', 'hub-zlib__title-row');
+    titleRow.appendChild(el('h2', 'hub-head__title', 'Z-Library'));
+    titleRow.appendChild(el('span', 'hub-zlib__eyebrow', 'Direct Catalogue'));
+    intro.appendChild(titleRow);
+    intro.appendChild(el('p', 'hub-head__sub', 'Search books, inspect metadata, and import directly into your Flipbook library and folders.'));
+    banner.appendChild(intro);
+
+    const statusBar = el('div', 'hub-zlib__status-row');
+    const st = state.zlib.status;
+    const configured = Boolean(st && st.configured);
+    const pill = el('span', `hub-zlib__status-pill ${configured ? 'is-ok' : 'is-warn'}`, configured ? 'Configured' : 'Not signed in');
+    statusBar.appendChild(pill);
+    if (st && (st.domain || st.mirror)) {
+      statusBar.appendChild(el('span', 'hub-zlib__meta-pill', st.domain || st.mirror));
+    }
+    if (st && st.quota && st.quota.downloadLimit != null) {
+      const limit = Number(st.quota.downloadLimit) || 0;
+      const used = Number(st.quota.downloadsToday) || 0;
+      const remaining = limit > 0 ? Math.max(0, limit - used) : '—';
+      statusBar.appendChild(el('span', 'hub-zlib__meta-pill', `Quota: ${remaining} / ${limit}`));
+    } else if (st && st.downloadsLimit != null) {
+      const left = st.downloadsLeft != null ? st.downloadsLeft : '—';
+      statusBar.appendChild(el('span', 'hub-zlib__meta-pill', `Quota: ${left} / ${st.downloadsLimit}`));
+    }
+    if (state.zlib.probeResult) {
+      statusBar.appendChild(el('span', 'hub-zlib__meta-pill', state.zlib.probeResult));
+    }
+    const zlib = zlibBridge();
+    statusBar.appendChild(button(state.zlib.verifying ? 'Verifying…' : 'Verify', {
+      className: 'btn btn--ghost btn--xs',
+      disabled: state.zlib.verifying || !zlib || typeof zlib.verify !== 'function',
+      onClick: async () => {
+        if (!zlib || typeof zlib.verify !== 'function') return;
+        state.zlib.verifying = true;
+        paint(state.host, 'zlib');
+        try {
+          const res = await zlib.verify();
+          if (res && res.ok !== false) {
+            state.zlib.status = { ...(state.zlib.status || {}), ...res, configured: true };
+            toast('Z-Library account verified');
+          } else {
+            toast((res && res.error) || 'Verification failed');
+          }
+        } catch (err) {
+          toast((err && err.message) || 'Verification failed');
+        }
+        state.zlib.verifying = false;
+        paint(state.host, 'zlib');
+      }
+    }));
+    statusBar.appendChild(button(state.zlib.probing ? 'Probing…' : 'Probe Mirrors', {
+      className: 'btn btn--ghost btn--xs',
+      disabled: state.zlib.probing || !zlib || typeof zlib.probeMirrors !== 'function',
+      onClick: async () => {
+        if (!zlib || typeof zlib.probeMirrors !== 'function') return;
+        state.zlib.probing = true;
+        paint(state.host, 'zlib');
+        try {
+          const res = await zlib.probeMirrors();
+          const mirrors = (res && Array.isArray(res.mirrors) ? res.mirrors : (res && Array.isArray(res.results) ? res.results : []));
+          const okCount = mirrors.filter((m) => m && (m.status === 'healthy' || m.ok === true)).length;
+          state.zlib.probeResult = mirrors.length ? `${okCount}/${mirrors.length} mirrors up` : (res && res.domain ? `Active: ${res.domain}` : 'Probe complete');
+        } catch (_) {
+          state.zlib.probeResult = 'Mirror probe failed';
+        }
+        state.zlib.probing = false;
+        paint(state.host, 'zlib');
+      }
+    }));
+    statusBar.appendChild(button('Settings', {
+      className: 'btn btn--ghost btn--xs',
+      icon: 'tune',
+      onClick: () => {
+        if (window.Settings && typeof window.Settings.open === 'function') window.Settings.open('zlib');
+      }
+    }));
+    banner.appendChild(statusBar);
+    main.appendChild(banner);
+
+    const toolbar = el('div', 'hub-zlib__toolbar');
+    const form = el('form', 'hub-bar');
+    const input = el('input', 'hub-input');
+    input.type = 'search';
+    input.placeholder = 'Search Z-Library by title, author, ISBN, or topic…';
+    input.value = state.zlib.query || '';
+    input.setAttribute('aria-label', 'Search Z-Library');
+    input.dataset.focusKey = 'zlib-search';
+    input.addEventListener('input', () => { state.zlib.query = input.value; });
+    form.appendChild(input);
+    const submit = button('Search', { className: 'btn btn--primary btn--sm', icon: 'search' });
+    submit.type = 'submit';
+    form.appendChild(submit);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      state.zlib.query = input.value.trim();
+      void runZlibSearch();
+    });
+    toolbar.appendChild(form);
+
+    const filters = el('div', 'hub-zlib__filters');
+    const extSel = el('select', 'hub-select');
+    extSel.setAttribute('aria-label', 'Format filter');
+    for (const [val, lbl] of [['', 'All formats'], ['pdf', 'PDF'], ['epub', 'EPUB']]) {
+      const opt = el('option', null, lbl);
+      opt.value = val;
+      if (state.zlib.filters.extensions === val) opt.selected = true;
+      extSel.appendChild(opt);
+    }
+    extSel.addEventListener('change', () => {
+      state.zlib.filters.extensions = extSel.value;
+      if (state.zlib.query.trim().length >= 2) void runZlibSearch();
+    });
+    filters.appendChild(extSel);
+
+    const langSel = el('select', 'hub-select');
+    langSel.setAttribute('aria-label', 'Language filter');
+    for (const [val, lbl] of [['', 'Any language'], ['english', 'English'], ['german', 'German'], ['french', 'French'], ['spanish', 'Spanish'], ['russian', 'Russian'], ['chinese', 'Chinese'], ['japanese', 'Japanese']]) {
+      const opt = el('option', null, lbl);
+      opt.value = val;
+      if (state.zlib.filters.languages === val) opt.selected = true;
+      langSel.appendChild(opt);
+    }
+    langSel.addEventListener('change', () => {
+      state.zlib.filters.languages = langSel.value;
+      if (state.zlib.query.trim().length >= 2) void runZlibSearch();
+    });
+    filters.appendChild(langSel);
+
+    const orderSel = el('select', 'hub-select');
+    orderSel.setAttribute('aria-label', 'Sort order');
+    for (const [val, lbl] of [['popular', 'Popular'], ['bestmatch', 'Best match'], ['newest', 'Newest'], ['year', 'Year']]) {
+      const opt = el('option', null, lbl);
+      opt.value = val;
+      if (state.zlib.filters.order === val) opt.selected = true;
+      orderSel.appendChild(opt);
+    }
+    orderSel.addEventListener('change', () => {
+      state.zlib.filters.order = orderSel.value;
+      if (state.zlib.query.trim().length >= 2) void runZlibSearch();
+    });
+    filters.appendChild(orderSel);
+
+    const folderWrap = el('label', 'hub-zlib__folder-pick');
+    folderWrap.appendChild(el('span', null, 'Import to:'));
+    const folderSel = el('select', 'hub-select');
+    folderSel.setAttribute('aria-label', 'Target folder');
+    const rootOpt = el('option', null, 'Library (no folder)');
+    rootOpt.value = '';
+    folderSel.appendChild(rootOpt);
+    for (const folder of state.zlib.folders || []) {
+      const opt = el('option', null, folder.name || folder.title || `Folder ${folder.id}`);
+      opt.value = String(folder.id);
+      if (String(state.zlib.targetFolderId) === String(folder.id)) opt.selected = true;
+      folderSel.appendChild(opt);
+    }
+    folderSel.addEventListener('change', () => {
+      state.zlib.targetFolderId = folderSel.value;
+    });
+    folderWrap.appendChild(folderSel);
+    filters.appendChild(folderWrap);
+    toolbar.appendChild(filters);
+    main.appendChild(toolbar);
+
+    const results = el('div', 'hub-results hub-zlib__results');
+    results.setAttribute('aria-live', 'polite');
+    results.setAttribute('aria-busy', state.zlib.loading ? 'true' : 'false');
+    if (state.zlib.loading && !state.zlib.results.length) {
+      results.appendChild(skeletonCards(4));
+    } else if (state.zlib.error) {
+      results.appendChild(emptyState('Z-Library search failed', state.zlib.error, 'Retry', () => void runZlibSearch()));
+    } else if (!state.zlib.results.length) {
+      results.appendChild(emptyState(
+        'Search Z-Library',
+        'Enter a title, author, or ISBN above. Downloaded PDFs open directly in Flipbook and can be routed straight into a folder.'
+      ));
+    } else {
+      for (const item of state.zlib.results) {
+        results.appendChild(renderZlibCard(item));
+      }
+      if (state.zlib.hasMore) {
+        const pag = el('div', 'hub-pagination');
+        pag.appendChild(button('Load more results', {
+          className: 'btn btn--ghost btn--sm',
+          onClick: () => void runZlibSearch({ page: state.zlib.page + 1, append: true })
+        }));
+        results.appendChild(pag);
+      }
+    }
+    main.appendChild(results);
+    wrap.appendChild(main);
+    return wrap;
+  }
+
+  function buildLibgenPane() {
+    const wrap = el('div', 'hub-search hub-libgen-wrap');
+    wrap.appendChild(buildTopNav());
+    if (window.LibgenPane && typeof window.LibgenPane.build === 'function') {
+      if (typeof window.LibgenPane.subscribe === 'function') window.LibgenPane.subscribe();
+      wrap.appendChild(window.LibgenPane.build({
+        el,
+        icon,
+        button,
+        toast,
+        paint: () => paint(state.host, 'libgen')
+      }));
+    } else {
+      wrap.appendChild(emptyState('LibGen unavailable', 'The LibGen pane module did not load.'));
+    }
+    return wrap;
+  }
+
   function buildShell() {
     const shell = el('div', 'hub-shell');
     shell.appendChild(buildRail());
@@ -1758,8 +2543,10 @@
     pane.setAttribute('aria-label', paneById(state.pane).label);
     if (state.pane === 'search') pane.appendChild(buildSearchPane('search'));
     if (state.pane === 'export') pane.appendChild(buildExportPane());
+    if (state.pane === 'libgen') pane.appendChild(buildLibgenPane());
     if (state.pane === 'papers') pane.appendChild(buildSearchPane('papers'));
     if (state.pane === 'books') pane.appendChild(buildSearchPane('books'));
+    if (state.pane === 'zlib') pane.appendChild(buildZlibPane());
     if (state.pane === 'browse') pane.appendChild(buildBrowsePane());
     if (state.pane === 'engines') pane.appendChild(buildEnginesPane());
     if (state.pane === 'wiki') pane.appendChild(buildWikiPane());
@@ -1778,42 +2565,86 @@
     head.appendChild(el('p', 'hub-rail__sub', 'Search, read and acquire'));
     rail.appendChild(head);
 
-    for (const pane of PANES) {
-      const btn = el('button', `hub-tab ${pane.id === 'export' ? 'hub-tab--export' : ''}`.trim());
-      btn.type = 'button';
-      const selected = pane.id === state.pane;
-      btn.classList.toggle('is-active', selected);
-      btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
-      btn.tabIndex = selected ? 0 : -1;
-      btn.dataset.focusKey = 'rail-' + pane.id;
-      btn.title = pane.hint;
-      btn.appendChild(icon(pane.icon));
-      btn.appendChild(el('span', 'hub-tab__label', pane.label));
-      if (pane.id === 'downloads') {
-        const active = state.downloads.stats ? state.downloads.stats.queued + state.downloads.stats.running : 0;
-        if (active > 0) btn.appendChild(el('span', 'hub-tab__count', String(active)));
+    const paneMap = new Map(PANES.map((p) => [p.id, p]));
+    const RAIL_GROUPS = [
+      { id: 'curated', label: 'Curated', panes: ['search', 'export'] },
+      { id: 'catalogs', label: 'Direct Catalogs', panes: ['libgen', 'zlib', 'books'] },
+      { id: 'research', label: 'Research', panes: ['papers', 'engines', 'wiki', 'browse'] },
+      { id: 'workspace', label: 'Workspace', panes: ['ai', 'downloads'] }
+    ];
+
+    for (let gIdx = 0; gIdx < RAIL_GROUPS.length; gIdx++) {
+      const grp = RAIL_GROUPS[gIdx];
+      if (gIdx > 0) {
+        const divider = el('div', 'hub-rail__divider');
+        divider.setAttribute('role', 'separator');
+        rail.appendChild(divider);
       }
-      if (pane.id === 'search' && state.selection.size > 0) btn.appendChild(el('span', 'hub-tab__count', String(state.selection.size)));
-      btn.addEventListener('click', () => {
-        if (pane.id === state.pane) return;
-        state.pane = pane.id;
+      const grpLabel = el('div', 'hub-rail__group-label', grp.label);
+      grpLabel.setAttribute('role', 'presentation');
+      grpLabel.setAttribute('aria-hidden', 'true');
+      rail.appendChild(grpLabel);
+
+      for (const paneId of grp.panes) {
+        const pane = paneMap.get(paneId);
+        if (!pane) continue;
+        const extraCls = pane.id === 'search'
+          ? 'hub-tab--explore'
+          : pane.id === 'export'
+            ? 'hub-tab--export'
+            : pane.id === 'zlib'
+              ? 'hub-tab--zlib'
+              : pane.id === 'libgen'
+                ? 'hub-tab--libgen'
+                : '';
+        const btn = el('button', `hub-tab ${extraCls}`.trim());
+        btn.type = 'button';
+        const selected = pane.id === state.pane;
+        btn.classList.toggle('is-active', selected);
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.tabIndex = selected ? 0 : -1;
+        btn.dataset.focusKey = 'rail-' + pane.id;
+        btn.title = pane.hint;
+        btn.appendChild(icon(pane.icon));
+        btn.appendChild(el('span', 'hub-tab__label', pane.label));
         if (pane.id === 'search') {
-          state.subview = 'discover';
-          state.query.search = '';
-          state.results.search = null;
+          btn.appendChild(el('span', 'hub-tab__badge hub-tab__badge--explore', 'Feed'));
         }
-        else if (pane.id === 'export') state.subview = 'export';
-        else if (pane.id === 'papers') state.subview = 'papers';
-        else if (pane.id === 'books') state.subview = 'books';
-        else if (pane.id === 'downloads') state.subview = 'downloads';
-        else if (pane.id === 'engines') state.subview = 'engines';
-        else if (pane.id === 'wiki') state.subview = 'wiki';
-        if (window.Store && typeof window.Store.openDiscovery === 'function') window.Store.openDiscovery(pane.id);
-        paint(state.host, pane.id);
-        if (pane.id === 'search' || pane.id === 'export') void loadExploreRecommendations();
-      });
-      rail.appendChild(btn);
+        if (pane.id === 'downloads') {
+          const active = state.downloads.stats ? state.downloads.stats.queued + state.downloads.stats.running : 0;
+          if (active > 0) btn.appendChild(el('span', 'hub-tab__count', String(active)));
+        }
+        if (pane.id === 'zlib') {
+          let activeZlib = 0;
+          for (const dl of state.zlib.downloads.values()) {
+            if (dl && ['start', 'resolving', 'downloading', 'verifying', 'importing'].includes(dl.phase)) activeZlib += 1;
+          }
+          if (activeZlib > 0) btn.appendChild(el('span', 'hub-tab__count', String(activeZlib)));
+        }
+        if (pane.id === 'search' && state.selection.size > 0) btn.appendChild(el('span', 'hub-tab__count', String(state.selection.size)));
+        btn.addEventListener('click', () => {
+          if (pane.id === state.pane) return;
+          state.pane = pane.id;
+          if (pane.id === 'search') {
+            state.subview = 'discover';
+            state.query.search = '';
+            state.results.search = null;
+          }
+          else if (pane.id === 'export') state.subview = 'export';
+          else if (pane.id === 'papers') state.subview = 'papers';
+          else if (pane.id === 'books') state.subview = 'books';
+          else if (pane.id === 'zlib') state.subview = 'zlib';
+          else if (pane.id === 'downloads') state.subview = 'downloads';
+          else if (pane.id === 'engines') state.subview = 'engines';
+          else if (pane.id === 'wiki') state.subview = 'wiki';
+          if (window.Store && typeof window.Store.openDiscovery === 'function') window.Store.openDiscovery(pane.id);
+          paint(state.host, pane.id);
+          if (pane.id === 'search' || pane.id === 'export') void loadExploreRecommendations();
+          if (pane.id === 'zlib') void loadZlibContext();
+        });
+        rail.appendChild(btn);
+      }
     }
 
     const foot = el('div', 'hub-rail__foot');
@@ -4033,10 +4864,13 @@
       state.subview = 'discover';
       state.query.search = '';
       state.results.search = null;
+    } else if (pane === 'zlib') {
+      state.subview = 'zlib';
     }
     if (window.Store && typeof window.Store.openDiscovery === 'function') window.Store.openDiscovery(pane);
     paint(state.host, pane);
     if (pane === 'search' || pane === 'export') void loadExploreRecommendations();
+    if (pane === 'zlib') void loadZlibContext();
   }
 
   function skeletonCards(count) {
@@ -4158,6 +4992,40 @@
       });
       unsubs.push(unsub);
     }
+    const zlib = zlibBridge();
+    if (zlib && typeof zlib.onProgress === 'function') {
+      unsubs.push(zlib.onProgress((payload) => {
+        if (!payload) return;
+        const id = payload.id != null ? String(payload.id) : '';
+        const hash = payload.hash ? String(payload.hash) : '';
+        let key = hash ? `${id}:${hash}` : id;
+        if (!state.zlib.downloads.has(key) && id) {
+          for (const k of state.zlib.downloads.keys()) {
+            if (k === id || k.startsWith(`${id}:`)) {
+              key = k;
+              break;
+            }
+          }
+        }
+        const prev = state.zlib.downloads.get(key) || {};
+        state.zlib.downloads.set(key, { ...prev, ...payload });
+        if (state.pane === 'zlib') paint(state.host, 'zlib');
+      }));
+    }
+    if (zlib && typeof zlib.onChanged === 'function') {
+      unsubs.push(zlib.onChanged((payload) => {
+        if (payload && payload.status) state.zlib.status = payload.status;
+        else if (typeof zlib.status === 'function') {
+          void zlib.status().then((st) => {
+            if (st && st.ok !== false) state.zlib.status = st;
+            if (state.pane === 'zlib') paint(state.host, 'zlib');
+          }).catch(() => {});
+        }
+        if (payload && payload.bookId && window.Library && typeof window.Library.refresh === 'function') {
+          void window.Library.refresh();
+        }
+      }));
+    }
   }
 
   async function loadOverview() {
@@ -4196,10 +5064,13 @@
         state.subview = 'discover';
         state.query.search = '';
         state.results.search = null;
+      } else if (target === 'zlib') {
+        state.subview = 'zlib';
       }
       paint(host, target);
       if (!unsubs.length) subscribe();
       if (target === 'search' || target === 'export') await loadExploreRecommendations();
+      if (target === 'zlib') void loadZlibContext();
       return target;
     },
 

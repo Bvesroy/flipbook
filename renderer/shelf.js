@@ -224,11 +224,14 @@
     const book = idx >= 0 && idx < N ? books[idx] : null;
     if (!book) {
       item.el.hidden = true;
+      item.el.classList.remove('is-favorite');
       item.el.removeAttribute('id');
       return;
     }
 
+    const isFav = Boolean(book.is_favorite);
     item.el.hidden = false;
+    item.el.classList.toggle('is-favorite', isFav);
     item.el.id = 'shelf-book-' + idx;
     item.el.dataset.bookId = String(book.id);
     item.el.setAttribute('aria-label', titleOf(book));
@@ -250,6 +253,20 @@
 
     if (window.Library && window.Library.thumbInto) {
       item.handle = window.Library.thumbInto(item.cover, book, 'grid');
+    }
+
+    if (isFav) {
+      const badge = document.createElement('span');
+      badge.className = 'shelfview__fav';
+      badge.setAttribute('aria-hidden', 'true');
+      if (window.Icons && typeof window.Icons.icon === 'function') {
+        badge.appendChild(window.Icons.icon('heart', { size: 11 }));
+      } else {
+        badge.innerHTML =
+          '<svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">' +
+          '<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
+      }
+      item.cover.appendChild(badge);
     }
   }
 
@@ -723,9 +740,44 @@
     }
   }
 
+  /**
+   * Place favourite books in the centre of the 3D shelf, radiating outward
+   * (0, +1, -1, +2, -2, ...), while non-favourites fill the remaining slots
+   * in their original relative order.
+   */
+  function orderWithFavouritesCentered(list) {
+    if (!Array.isArray(list) || list.length <= 1) {
+      return Array.isArray(list) ? list.slice() : [];
+    }
+    const favs = [];
+    const others = [];
+    for (const b of list) {
+      if (b && b.is_favorite) favs.push(b);
+      else others.push(b);
+    }
+    if (!favs.length) return list.slice();
+
+    const len = list.length;
+    const out = new Array(len);
+    const center = Math.floor(len / 2);
+    let favIdx = 0;
+    for (let step = 0; step <= len && favIdx < favs.length; step++) {
+      const offset = step === 0 ? 0 : (step % 2 === 1 ? Math.ceil(step / 2) : -Math.ceil(step / 2));
+      const slot = center + offset;
+      if (slot >= 0 && slot < len && out[slot] === undefined) {
+        out[slot] = favs[favIdx++];
+      }
+    }
+    let otherIdx = 0;
+    for (let i = 0; i < len; i++) {
+      if (out[i] === undefined) out[i] = others[otherIdx++];
+    }
+    return out;
+  }
+
   function render(container, list, startId) {
     teardown(false);
-    books = Array.isArray(list) ? list.slice() : [];
+    books = orderWithFavouritesCentered(list);
     N = books.length;
 
     build(container);
@@ -755,11 +807,19 @@
       ? books.findIndex((b) => String(b.id) === String(lastActiveId))
       : -1;
     // The remembered book may not be in this row (a different view, a run of
-    // search): fall back to the caller's hint, then to the first book.
+    // search): fall back to the caller's hint, then to the centre favourite or first book.
     if (idx < 0 && startId != null) {
       idx = books.findIndex((b) => String(b.id) === String(startId));
     }
-    if (idx < 0) idx = 0;
+    if (idx < 0) {
+      const center = Math.floor(N / 2);
+      if (books[center] && books[center].is_favorite) {
+        idx = center;
+      } else {
+        const firstFav = books.findIndex((b) => b && b.is_favorite);
+        idx = firstFav >= 0 ? firstFav : 0;
+      }
+    }
     s = T = idx;
     activeIdx = -1;
     dotPos = N > 1 ? idx / (N - 1) : 0;

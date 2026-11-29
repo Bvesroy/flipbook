@@ -4,7 +4,10 @@
   var B = window.BookIntel;
   if (!B || B.panels().some(function (p) { return p.id === 'relations'; })) return;
   var el = B.el, esc = B.escapeHtml, pct = B.formatPct;
-  var st = { root: null, ctx: null, books: [], rows: [], groups: [], chron: [], error: '', loading: false };
+  var st = {
+    root: null, ctx: null, books: [], rows: [], groups: [], chron: [], error: '', loading: false,
+    geminiLoading: false, geminiError: null, geminiData: null
+  };
 
   function api() { return (window.flipbook && window.flipbook.bookIntel) || null; }
   function unwrap(r) {
@@ -51,10 +54,23 @@
       el('div', {}, [el('h2', { class: 'bi-section-title', text: 'Editions, Translations & Series' }), el('p', { class: 'bi-small bi-muted', text: 'Relationships require at least two independent signals. Similar titles alone never merge books.' })]),
       el('div', { class: 'bi-row' }, [
         bookSelect(),
-        el('button', { class: 'bi-btn primary', type: 'button', text: 'Find relationships', onclick: function () { infer(); } })
+        el('button', { class: 'bi-btn primary', type: 'button', text: 'Find relationships', onclick: function () { infer(); } }),
+        el('button', {
+          class: 'bi-btn gemini', type: 'button',
+          disabled: st.geminiLoading,
+          text: st.geminiLoading ? 'Synthesizing…' : '✦ Gemini Synthesis',
+          onclick: function () { synthesizeWithGemini(); }
+        })
       ])
     ]));
     if (st.error) host.appendChild(el('div', { class: 'bi-error', role: 'alert', text: st.error }));
+    if (st.geminiLoading) {
+      host.appendChild(el('div', { class: 'bi-gemini-inline', role: 'status', text: '✦ Synthesizing cross-book themes and connections with Gemini…' }));
+    } else if (st.geminiError && B.gemini) {
+      host.appendChild(B.gemini.renderError(st.geminiError, function () { synthesizeWithGemini(); }));
+    } else if (st.geminiData) {
+      host.appendChild(renderGeminiSynthesis(st.geminiData));
+    }
     if (st.loading) { host.appendChild(el('div', { class: 'bi-empty', role: 'status', text: 'Loading…' })); return; }
     var jobs = el('div', { class: 'bi-card' });
     jobs.appendChild(el('h3', { class: 'bi-section-title', text: 'Detected relations' }));
@@ -116,6 +132,57 @@
       if (b && b.id != null) select.appendChild(el('option', { value: String(b.id), text: b.title || b.name || ('Book ' + b.id), selected: st.selected === Number(b.id) }));
     });
     return select;
+  }
+
+  function renderGeminiSynthesis(g) {
+    var card = el('div', { class: 'bi-gemini-card' });
+    card.appendChild(el('div', { class: 'bi-gemini-card-head' }, [
+      el('span', { class: 'bi-gemini-tag', text: '✦ Gemini Synthesis' + (g.model ? ' · ' + g.model : '') })
+    ]));
+    if (g.synthesis) {
+      var body = el('div', { class: 'bi-small', style: { 'line-height': '1.55' } });
+      if (B.gemini) B.gemini.renderTextParagraphs(body, g.synthesis);
+      else body.textContent = String(g.synthesis);
+      card.appendChild(body);
+    }
+    [
+      ['Common themes', g.commonThemes],
+      ['Contrasts', g.contrasts],
+      ['Connections', g.connections],
+      ['Suggested reading order', g.readingOrder]
+    ].forEach(function (pair) {
+      if (!Array.isArray(pair[1]) || !pair[1].length) return;
+      card.appendChild(el('div', { class: 'bi-small bi-muted', style: { 'margin-top': '10px' }, text: pair[0] }));
+      card.appendChild(el('ul', { class: 'bi-list' }, pair[1].slice(0, 10).map(function (it) {
+        return el('li', { class: 'bi-small', text: typeof it === 'string' ? it : JSON.stringify(it) });
+      })));
+    });
+    return card;
+  }
+
+  function synthesizeWithGemini() {
+    var a = api(); if (!a) return;
+    if (typeof a.geminiSynthesize !== 'function') {
+      st.geminiError = new Error('Gemini synthesis bridge is unavailable.');
+      render();
+      return;
+    }
+    var ids = st.selected ? [st.selected] : (bookMap().size ? Array.from(bookMap().keys()) : []);
+    if (!ids.length) {
+      st.geminiError = new Error('No books available to synthesize.');
+      render();
+      return;
+    }
+    st.geminiLoading = true; st.geminiError = null; render();
+    Promise.resolve(a.geminiSynthesize({ bookIds: ids.slice(0, 10) })).then(function (r) {
+      st.geminiData = B.gemini ? B.gemini.unwrap(r) : unwrap(r);
+      st.geminiLoading = false;
+      render();
+    }).catch(function (err) {
+      st.geminiLoading = false;
+      st.geminiError = err;
+      render();
+    });
   }
 
   function infer() {

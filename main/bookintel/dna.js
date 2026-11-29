@@ -120,6 +120,54 @@ function createDnaService({ store, jobs, text, events = () => {}, services } = {
 
   const emit = (name, payload) => { try { events(name, payload); } catch (_) {} };
 
+  function getGemini() {
+    try {
+      if (services && typeof services.get === 'function' && services.get('gemini')) return services.get('gemini');
+      if (services && services.gemini) return services.gemini;
+      return require('./gemini');
+    } catch (_) { return null; }
+  }
+
+  async function enrichProfileWithGemini(bookId, profile, sampleText, doc, cacheTag = '') {
+    const gem = getGemini();
+    if (!gem || typeof gem.getGeminiStatus !== 'function') return profile;
+    try {
+      const status = await gem.getGeminiStatus();
+      if (!status || !status.configured || !status.enabled) return profile;
+      const gemKey = C.stableId('gemini:profile', String(bookId), String(cacheTag || ''));
+      let gemRes = store.readCache(gemKey);
+      if (!gemRes || !gemRes.ok) {
+        const meta = (doc && doc.metadata) || {};
+        gemRes = await gem.profileBook({
+          id: Number(bookId),
+          title: meta.title || `Book #${bookId}`,
+          author: meta.author || meta.authors,
+          subject: meta.subject,
+          year: meta.year
+        }, String(sampleText || '').slice(0, 24000));
+        if (gemRes && gemRes.ok) {
+          store.touchCache(gemKey, gemRes, 7 * 24 * 3600 * 1000);
+        }
+      }
+      if (gemRes && gemRes.ok && gemRes.profile) {
+        const gp = gemRes.profile;
+        profile.interpreted = {
+          ...(profile.interpreted || {}),
+          summary: gp.summary || (profile.interpreted && profile.interpreted.summary),
+          themes: Array.isArray(gp.themes) && gp.themes.length ? gp.themes : (profile.interpreted && profile.interpreted.themes),
+          difficulty: gp.difficulty || (profile.interpreted && profile.interpreted.difficulty),
+          targetAudience: gp.targetAudience || (profile.interpreted && profile.interpreted.targetAudience),
+          takeaways: Array.isArray(gp.takeaways) ? gp.takeaways : undefined,
+          keyConcepts: Array.isArray(gp.keyConcepts) ? gp.keyConcepts : undefined,
+          docType: gp.docType || (profile.interpreted && profile.interpreted.docType),
+          geminiModel: gemRes.model || status.model
+        };
+        profile.confidence = Math.max(Number(profile.confidence) || 0, 0.85);
+      }
+    } catch (_) { /* keep local profile */ }
+    return profile;
+  }
+
   function readRaw(bookId) {
     return db.prepare('SELECT * FROM bi_book_dna WHERE document_id = ?').get(Number(bookId)) || null;
   }
@@ -221,7 +269,14 @@ function createDnaService({ store, jobs, text, events = () => {}, services } = {
         all.push(p.text);
       }
       const doc = store.getDocument(bookId);
-      const profile = profileFromText(all.join('\n'), { title: doc && doc.metadata && doc.metadata.title });
+      const sampleText = all.join('\n');
+      const profile = await enrichProfileWithGemini(
+        bookId,
+        profileFromText(sampleText, { title: doc && doc.metadata && doc.metadata.title }),
+        sampleText,
+        doc,
+        filePath
+      );
       const hierarchy = profile.interpreted.hierarchy || [];
       const nodes = [];
       const edges = [];

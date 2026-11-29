@@ -564,6 +564,45 @@ function createScannerService({ store, jobs, text, events = () => {}, services =
     return s && typeof s === 'object' ? s : null;
   }
 
+  function getGemini() {
+    try {
+      if (services && typeof services.get === 'function' && services.get('gemini')) return services.get('gemini');
+      if (services && services.gemini) return services.gemini;
+      return require('./gemini');
+    } catch (_) { return null; }
+  }
+
+  async function enrichScanWithGemini(id, fp, observations, pages, strategies) {
+    const gem = getGemini();
+    if (!gem || typeof gem.getGeminiStatus !== 'function') return;
+    try {
+      const status = await gem.getGeminiStatus();
+      if (!status || !status.configured || !status.enabled) return;
+      const gemKey = C.stableId('gemini:scan-enrich', String(id), String((fp && fp.sha256) || ''));
+      let res = store.readCache(gemKey);
+      if (!res || !res.ok) {
+        const sample = (Array.isArray(pages) ? pages : []).slice(0, 10).map((p) => p.text || '').join('\n').slice(0, 12000);
+        const bookSummary = {
+          id,
+          title: fieldsValue(observations, 'title') || undefined,
+          author: fieldsValue(observations, 'author') || undefined,
+          subject: fieldsValue(observations, 'subject') || undefined
+        };
+        res = await gem.profileBook(bookSummary, sample);
+        if (res && res.ok) store.touchCache(gemKey, res, 7 * 24 * 3600 * 1000);
+      }
+      if (res && res.ok && res.profile) {
+        const p = res.profile;
+        if (Array.isArray(p.themes) && p.themes.length) {
+          observed(observations, 'subject', p.themes.slice(0, 3).join(', '), 'inferred', 0.78, 'gemini:profile');
+        }
+        if (p.docType) observed(observations, 'docType', p.docType, 'inferred', 0.78, 'gemini:profile');
+        if (p.summary) observed(observations, 'abstract', p.summary, 'inferred', 0.78, 'gemini:profile');
+        strategies.push('gemini');
+      }
+    } catch (_) { /* Gemini enrichment is best-effort */ }
+  }
+
   // bookId -> filePath. Integration may inject the Flipbook books store as
   // services.books; fall back to a read-only SELECT on the existing `books`
   // table. Never writes a books row.
@@ -815,6 +854,9 @@ function createScannerService({ store, jobs, text, events = () => {}, services =
     }
 
     if (ctx.shouldCancel()) return finalize(id, doc, observations, { status: 'cancelled', reasons, strategies, fingerprint: fp && fp.sha256 });
+    if (opts.useGemini !== false) {
+      await enrichScanWithGemini(id, fp, observations, pages, strategies);
+    }
     persistObservations(doc, observations);
     if (fp) { try { store.touchCache(cacheKey, fp.sha256, 0); } catch (_) {} }
     const result = finalize(id, doc, observations, {

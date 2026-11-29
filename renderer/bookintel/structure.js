@@ -643,6 +643,36 @@
     } else {
       host.appendChild(h('p', { class: 'bi-structure-small bi-structure-muted', text: STRINGS.noConcepts }));
     }
+
+    const explainHost = h('div', { style: { 'margin-top': '12px' } });
+    const explainBtn = h('button', {
+      type: 'button', class: 'bi-btn gemini', text: '✦ Explain section with Gemini'
+    });
+    function runExplainSection() {
+      const bridge = api();
+      const B = window.BookIntel;
+      if (!bridge || typeof bridge.geminiExplain !== 'function' || !B || !B.gemini) {
+        if (B && B.gemini) B.gemini.renderExplainBox(explainHost, { error: new Error('Gemini explain bridge is unavailable.') });
+        return;
+      }
+      explainBtn.disabled = true;
+      B.gemini.renderExplainBox(explainHost, { loading: true });
+      Promise.resolve(bridge.geminiExplain({
+        type: 'structure',
+        item: node,
+        text: [node.title, node.summary, (node.concepts || []).join(', ')].filter(Boolean).join('\n'),
+        bookId: state.bookId
+      })).then(function (r) {
+        explainBtn.disabled = false;
+        B.gemini.renderExplainBox(explainHost, { data: B.gemini.unwrap(r) }, function () { explainHost.innerHTML = ''; });
+      }).catch(function (err) {
+        explainBtn.disabled = false;
+        B.gemini.renderExplainBox(explainHost, { error: err, retry: runExplainSection });
+      });
+    }
+    explainBtn.addEventListener('click', runExplainSection);
+    host.appendChild(h('div', { class: 'bi-row', style: { 'margin-top': '12px' } }, [explainBtn]));
+    host.appendChild(explainHost);
   }
 
   /* ---------------- search ---------------- */

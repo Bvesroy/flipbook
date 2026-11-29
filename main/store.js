@@ -1121,18 +1121,20 @@ function createStore(dbPath) {
   const insertFullBookStmt = db.prepare(`
     INSERT INTO books (
       title, author, path, cover_path, page_count, size_bytes,
-      created_at, last_opened_at, last_page, folder_id, format,
+      created_at, modified_at, last_opened_at, last_page, folder_id, format,
       paginated_path, paginated_at, series_index, publisher,
-      published_at, description, is_favorite, genre, source,
+      published_at, description, is_favorite, shelf, genre,
+      subject, category, subcategory, sub_subcategory, source,
       remote_url, remote_id, remote_provider, remote_etag, origin,
       storage_status, storage_checked_at, offline_copy_path,
       offline_copy_at, offline_copy_bytes, offline_validator,
       offline_state, offline_error
     ) VALUES (
       @title, @author, @path, @cover_path, @page_count, @size_bytes,
-      COALESCE(@created_at, datetime('now')), @last_opened_at, @last_page, @folder_id, COALESCE(@format, 'pdf'),
+      COALESCE(@created_at, datetime('now')), COALESCE(@modified_at, datetime('now')), @last_opened_at, @last_page, @folder_id, COALESCE(@format, 'pdf'),
       @paginated_path, @paginated_at, @series_index, @publisher,
-      @published_at, @description, COALESCE(@is_favorite, 0), @genre, COALESCE(@source, 'local'),
+      @published_at, @description, COALESCE(@is_favorite, 0), @shelf, @genre,
+      @subject, @category, @subcategory, @sub_subcategory, COALESCE(@source, 'local'),
       @remote_url, @remote_id, @remote_provider, @remote_etag, COALESCE(@origin, 'local'),
       COALESCE(@storage_status, 'unknown'), @storage_checked_at, @offline_copy_path,
       @offline_copy_at, @offline_copy_bytes, @offline_validator,
@@ -1146,7 +1148,7 @@ function createStore(dbPath) {
   `);
 
   const insertBookmarkExplicit = db.prepare(`
-    INSERT INTO bookmarks (book_id, page, label, created_at)
+    INSERT OR IGNORE INTO bookmarks (book_id, page, label, created_at)
     VALUES (?, ?, ?, COALESCE(?, datetime('now')))
   `);
 
@@ -1984,12 +1986,19 @@ function createStore(dbPath) {
       return deleteNote.run(id).changes > 0;
     },
 
-    ensureTag(name) {
+    ensureTag(name, color = null, icon = null) {
       const clean = String(name || '').trim();
       if (!clean) throw new Error('Tag name cannot be empty');
       const row = selectTagByName.get(clean);
       if (row) return row.id;
-      return Number(insertTag.run(clean).lastInsertRowid);
+      const id = Number(insertTag.run(clean).lastInsertRowid);
+      if (color || icon) {
+        try {
+          db.prepare('UPDATE tags SET color = COALESCE(?, color), icon = COALESCE(?, icon) WHERE id = ?')
+            .run(color || null, icon || null, id);
+        } catch (_) {}
+      }
+      return id;
     },
 
     tagBook(bookId, tagId) {
@@ -3856,6 +3865,7 @@ function createStore(dbPath) {
         page_count: row.page_count ?? row.pageCount ?? null,
         size_bytes: row.size_bytes ?? row.sizeBytes ?? null,
         created_at: row.created_at || null,
+        modified_at: row.modified_at || null,
         last_opened_at: row.last_opened_at || null,
         last_page: row.last_page ?? null,
         folder_id: row.folder_id ?? null,
@@ -3867,7 +3877,12 @@ function createStore(dbPath) {
         published_at: row.published_at || null,
         description: row.description || null,
         is_favorite: row.is_favorite ?? 0,
+        shelf: row.shelf ?? null,
         genre: row.genre || null,
+        subject: row.subject || null,
+        category: row.category || null,
+        subcategory: row.subcategory || null,
+        sub_subcategory: row.sub_subcategory || null,
         source: row.source || 'local',
         remote_url: row.remote_url || null,
         remote_id: row.remote_id || null,
@@ -4411,11 +4426,13 @@ function createStore(dbPath) {
       };
       return {
         workspace_snapshots: readTable('workspace_snapshots', 'created_at ASC'),
+        collection_folders: readTable('collection_folders', 'created_at ASC'),
         research_collections: readTable('research_collections', 'created_at ASC'),
         collection_items: readTable('collection_items', 'position ASC, created_at ASC'),
         document_links: readTable('document_links', 'created_at ASC'),
         page_visits: readTable('page_visits', 'id ASC'),
         research_notes: readTable('research_notes', 'created_at ASC'),
+        research_note_refs: readTable('research_note_refs', 'id ASC'),
         workspace_events: readTable('workspace_events', 'id ASC')
       };
     },
@@ -4427,11 +4444,13 @@ function createStore(dbPath) {
     importWorkspaceTables(payload, { bookIdMap, strategy = 'merge' } = {}) {
       const counts = {
         workspace_snapshots: 0,
+        collection_folders: 0,
         research_collections: 0,
         collection_items: 0,
         document_links: 0,
         page_visits: 0,
         research_notes: 0,
+        research_note_refs: 0,
         workspace_events: 0,
         total: 0
       };
@@ -4477,11 +4496,13 @@ function createStore(dbPath) {
           for (const t of [
             'workspace_events',
             'page_visits',
+            'research_note_refs',
             'research_notes_fts',
             'research_notes',
             'document_links',
             'collection_items',
             'research_collections',
+            'collection_folders',
             'workspace_snapshots'
           ]) {
             if (tableExists(t)) db.prepare(`DELETE FROM ${t}`).run();
@@ -4493,6 +4514,14 @@ function createStore(dbPath) {
           for (const row of payload.workspace_snapshots) {
             if (!row || !row.id) continue;
             counts.workspace_snapshots += insertRow('workspace_snapshots', cols, row, conflictMode);
+          }
+        }
+
+        if (Array.isArray(payload.collection_folders) && tableExists('collection_folders')) {
+          const cols = [...tableColumns('collection_folders')];
+          for (const row of payload.collection_folders) {
+            if (!row || !row.id || !row.name) continue;
+            counts.collection_folders += insertRow('collection_folders', cols, row, conflictMode);
           }
         }
 
@@ -4579,6 +4608,20 @@ function createStore(dbPath) {
           }
         }
 
+        if (Array.isArray(payload.research_note_refs) && tableExists('research_note_refs')) {
+          const cols = [...tableColumns('research_note_refs')].filter((c) => isReplace || c !== 'id');
+          for (const row of payload.research_note_refs) {
+            if (!row || !row.note_id) continue;
+            const next = { ...row };
+            if (next.book_id != null) {
+              const mapped = resolveBookId(next.book_id);
+              if (mapped == null) continue;
+              next.book_id = mapped;
+            }
+            counts.research_note_refs += insertRow('research_note_refs', cols, next, conflictMode);
+          }
+        }
+
         if (Array.isArray(payload.workspace_events) && tableExists('workspace_events')) {
           const cols = [...tableColumns('workspace_events')].filter((c) => isReplace || c !== 'id');
           for (const row of payload.workspace_events) {
@@ -4590,13 +4633,305 @@ function createStore(dbPath) {
 
       run();
       counts.total = counts.workspace_snapshots
+        + counts.collection_folders
         + counts.research_collections
         + counts.collection_items
         + counts.document_links
         + counts.page_visits
         + counts.research_notes
+        + counts.research_note_refs
         + counts.workspace_events;
       return counts;
+    },
+
+    /**
+     * Export extended core & subsystem tables (categories, book_assets,
+     * paper_meta, publication_meta, book_page_texts, b5_*, reading_*,
+     * cloud_*, ki_*) for complete backup portability.
+     */
+    exportExtendedTables({ bookIds = null, includeSubsystems = true, includeCloudLinks = true } = {}) {
+      const tableExists = (name) => Boolean(
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+      );
+      const tableColumns = (name) => {
+        if (!tableExists(name)) return new Set();
+        return new Set(db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name));
+      };
+      const bookIdSet = Array.isArray(bookIds) ? new Set(bookIds.map(Number)) : null;
+      const readTable = (name, { redactCols = null, filterByBookId = false } = {}) => {
+        if (!tableExists(name)) return [];
+        const rows = db.prepare(`SELECT * FROM ${name}`).all();
+        const cols = tableColumns(name);
+        return rows
+          .filter((r) => {
+            if (!bookIdSet || !filterByBookId) return true;
+            if (cols.has('book_id') && r.book_id != null) return bookIdSet.has(Number(r.book_id));
+            if (cols.has('from_book_id') && cols.has('to_book_id')) {
+              return bookIdSet.has(Number(r.from_book_id)) && bookIdSet.has(Number(r.to_book_id));
+            }
+            return true;
+          })
+          .map((r) => {
+            if (!redactCols) return r;
+            const copy = { ...r };
+            for (const c of redactCols) {
+              if (Object.prototype.hasOwnProperty.call(copy, c)) copy[c] = null;
+            }
+            return copy;
+          });
+      };
+
+      const out = {
+        organize_runs: readTable('organize_runs'),
+        categories: readTable('categories'),
+        book_categories: readTable('book_categories', { filterByBookId: true }),
+        book_assets: readTable('book_assets', { filterByBookId: true }),
+        book_page_texts: readTable('book_page_texts', { filterByBookId: true }),
+        paper_meta: readTable('paper_meta', { filterByBookId: true }),
+        publication_meta: readTable('publication_meta', { filterByBookId: true })
+      };
+
+      if (includeCloudLinks) {
+        for (const t of [
+          'cloud_accounts',
+          'cloud_items',
+          'cloud_sync_runs',
+          'cloud_conflicts',
+          'cloud_duplicates',
+          'cloud_hashes',
+          'cloud_events'
+        ]) {
+          out[t] = readTable(t, {
+            redactCols: ['access_token', 'refresh_token', 'token_json', 'credentials', 'secret'],
+            filterByBookId: t === 'cloud_items' || t === 'cloud_conflicts' || t === 'cloud_duplicates'
+          });
+        }
+      }
+
+      if (includeSubsystems) {
+        const subsystemTables = [
+          'b5_note', 'b5_note_checklist',
+          'b5_bookmark_folder', 'b5_bookmark', 'b5_bookmark_visit', 'b5_bookmark_position', 'b5_bookmark_link',
+          'b5_tab', 'b5_tab_group', 'b5_tab_state',
+          'b5_split_layout', 'b5_split_pane',
+          'b5_concept_anchor', 'b5_link',
+          'b5_selection', 'b5_selection_action',
+          'reading_sessions', 'reading_events', 'reading_session_pages',
+          'reading_page_stats', 'reading_document_stats', 'reading_day_stats',
+          'reading_annotations', 'reading_goals', 'reading_milestones', 'reading_settings',
+          'ki_concepts', 'ki_edges', 'ki_feedback', 'ki_search_history',
+          'ki_saved_searches', 'ki_events', 'ki_mastery', 'ki_jobs'
+        ];
+        for (const t of subsystemTables) {
+          out[t] = readTable(t, { filterByBookId: true });
+        }
+      }
+
+      return out;
+    },
+
+    /**
+     * Restore extended core & subsystem tables, remapping book_id, category_id,
+     * and run_id through `bookIdMap`.
+     */
+    importExtendedTables(payload, { bookIdMap, strategy = 'merge', includeCloudLinks = true, includeSubsystems = true } = {}) {
+      const stats = { tables: {}, total: 0 };
+      if (!payload || typeof payload !== 'object') return stats;
+
+      const tableExists = (name) => Boolean(
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+      );
+      const tableColumns = (name) => {
+        if (!tableExists(name)) return new Set();
+        return new Set(db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name));
+      };
+      const resolveBookId = (rawId) => {
+        if (rawId == null) return null;
+        if (!bookIdMap) return Number(rawId);
+        if (bookIdMap instanceof Map) {
+          if (bookIdMap.has(rawId)) return bookIdMap.get(rawId);
+          if (bookIdMap.has(Number(rawId))) return bookIdMap.get(Number(rawId));
+          if (bookIdMap.has(String(rawId))) return bookIdMap.get(String(rawId));
+          return null;
+        }
+        return null;
+      };
+      const insertRow = (table, cols, row, conflictMode = 'IGNORE') => {
+        const usable = cols.filter((c) => Object.prototype.hasOwnProperty.call(row, c) && row[c] !== undefined);
+        if (!usable.length) return { changes: 0, lastInsertRowid: 0 };
+        const sql = `INSERT OR ${conflictMode} INTO ${table} (${usable.join(', ')}) VALUES (${usable.map((c) => `@${c}`).join(', ')})`;
+        const params = {};
+        for (const c of usable) params[c] = row[c];
+        const info = db.prepare(sql).run(params);
+        return { changes: info.changes, lastInsertRowid: Number(info.lastInsertRowid) };
+      };
+
+      const isReplace = strategy === 'replace';
+      const conflictMode = isReplace ? 'REPLACE' : 'IGNORE';
+
+      const run = db.transaction(() => {
+        if (isReplace) {
+          const toClear = [
+            'book_categories', 'categories', 'organize_runs',
+            'book_assets', 'book_page_texts', 'paper_meta', 'publication_meta'
+          ];
+          if (includeCloudLinks) {
+            toClear.push(
+              'cloud_events', 'cloud_hashes', 'cloud_duplicates',
+              'cloud_conflicts', 'cloud_sync_runs', 'cloud_items', 'cloud_accounts'
+            );
+          }
+          if (includeSubsystems) {
+            toClear.push(
+              'b5_note_checklist', 'b5_note',
+              'b5_bookmark_link', 'b5_bookmark_position', 'b5_bookmark_visit', 'b5_bookmark', 'b5_bookmark_folder',
+              'b5_tab_state', 'b5_tab', 'b5_tab_group',
+              'b5_split_pane', 'b5_split_layout',
+              'b5_link', 'b5_concept_anchor',
+              'b5_selection_action', 'b5_selection',
+              'reading_settings', 'reading_milestones', 'reading_goals', 'reading_annotations',
+              'reading_day_stats', 'reading_document_stats', 'reading_page_stats',
+              'reading_session_pages', 'reading_events', 'reading_sessions',
+              'ki_jobs', 'ki_mastery', 'ki_events', 'ki_saved_searches',
+              'ki_search_history', 'ki_feedback', 'ki_edges', 'ki_concepts'
+            );
+          }
+          for (const t of toClear) {
+            if (tableExists(t)) db.prepare(`DELETE FROM ${t}`).run();
+          }
+        }
+
+        // 1. organize_runs
+        const runIdMap = new Map();
+        if (Array.isArray(payload.organize_runs) && tableExists('organize_runs')) {
+          const cols = [...tableColumns('organize_runs')].filter((c) => isReplace || c !== 'id');
+          let n = 0;
+          for (const row of payload.organize_runs) {
+            if (!row) continue;
+            const res = insertRow('organize_runs', cols, row, conflictMode);
+            if (res.changes > 0) {
+              n += res.changes;
+              if (row.id != null) runIdMap.set(Number(row.id), isReplace ? Number(row.id) : res.lastInsertRowid);
+            }
+          }
+          stats.tables.organize_runs = n;
+          stats.total += n;
+        }
+
+        // 2. categories (parent-first topological insertion)
+        const catIdMap = new Map();
+        if (Array.isArray(payload.categories) && tableExists('categories')) {
+          const cols = [...tableColumns('categories')].filter((c) => isReplace || c !== 'id');
+          const rawCats = payload.categories;
+          const visited = new Set();
+          let n = 0;
+          const insertCat = (cat) => {
+            if (!cat || visited.has(cat.id)) return;
+            visited.add(cat.id);
+            if (cat.parent_id != null) {
+              const parent = rawCats.find((c) => c.id === cat.parent_id);
+              if (parent) insertCat(parent);
+            }
+            const next = { ...cat };
+            next.parent_id = cat.parent_id != null ? (catIdMap.get(Number(cat.parent_id)) ?? null) : null;
+            if (next.run_id != null && runIdMap.has(Number(next.run_id))) {
+              next.run_id = runIdMap.get(Number(next.run_id));
+            }
+            if (!isReplace) {
+              const existing = next.parent_id == null
+                ? db.prepare('SELECT id FROM categories WHERE parent_id IS NULL AND name = ? COLLATE NOCASE').get(next.name)
+                : db.prepare('SELECT id FROM categories WHERE parent_id = ? AND name = ? COLLATE NOCASE').get(next.parent_id, next.name);
+              if (existing) {
+                catIdMap.set(Number(cat.id), existing.id);
+                return;
+              }
+            }
+            const res = insertRow('categories', cols, next, conflictMode);
+            if (res.changes > 0) {
+              n += res.changes;
+              catIdMap.set(Number(cat.id), isReplace ? Number(cat.id) : res.lastInsertRowid);
+            }
+          };
+          for (const c of rawCats) insertCat(c);
+          stats.tables.categories = n;
+          stats.total += n;
+        }
+
+        // 3. book_categories
+        if (Array.isArray(payload.book_categories) && tableExists('book_categories')) {
+          const cols = [...tableColumns('book_categories')];
+          let n = 0;
+          for (const row of payload.book_categories) {
+            if (!row) continue;
+            const bId = resolveBookId(row.book_id);
+            const cId = catIdMap.get(Number(row.category_id));
+            if (bId == null || cId == null) continue;
+            n += insertRow('book_categories', cols, { ...row, book_id: bId, category_id: cId }, 'IGNORE').changes;
+          }
+          stats.tables.book_categories = n;
+          stats.total += n;
+        }
+
+        // 4. Generic book-linked & subsystem tables
+        const genericTables = [
+          'book_assets', 'book_page_texts', 'paper_meta', 'publication_meta'
+        ];
+        if (includeCloudLinks) {
+          genericTables.push(
+            'cloud_accounts', 'cloud_items', 'cloud_sync_runs',
+            'cloud_conflicts', 'cloud_duplicates', 'cloud_hashes', 'cloud_events'
+          );
+        }
+        if (includeSubsystems) {
+          genericTables.push(
+            'b5_note', 'b5_note_checklist',
+            'b5_bookmark_folder', 'b5_bookmark', 'b5_bookmark_visit', 'b5_bookmark_position', 'b5_bookmark_link',
+            'b5_tab_group', 'b5_tab', 'b5_tab_state',
+            'b5_split_layout', 'b5_split_pane',
+            'b5_concept_anchor', 'b5_link',
+            'b5_selection', 'b5_selection_action',
+            'reading_sessions', 'reading_events', 'reading_session_pages',
+            'reading_page_stats', 'reading_document_stats', 'reading_day_stats',
+            'reading_annotations', 'reading_goals', 'reading_milestones', 'reading_settings',
+            'ki_concepts', 'ki_edges', 'ki_feedback', 'ki_search_history',
+            'ki_saved_searches', 'ki_events', 'ki_mastery', 'ki_jobs'
+          );
+        }
+
+        for (const t of genericTables) {
+          const rows = payload[t];
+          if (!Array.isArray(rows) || !rows.length || !tableExists(t)) continue;
+          const allCols = [...tableColumns(t)];
+          const hasAutoId = allCols.includes('id') && !isReplace;
+          const cols = hasAutoId ? allCols.filter((c) => c !== 'id') : allCols;
+          let n = 0;
+          for (const row of rows) {
+            if (!row || typeof row !== 'object') continue;
+            const next = { ...row };
+            if (allCols.includes('book_id') && next.book_id != null) {
+              const mapped = resolveBookId(next.book_id);
+              if (mapped == null) continue;
+              next.book_id = mapped;
+            }
+            if (allCols.includes('from_book_id') && next.from_book_id != null) {
+              const mappedFrom = resolveBookId(next.from_book_id);
+              if (mappedFrom == null) continue;
+              next.from_book_id = mappedFrom;
+            }
+            if (allCols.includes('to_book_id') && next.to_book_id != null) {
+              const mappedTo = resolveBookId(next.to_book_id);
+              if (mappedTo == null) continue;
+              next.to_book_id = mappedTo;
+            }
+            n += insertRow(t, cols, next, conflictMode).changes;
+          }
+          stats.tables[t] = n;
+          stats.total += n;
+        }
+      });
+
+      run();
+      return stats;
     }
   };
 

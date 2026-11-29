@@ -36,6 +36,7 @@ function createDiscoveryService({
   store,
   research = null,
   annas = null,
+  libgen = null,
   finder = null,
   ai = null,
   broadcast = () => {},
@@ -107,11 +108,29 @@ function createDiscoveryService({
   }
 
   async function bookExecutor(payload = {}, ctx = {}) {
+    const md5 = String(payload.md5 || '').toLowerCase();
+    if (!/^[a-f0-9]{32}$/.test(md5)) throw Object.assign(new Error('That record has no valid file identifier.'), { retryable: false });
+
+    const isLibgen = payload.source === 'libgen' || (payload.record && payload.record.source === 'libgen');
+    if (isLibgen) {
+      const downloadFn = libgen && (typeof libgen.downloadBook === 'function' ? libgen.downloadBook : (typeof libgen.download === 'function' ? libgen.download : null));
+      if (!downloadFn) {
+        throw Object.assign(new Error('LibGen downloads are not available.'), { retryable: false });
+      }
+      if (ctx.report) ctx.report({ message: 'Resolving LibGen mirror' });
+      const rec = payload.record && typeof payload.record === 'object' ? payload.record : {};
+      const result = await downloadFn({ ...rec, md5 });
+      if (result && result.ok === false) {
+        throw Object.assign(new Error(result.error || result.message || 'LibGen download failed.'), { retryable: true });
+      }
+      const bytes = Number(result && (result.sizeBytes ?? result.bytes)) || 0;
+      if (ctx.report) ctx.report({ bytes, total: bytes, message: result && result.reused ? 'Already downloaded' : 'Saved to the library' });
+      return { path: (result && result.path) || null, bytes, bookId: result && result.book ? result.book.id : (result && result.bookId) || null, reused: !!(result && result.reused) };
+    }
+
     if (!annas || typeof annas.download !== 'function') {
       throw Object.assign(new Error('Anna’s Archive downloads are not available.'), { retryable: false });
     }
-    const md5 = String(payload.md5 || '').toLowerCase();
-    if (!/^[a-f0-9]{32}$/.test(md5)) throw Object.assign(new Error('That record has no valid file identifier.'), { retryable: false });
     if (ctx.report) ctx.report({ message: 'Asking the mirror for a fast server' });
     const result = await annas.download({ md5, record: payload.record || null, pathIndex: payload.pathIndex ?? null, domainIndex: payload.domainIndex ?? null });
     const bytes = Number(result && result.bytes) || 0;
@@ -202,12 +221,13 @@ function createDiscoveryService({
           skipped.push({ id: item.id || null, title: item.title || null, reason: 'This record has no file identifier to download.' });
           continue;
         }
+        const source = item.source === 'libgen' ? 'libgen' : 'annas';
         jobs.push({
           kind: 'book',
           label: item.title || 'Untitled book',
-          detail: "Anna's Archive",
+          detail: source === 'libgen' ? 'LibGen' : "Anna's Archive",
           url: null,
-          payload: { md5, record: item.raw || item }
+          payload: { md5, source, record: item.raw || item }
         });
         continue;
       }
@@ -226,6 +246,7 @@ function createDiscoveryService({
   const hub = createHubSearch({
     research,
     annas,
+    libgen,
     researchService,
     sourceRegistry,
     store,
@@ -338,6 +359,7 @@ function createDiscoveryService({
     let allSources = [
       { id: 'arxiv', label: 'arXiv', available: Boolean(research), note: 'Preprints and open PDFs' },
       { id: 'annas', label: 'Anna’s Archive', available: Boolean(annas), note: 'Books, papers and magazines' },
+      { id: 'libgen', label: 'LibGen', available: Boolean(libgen), note: 'Direct book search & import' },
       { id: 'web', label: 'Web', available: browser.available(), note: 'The open web, in a hardened browser' }
     ];
 

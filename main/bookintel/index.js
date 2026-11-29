@@ -5,16 +5,20 @@ const { ensureBookIntelSchema } = require('./schema');
 const { createBookIntelStore } = require('./store');
 const { createTextExtractor } = require('./text');
 const { createJobQueue } = require('./jobs');
+const { createBookIntelGemini, configure: configureGemini } = require('./gemini');
 
 // Kernel composition root. The integration agent creates one instance in
 // main/ipc.js, registers every feature service, and starts the job queue.
-function createBookIntel({ db, broadcast = () => {}, now = null, concurrency = 2 } = {}) {
+function createBookIntel({ db, broadcast = () => {}, now = null, concurrency = 2, aiService = null } = {}) {
   if (!db) throw new Error('createBookIntel needs the shared database connection');
   const storeOptions = now ? { db, now } : { db };
   const store = createBookIntelStore(storeOptions);
   const text = createTextExtractor();
   const jobs = createJobQueue({ store, broadcast, concurrency });
+  const gemini = createBookIntelGemini({ db, aiService });
+  configureGemini({ db, aiService });
   const services = new Map();
+  services.set('gemini', gemini);
   let started = false;
 
   function registerService(name, service) {
@@ -59,7 +63,7 @@ function createBookIntel({ db, broadcast = () => {}, now = null, concurrency = 2
   }
 
   return {
-    C, store, text, jobs, services,
+    C, store, text, jobs, services, gemini,
     registerService, service, requireService, start, stop, status
   };
 }

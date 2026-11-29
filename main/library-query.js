@@ -20,27 +20,46 @@ const HOME_SECTION_LIMIT = 12;
 const HOME_SHELF_LIMIT = 200;
 
 /**
+ * Normalize favorite flags on a book row so both `is_favorite` (0|1) and
+ * `favorite` (boolean) are consistently present for Home and 3D shelf views.
+ */
+function withFavoriteFlags(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const fav = Boolean(row.is_favorite || row.favorite);
+    return {
+      ...row,
+      is_favorite: fav ? 1 : 0,
+      favorite: fav
+    };
+  });
+}
+
+/**
  * Build the home screen payload.
  *
- * `opts.limit` is the per-section cap. Favourites are fetched bounded; the
- * favourite *count* comes from `store.countFavorites()` so we never materialise
- * a full favourites list just to print "24 favourites".
+ * `opts.limit` is the per-section cap. Favourites are fetched up to
+ * `HOME_SHELF_LIMIT` (matching the other shelves) so newly tagged favourites
+ * always appear on the Home Favourites shelf and 3D bookshelf, while the
+ * favourite *count* comes from `store.countFavorites()`.
  */
 function homeSnapshot(store, opts = {}) {
   const sort = opts.sort || 'created_at';
   const order = opts.order;
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? opts.limit : HOME_SECTION_LIMIT;
+  const shelfLimit = Math.max(limit, HOME_SHELF_LIMIT);
 
-  const inProgress = store.listInProgress(limit);
-  const recent = store.getRecent(limit);
-  const favorites = store.listFavorites({ sort, order, limit });
-  const added = store.listAll({ sort, order, limit });
+  const inProgress = withFavoriteFlags(store.listInProgress(limit));
+  const recent = withFavoriteFlags(store.getRecent(limit));
+  const favorites = withFavoriteFlags(store.listFavorites({ sort, order, limit: shelfLimit }));
+  const added = withFavoriteFlags(store.listAll({ sort, order, limit }));
   // The reader's own shelves. Bounded like every other section: a chip needs a
   // count and the front page needs a row, not the entire membership.
-  const toRead = store.listByShelf('to-read', { limit: HOME_SHELF_LIMIT });
-  const finished = store.listByShelf('finished', { limit: HOME_SHELF_LIMIT });
-  const onReading = store.listByShelf('reading', { limit: HOME_SHELF_LIMIT });
-  const read = store.listByShelf('read', { limit: HOME_SHELF_LIMIT });
+  const toRead = withFavoriteFlags(store.listByShelf('to-read', { limit: HOME_SHELF_LIMIT }));
+  const finished = withFavoriteFlags(store.listByShelf('finished', { limit: HOME_SHELF_LIMIT }));
+  const onReading = withFavoriteFlags(store.listByShelf('reading', { limit: HOME_SHELF_LIMIT }));
+  const read = withFavoriteFlags(store.listByShelf('read', { limit: HOME_SHELF_LIMIT }));
 
   return {
     inProgress,
@@ -60,4 +79,4 @@ function homeSnapshot(store, opts = {}) {
   };
 }
 
-module.exports = { homeSnapshot, HOME_SECTION_LIMIT };
+module.exports = { homeSnapshot, withFavoriteFlags, HOME_SECTION_LIMIT, HOME_SHELF_LIMIT };

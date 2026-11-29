@@ -1181,7 +1181,46 @@ function createCompareService({ store, jobs, text, events = () => {}, services }
     return safeAll(sql, params).map(shape);
   }
 
-  return { name: 'compare', run, save, list, get, modes: [...VALID_MODES] };
+  async function runWithGemini(input = {}) {
+    const base = run(input);
+    const req = input && typeof input === 'object' ? input : {};
+    const gem = (services && typeof services.get === 'function' && services.get('gemini'))
+      || (services && services.gemini)
+      || require('./gemini');
+    const a = base.a || {};
+    const b = base.b || {};
+    const bookA = { id: a.bookId, title: a.title || `Book #${a.bookId}`, author: a.author };
+    const bookB = { id: b.bookId, title: b.title || `Book #${b.bookId}`, author: b.author };
+    const cacheKey = C.stableId('gemini:compare', String(a.bookId || ''), String(b.bookId || ''), String(base.mode || 'books'), String(base.nodeA || ''), String(base.nodeB || ''));
+    if (!req.force && store && typeof store.readCache === 'function') {
+      const cached = store.readCache(cacheKey);
+      if (cached && cached.ok) return { ...cached, comparison: base, cached: true };
+    }
+    const topic = req.topic || `Deep comparison (${base.mode}) of these two works: similarities, differences, assumptions, methodologies, and conclusions.`;
+    const gemRes = await gem.synthesizeBooks([bookA, bookB], topic);
+    if (!gemRes || !gemRes.ok) {
+      return { ...(gemRes || { ok: false, error: 'Gemini unavailable' }), comparison: base };
+    }
+    const out = {
+      ok: true,
+      comparison: base,
+      gemini: {
+        synthesis: gemRes.synthesis,
+        commonThemes: gemRes.commonThemes,
+        contrasts: gemRes.contrasts,
+        connections: gemRes.connections,
+        readingOrder: gemRes.readingOrder
+      },
+      model: gemRes.model,
+      usage: gemRes.usage
+    };
+    if (store && typeof store.touchCache === 'function') {
+      store.touchCache(cacheKey, out, 7 * 24 * 3600 * 1000);
+    }
+    return out;
+  }
+
+  return { name: 'compare', run, runWithGemini, save, list, get, modes: [...VALID_MODES] };
 }
 
 module.exports = {

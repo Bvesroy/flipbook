@@ -1,0 +1,204 @@
+{
+  "verdict": "PASS",
+  "checks": {
+    "tests": {
+      "status": "PASS",
+      "message": "All 141/141 tests passed",
+      "details": {
+        "session_id": "flipbook-home-first-20261128232746260",
+        "generated_at": "2026-11-28T23:28:42.457Z",
+        "total": 141,
+        "passed": 141,
+        "failed": 0,
+        "skipped": 0,
+        "pass_rate": 1,
+        "sources": [
+          {
+            "suite": "test/session.test.js",
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/workspace-model.test.js",
+            "tests": 17,
+            "passed": 17,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/settings-ecosystem.test.js",
+            "tests": 10,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/settings-core.test.js",
+            "tests": 44,
+            "passed": 44,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/settings-wiring.test.js",
+            "tests": 4,
+            "passed": 4,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/leon-vasari-effects.test.js",
+            "tests": 5,
+            "passed": 5,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/panelui-animations.test.js",
+            "tests": 13,
+            "passed": 13,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/pageturn-contract.test.js",
+            "tests": 16,
+            "passed": 16,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/tabs-ui.test.js",
+            "tests": 13,
+            "passed": 13,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "suite": "test/workspace-ui.test.js",
+            "tests": 10,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      }
+    },
+    "build": {
+      "status": "PASS",
+      "message": "Build succeeded in 77709ms (stages=77709.0ms, overhead=0.0ms)",
+      "details": {
+        "session_id": "flipbook-home-first-20261128232746260",
+        "generated_at": "2026-11-28T23:29:03.983Z",
+        "exit_code": 0,
+        "success": true,
+        "required_stages": [
+          "syntax-check",
+          "bundle-build",
+          "packaged-artifact",
+          "targeted-tests"
+        ],
+        "stages": {
+          "syntax-check": 906,
+          "bundle-build": 21026,
+          "packaged-artifact": 499,
+          "targeted-tests": 55278
+        },
+        "stage_list": [
+          {
+            "name": "syntax-check",
+            "status": "OK"
+          },
+          {
+            "name": "bundle-build",
+            "status": "OK"
+          },
+          {
+            "name": "packaged-artifact",
+            "status": "OK"
+          },
+          {
+            "name": "targeted-tests",
+            "status": "OK"
+          }
+        ],
+        "uninstrumented_overhead_ms": 0,
+        "total_duration_ms": 77709,
+        "commands": {
+          "syntax": "node --check on all task-modified JavaScript files; git diff --check",
+          "build": "npm run install:app -- --dry",
+          "artifact": "tools/app-current.js /Applications/FlipBook.app",
+          "tests": "Electron core contracts plus live tabs/workspace UI"
+        }
+      }
+    },
+    "artifact": {
+      "status": "PASS",
+      "message": "Artifact verified: 117270867 bytes, SHA-256: bff3f2b72325...",
+      "details": {
+        "size": 117270867,
+        "sha256": "bff3f2b72325b05173753137946c3894b8e1f1fb46e30516bcfbc897e484efcc"
+      }
+    },
+    "security": {
+      "status": "PASS",
+      "message": "Security scan clean (0 blockers, 0 criticals)",
+      "details": {
+        "session_id": "flipbook-home-first-20261128232746260",
+        "generated_at": "2026-11-28T23:29:04.009Z",
+        "scope": "task-modified startup/session code, credential handling review, and packaged artifact; dependency audit is reported separately as residual risk",
+        "scanner": "targeted added-line secret scan, keychain metadata verification, malformed-session regression tests, bundle byte verification",
+        "blockers": 0,
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "checks_passed": 6,
+        "findings": [],
+        "checks": [
+          {
+            "name": "added-line secret scan",
+            "passed": true
+          },
+          {
+            "name": "Gemini keychain metadata exists without reading the secret",
+            "passed": true
+          },
+          {
+            "name": "corrupt and unreadable sessions do not crash or overwrite data",
+            "passed": true
+          },
+          {
+            "name": "installed bundle matches the working tree byte-for-byte",
+            "passed": true
+          },
+          {
+            "name": "packaged app starts on Home with zero mounted documents",
+            "passed": true
+          },
+          {
+            "name": "saved PDF resumes manually with no renderer errors",
+            "passed": true
+          }
+        ],
+        "dependency_audit": {
+          "command": "npm audit --omit=dev --json",
+          "exit_code": 0,
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 5,
+          "critical": 1,
+          "total": 6,
+          "disposition": "pre-existing production dependency advisories; no dependency changes were made for this startup fix"
+        },
+        "residual_risks": [
+          "Production dependency audit reports 1 critical and 5 high advisories in tar, adm-zip, pdfjs-dist, zod, and transitive packages; remediating them is separate work."
+        ]
+      }
+    }
+  },
+  "strict_mode": true
+}

@@ -4,7 +4,10 @@
   var B = window.BookIntel;
   if (!B || B.panels().some(function (p) { return p.id === 'analytics'; })) return;
   var el = B.el, esc = B.escapeHtml, pct = B.formatPct;
-  var st = { root: null, ctx: null, overview: null, heat: null, journey: null, enabled: true, error: '', loading: false };
+  var st = {
+    root: null, ctx: null, overview: null, heat: null, journey: null, enabled: true, error: '', loading: false,
+    geminiLoading: false, geminiError: null, geminiData: null
+  };
 
   function api() { return (window.flipbook && window.flipbook.bookIntel) || null; }
   function unwrap(r) {
@@ -48,14 +51,36 @@
   function render() {
     if (!st.root) return;
     var host = st.root; host.innerHTML = '';
-    host.appendChild(el('div', { class: 'bi-row', style: { 'justify-content': 'space-between' } }, [
+    host.appendChild(el('div', { class: 'bi-row', style: { 'justify-content': 'space-between', 'flex-wrap': 'wrap' } }, [
       el('h2', { class: 'bi-section-title', text: 'Reading Analytics' }),
-      el('label', { class: 'bi-row bi-small' }, [
-        el('input', { type: 'checkbox', checked: st.enabled, onchange: function (e) { configure(e.target.checked); } }),
-        el('span', { text: 'Local analytics enabled' })
+      el('div', { class: 'bi-row' }, [
+        el('button', {
+          class: 'bi-btn gemini', type: 'button',
+          disabled: st.geminiLoading,
+          text: st.geminiLoading ? 'Analyzing…' : '✦ Gemini Reading Insights',
+          onclick: function () { runGeminiInsights(); }
+        }),
+        el('label', { class: 'bi-row bi-small' }, [
+          el('input', { type: 'checkbox', checked: st.enabled, onchange: function (e) { configure(e.target.checked); } }),
+          el('span', { text: 'Local analytics enabled' })
+        ])
       ])
     ]));
     host.appendChild(el('p', { class: 'bi-small bi-muted', text: 'Local-first: reading history never leaves this device. Time spent is recorded, not mastery.' }));
+    if (st.geminiLoading) {
+      host.appendChild(el('div', { class: 'bi-gemini-inline', role: 'status', text: '✦ Generating reading insights with Gemini…' }));
+    } else if (st.geminiError && B.gemini) {
+      host.appendChild(B.gemini.renderError(st.geminiError, function () { runGeminiInsights(); }));
+    } else if (st.geminiData) {
+      var gc = el('div', { class: 'bi-gemini-card' });
+      gc.appendChild(el('div', { class: 'bi-gemini-card-head' }, [
+        el('span', { class: 'bi-gemini-tag', text: '✦ Gemini Reading Insights' + (st.geminiData.model ? ' · ' + st.geminiData.model : '') })
+      ]));
+      var gBody = el('div', { class: 'bi-small', style: { 'line-height': '1.55' } });
+      if (B.gemini) B.gemini.renderTextParagraphs(gBody, st.geminiData.answer || st.geminiData.synthesis || '');
+      gc.appendChild(gBody);
+      host.appendChild(gc);
+    }
     if (st.error) host.appendChild(el('div', { class: 'bi-error', role: 'alert', text: st.error }));
     if (st.loading) { host.appendChild(el('div', { class: 'bi-empty', role: 'status', text: 'Loading analytics…' })); return; }
     if (!st.enabled) { host.appendChild(el('div', { class: 'bi-empty', text: 'Analytics are disabled. Enable them to see reading patterns.' })); return; }
@@ -104,6 +129,28 @@
   function configure(enabled) {
     var a = api(); if (!a) return;
     Promise.resolve(a.analyticsConfigure({ enabled: enabled })).then(unwrap).then(function () { load(); }).catch(function (err) { st.error = err.message; render(); });
+  }
+
+  function runGeminiInsights() {
+    var a = api(); if (!a) return;
+    if (typeof a.geminiAsk !== 'function') {
+      st.geminiError = new Error('Gemini insights bridge is unavailable.');
+      render();
+      return;
+    }
+    var o = st.overview || {};
+    var books = (o.books || o.unfinished || []).slice(0, 8).map(function (b) { return b.title || ('Book ' + b.bookId); });
+    var prompt = 'Based on these library books' + (books.length ? ' (' + books.join(', ') + ')' : '') + ', suggest a coherent study plan and key connections to focus on next.';
+    st.geminiLoading = true; st.geminiError = null; render();
+    Promise.resolve(a.geminiAsk({ question: prompt })).then(function (r) {
+      st.geminiData = B.gemini ? B.gemini.unwrap(r) : unwrap(r);
+      st.geminiLoading = false;
+      render();
+    }).catch(function (err) {
+      st.geminiLoading = false;
+      st.geminiError = err;
+      render();
+    });
   }
 
   window.BookIntel.registerPanel({

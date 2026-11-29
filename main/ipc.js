@@ -12,7 +12,10 @@ const {
   getLibrarySummary,
   createBackup,
   inspectBackup,
-  restoreBackup
+  restoreBackup,
+  listBackups,
+  verifyBackup,
+  deleteBackup
 } = require('./backup-service');
 const { BACKUP_FILE_EXTENSION } = require('./backup-format');
 const { createSettings } = require('./settings');
@@ -32,7 +35,7 @@ const {
   isSupportedBookFile,
   walkBooks
 } = require('./book-formats');
-const { getHomeRecommendations } = require('./home-recommender');
+const { getHomeRecommendations, clearRecommendationCache } = require('./home-recommender');
 const { createProviderManager } = require('./ai/providers');
 const { createCredentialStore } = require('./ai/credentials');
 
@@ -97,13 +100,14 @@ const {
   offlineDirFor
 } = require('./offline');
 const { describeStorage, resolveReadPath } = require('./storage');
-const { homeSnapshot } = require('./library-query');
+const { homeSnapshot, withFavoriteFlags } = require('./library-query');
 const { createArxivService } = require('./arxiv/service');
 const { ArxivError } = require('./arxiv/client');
 const { createWikipedia, WikiError } = require('./wikipedia');
 const { createAnnasService } = require('./annas/service');
 const { createZlibService } = require('./zlib/service');
 const { registerZlibIpc } = require('./zlib/ipc');
+const { createLibgenService, registerLibgenIpc } = require('./libgen');
 const { createPaperService, registerPaperIpc } = require('./paper');
 const { createDiscoveryService, registerDiscoveryIpc } = require('./discovery');
 const { createUnifiedDiscovery, registerUnifiedIpc } = require('./discovery-unified/integration');
@@ -230,6 +234,10 @@ function supportsScopedBookmarks() {
 function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler: injectedScheduler = null } = {}) {
   const userData = app.getPath('userData');
   const booksDir = getBooksDir(userData);
+  const sessionDir = userData;
+  const paginatedDir = path.join(userData, 'paginated');
+  const backupsDir = path.join(userData, 'backups');
+  let bookIntel = null;
   const store = createStore(path.join(userData, 'flipbook.db'));
 
   // Every folder the app knows about should be able to name the books it holds.
@@ -681,6 +689,11 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
       broadcast('library:changed');
       broadcast('zlib:changed', payload || {});
     },
+    onImported: (bookId) => {
+      if (!bookId) return;
+      notifyLibrarianImport(bookId);
+      indexBooksSoon([{ id: bookId }]);
+    },
     log: quiet ? () => {} : (msg) => console.log('[zlib]', msg)
   });
   registerZlibIpc({
@@ -688,6 +701,26 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     service: zlib,
     shell,
     log: quiet ? () => {} : (msg) => console.log('[zlib]', msg)
+  });
+
+  // LibGen. Direct book search & import without requiring API keys or
+  // accounts; mirrors Z-Library's download/import/progress pattern.
+  const libgen = createLibgenService({
+    store,
+    userData,
+    thumbnails: { request: (id) => thumbnailManager.getThumbnailForBook(id) },
+    onProgress: (payload) => broadcast('libgen:progress', payload),
+    onChange: (payload) => {
+      broadcast('library:changed');
+      broadcast('libgen:changed', payload || {});
+    },
+    log: quiet ? () => {} : (msg) => console.log('[libgen]', msg)
+  });
+  registerLibgenIpc({
+    ipcMain,
+    service: libgen,
+    shell,
+    log: quiet ? () => {} : (msg) => console.log('[libgen]', msg)
   });
 
   // Quelle. A Python CLI, so the service owns the runtime discovery and the
@@ -1371,7 +1404,10 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   ipcMain.handle('library:searchIndexStatus', (e, bookId) => {
     return bookId ? store.getSearchIndexStatus(bookId) : store.listPendingIndexBooks();
   });
-  ipcMain.handle('library:favorites', (e, opts) => store.listFavorites(opts || {}));
+  ipcMain.handle('library:favorites', (e, opts) => withThumbUrls(
+    withFavoriteFlags(store.listFavorites(opts || {})),
+    (opts && opts.variant) || 'grid'
+  ));
   ipcMain.handle('library:shelf', (e, shelf, opts) => withThumbUrls(
     store.listByShelf(String(shelf || ''), opts || {}),
     (opts && opts.variant) || 'grid'
@@ -1382,10 +1418,18 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     return row ? store.progressFor(row) : 0;
   });
 
-  ipcMain.handle('books:update', (e, id, patch) => store.updateBook(id, patch || {}));
+  ipcMain.handle('books:update', (e, id, patch) => {
+    const res = store.updateBook(id, patch || {});
+    if (patch && ('is_favorite' in patch || 'isFavorite' in patch || 'favorite' in patch)) {
+      clearRecommendationCache();
+    }
+    return res;
+  });
   ipcMain.handle('books:toggleFavorite', (e, id) => {
     assertBook(id);
-    return store.toggleFavorite(id);
+    const next = store.toggleFavorite(id);
+    clearRecommendationCache();
+    return next;
   });
 
   // A shelf is a manual mark, so it has one write path and one shape: the book
@@ -2877,6 +2921,16 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   let activeBackupController = null;
   let activeRestoreController = null;
 
+  const getBookIntelService = () => {
+    const kernel = bookIntel || (typeof activeBookIntel !== 'undefined' ? activeBookIntel : null);
+    if (!kernel) return null;
+    const backupSvc = kernel.services && kernel.services.backup;
+    if (backupSvc && typeof backupSvc.exportData === 'function') {
+      return Object.assign(backupSvc, { kernel, services: kernel.services, db: store.getDb() });
+    }
+    return kernel;
+  };
+
   ipcMain.handle('backup:getSummary', () => {
     return getLibrarySummary({ store, booksDir, offlineDir });
   });
@@ -2911,6 +2965,10 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         journalsDir,
         paper: paperService,
         learn: learnService,
+        sessionDir,
+        paginatedDir,
+        bookintel: getBookIntelService(),
+        settings: settingsService,
         outputPath: targetPath,
         options,
         onProgress: (p) => {
@@ -2922,6 +2980,117 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     } finally {
       activeBackupController = null;
     }
+  });
+
+  ipcMain.handle('backup:createQuick', async (e, options = {}) => {
+    const win = require('electron').BrowserWindow.fromWebContents(e.sender);
+    if (!fs.existsSync(backupsDir)) {
+      try { fs.mkdirSync(backupsDir, { recursive: true }); } catch (_) {}
+    }
+    const now = new Date();
+    const dateStr = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `Flipbook_Backup_${dateStr}${BACKUP_FILE_EXTENSION}`;
+    const targetPath = path.join(backupsDir, filename);
+
+    activeBackupController = new AbortController();
+    try {
+      const res = await createBackup({
+        store,
+        booksDir,
+        offlineDir,
+        journalsDir,
+        paper: paperService,
+        learn: learnService,
+        sessionDir,
+        paginatedDir,
+        bookintel: getBookIntelService(),
+        settings: settingsService,
+        outputPath: targetPath,
+        options,
+        onProgress: (p) => {
+          if (win && !win.isDestroyed()) win.webContents.send('backup:progress', p);
+        },
+        signal: activeBackupController.signal
+      });
+      return { ...res, outputPath: targetPath, filename };
+    } finally {
+      activeBackupController = null;
+    }
+  });
+
+  ipcMain.handle('backup:list', async () => {
+    const bs = require('./backup-service');
+    const fn = (bs && bs.listBackups) || listBackups;
+    if (typeof fn === 'function') {
+      return fn(backupsDir);
+    }
+    try {
+      if (!fs.existsSync(backupsDir)) return [];
+      const entries = fs.readdirSync(backupsDir)
+        .filter((f) => f.endsWith('.flipbookbackup') || f.endsWith('.zip'))
+        .map((filename) => {
+          const filePath = path.join(backupsDir, filename);
+          const stat = fs.statSync(filePath);
+          return {
+            filename,
+            path: filePath,
+            sizeBytes: stat.size,
+            createdAt: stat.birthtime ? stat.birthtime.toISOString() : null,
+            modifiedAt: stat.mtime ? stat.mtime.toISOString() : null
+          };
+        })
+        .sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''));
+      return entries;
+    } catch (_) {
+      return [];
+    }
+  });
+
+  ipcMain.handle('backup:verify', async (e, archivePath) => {
+    if (!archivePath) return { valid: false, error: 'No archive path provided' };
+    const bs = require('./backup-service');
+    const fn = (bs && bs.verifyBackup) || verifyBackup;
+    if (typeof fn === 'function') {
+      return fn(archivePath);
+    }
+    try {
+      return inspectBackup(archivePath, { verifyChecksums: true });
+    } catch (err) {
+      return { valid: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('backup:delete', async (e, archivePath) => {
+    if (!archivePath) return { ok: false, error: 'No archive path provided' };
+    const bs = require('./backup-service');
+    const fn = (bs && bs.deleteBackup) || deleteBackup;
+    if (typeof fn === 'function') {
+      return fn(archivePath, backupsDir);
+    }
+    try {
+      const resolved = path.resolve(archivePath);
+      const resolvedBackups = path.resolve(backupsDir);
+      if (!resolved.startsWith(resolvedBackups)) {
+        return { ok: false, error: 'Refusing to delete archive outside backups directory' };
+      }
+      if (fs.existsSync(resolved)) {
+        fs.unlinkSync(resolved);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('backup:reveal', async (e, archivePath) => {
+    if (!fs.existsSync(backupsDir)) {
+      try { fs.mkdirSync(backupsDir, { recursive: true }); } catch (_) {}
+    }
+    const targetPath = (archivePath && typeof archivePath === 'string' && fs.existsSync(archivePath))
+      ? archivePath
+      : backupsDir;
+    shell.showItemInFolder(targetPath);
+    return { ok: true, path: targetPath };
   });
 
   ipcMain.handle('backup:selectArchive', async (e) => {
@@ -2961,6 +3130,10 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         journalsDir,
         paper: paperService,
         learn: learnService,
+        sessionDir,
+        paginatedDir,
+        bookintel: getBookIntelService(),
+        settings: settingsService,
         archivePath,
         options,
         onProgress: (p) => {
@@ -3794,7 +3967,6 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   // Batch 4 Book Intelligence. One kernel over the app's existing database
   // connection; every feature service is registered by name. Wrapped so an
   // extractor failure degrades to "unavailable" in the UI, never a crash.
-  let bookIntel = null;
   try {
     const telemetry = require('./bookintel/telemetry').createBookIntelTelemetry();
     bookIntel = createBookIntel({
@@ -4078,6 +4250,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
       store,
       research,
       annas: acquisition,
+      libgen,
       finder,
       ai: aiService,
       researchService: discovery,

@@ -1,0 +1,175 @@
+/* ============================================================================
+   renderer/reader/page-context-menu.css
+   Theme-aware right-click context menu for reader pages.
+   Uses Flipbook design tokens from tokens.css so it adapts to light, dark,
+   high-contrast, and reduced-motion preferences automatically.
+   ============================================================================ */
+
+.reader-page-menu {
+  position: fixed;
+  z-index: calc(var(--z-popup, 200) + 20);
+  min-width: 236px;
+  max-width: min(296px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: var(--radius-lg, 10px);
+  background: var(--bg-elevated, #ffffff);
+  color: var(--fg-primary, #1c1a18);
+  border: 1px solid var(--border-hairline, rgba(0, 0, 0, 0.1));
+  box-shadow: var(--shadow-panel, 0 12px 40px rgba(28, 26, 24, 0.18), 0 2px 8px rgba(28, 26, 24, 0.08));
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif);
+  font-size: var(--text-base, 13px);
+  line-height: 1.35;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transform: scale(0.95) translateY(-3px);
+  transform-origin: top left;
+  transition:
+    opacity var(--duration-fast, 130ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--duration-fast, 130ms) var(--ease-spring-snappy, cubic-bezier(0.18, 0.89, 0.32, 1.25));
+}
+
+.reader-page-menu.is-open {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+:root[data-theme='dark'] .reader-page-menu {
+  background: var(--bg-elevated, #2a2826);
+  color: var(--fg-primary, #f0eeeb);
+  border-color: var(--border-hairline, rgba(255, 255, 255, 0.12));
+}
+
+.reader-page-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 5px;
+  font-size: var(--text-xs, 11px);
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: var(--tracking-label, 0.06em);
+  text-transform: uppercase;
+  color: var(--fg-tertiary, #86807a);
+}
+
+.reader-page-menu__page-badge {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium, 500);
+  color: var(--fg-secondary, #57534e);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.reader-page-menu__section-label {
+  padding: 4px 8px 3px;
+  font-size: var(--text-2xs, 10px);
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: var(--tracking-label, 0.06em);
+  text-transform: uppercase;
+  color: var(--fg-tertiary, #86807a);
+}
+
+.reader-page-menu__sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--border-soft, rgba(0, 0, 0, 0.07));
+}
+
+.reader-page-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
+  color: var(--fg-primary, #1c1a18);
+  font: inherit;
+  font-size: var(--text-base, 13px);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-instant, 80ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--duration-instant, 80ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.reader-page-menu__item:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+}
+
+.reader-page-menu__item:active {
+  background: var(--bg-pressed, rgba(0, 0, 0, 0.09));
+}
+
+.reader-page-menu__item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring, 0 0 0 3px rgba(10, 132, 255, 0.4));
+}
+
+.reader-page-menu__item.is-active {
+  background: var(--accent-subtle, rgba(10, 132, 255, 0.13));
+  color: var(--accent-fg, #0071e3);
+  font-weight: var(--weight-semibold, 600);
+}
+
+.reader-page-menu__item.is-disabled,
+.reader-page-menu__item:disabled {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
+.reader-page-menu__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--fg-secondary, #57534e);
+}
+
+.reader-page-menu__item.is-active .reader-page-menu__icon {
+  color: var(--accent-fg, #0071e3);
+}
+
+.reader-page-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-page-menu__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--accent-fg, #0071e3);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity var(--duration-instant, 80ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--duration-instant, 80ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.reader-page-menu__item.is-active .reader-page-menu__check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-page-menu,
+  .reader-page-menu__item,
+  .reader-page-menu__check {
+    transition: none;
+  }
+}

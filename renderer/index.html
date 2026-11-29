@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="research.css">
 <link rel="stylesheet" href="discovery.css">
 <link rel="stylesheet" href="discovery-hub.css">
+<link rel="stylesheet" href="libgen-pane.css">
     <link rel="stylesheet" href="discovery-v2/discovery-v2.css">
 <link rel="stylesheet" href="finder.css">
 <link rel="stylesheet" href="quelle.css">
@@ -82,6 +83,7 @@
 <link rel="stylesheet" href="batch5/reading-trails/reading-trails.css">
 <link rel="stylesheet" href="tag-picker.css">
 <link rel="stylesheet" href="home-recommendations.css">
+<link rel="stylesheet" href="reader/page-context-menu.css">
 <link rel="stylesheet" href="leon-vasari-effects.css">
 </head>
 <body>
@@ -107,6 +109,16 @@
     </div>
 
     <nav class="sidebar__scroll" id="sidebarNav">
+      <div class="navgroup" id="collectionsGroup">
+        <div class="navgroup__header">
+          <span class="navgroup__title">Collections</span>
+          <button class="iconbtn iconbtn--xs" id="newCollectionBtn" title="New Collection (⌘N)" aria-label="New collection">
+            <span data-icon="plus"></span>
+          </button>
+        </div>
+        <div id="collectionList"></div>
+      </div>
+
       <div class="navgroup">
         <button class="navitem" data-view="home">
           <span class="navitem__icon" data-icon="house"></span>
@@ -174,13 +186,24 @@
           <span class="navitem__icon" data-icon="search"></span>
           <span class="navitem__label">Unified Discovery</span>
         </button>
-        <button class="navitem" data-view="discovery" data-discovery="search" title="Search arXiv and Anna’s Archive in one list">
-          <span class="navitem__icon" data-icon="search"></span>
+        <button class="navitem navitem--discovery-explore" data-view="discovery" data-discovery="search" title="Personalized research recommendations &amp; reading trail">
+          <span class="navitem__icon" data-icon="sparkles"></span>
           <span class="navitem__label">Explore</span>
+          <span class="navitem__badge navitem__badge--explore">Feed</span>
         </button>
         <button class="navitem navitem--discovery-export" data-view="discovery" data-discovery="export" title="Export recent research papers matched to your interests">
           <span class="navitem__icon" data-icon="download"></span>
           <span class="navitem__label">Research Export</span>
+        </button>
+        <button class="navitem navitem--discovery-libgen" data-view="discovery" data-discovery="libgen" title="Search Library Genesis and download books directly into your library">
+          <span class="navitem__icon" data-icon="book"></span>
+          <span class="navitem__label">LibGen Direct</span>
+          <span class="navitem__badge navitem__badge--libgen">Direct</span>
+        </button>
+        <button class="navitem navitem--discovery-zlib" data-view="discovery" data-discovery="zlib" title="Search Z-Library and download books directly into your library">
+          <span class="navitem__icon" data-icon="book"></span>
+          <span class="navitem__label">Z-Library</span>
+          <span class="navitem__badge navitem__badge--zlib">Direct</span>
         </button>
         <button class="navitem" data-view="discovery" data-discovery="browse" title="Browse the open web in a sandboxed window">
           <span class="navitem__icon" data-icon="compass"></span>
@@ -293,16 +316,6 @@
           <span class="sidebar__action-label">AI Organize Library</span>
         </button>
         <div id="categoryTree" class="category-tree" role="tree" aria-label="Organization hierarchy"></div>
-      </div>
-
-      <div class="navgroup">
-        <div class="navgroup__header">
-          <span class="navgroup__title">Collections</span>
-          <button class="iconbtn iconbtn--xs" id="newCollectionBtn" title="New Collection (⌘N)" aria-label="New collection">
-            <span data-icon="plus"></span>
-          </button>
-        </div>
-        <div id="collectionList"></div>
       </div>
 
       <div class="navgroup">
@@ -986,6 +999,7 @@
 <script src="paper/paper-core.js"></script>
 <script src="paper/paper-skin.js"></script>
 <script src="paper/textures.js"></script>
+<script src="reader/page-context-menu.js"></script>
 <script src="viewer.js"></script>
 <script src="tabs/tab-manager.js"></script>
 <script src="workspace.js"></script>
@@ -1002,6 +1016,7 @@
 <script src="spaces/research.js"></script>
 <script src="discovery.js"></script>
 <script src="discovery-recommendations.js"></script>
+<script src="libgen-pane.js"></script>
 <script src="discovery-hub.js"></script>
   <script src="discovery-v2/fde-bundle.js"></script>
   <script src="discovery-v2/adapter.js"></script>

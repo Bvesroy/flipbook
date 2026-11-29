@@ -598,7 +598,35 @@
     });
     btn.disabled = resolving || citation.id == null;
     btn.addEventListener('click', function () { onResolve(citation); });
-    item.appendChild(btn);
+
+    var explainHost = el('div', {});
+    var explainBtn = el('button', {
+      class: 'bi-btn gemini', type: 'button', text: '✦ Explain with Gemini'
+    });
+    function runExplainCit() {
+      var bridge = api();
+      if (!bridge || typeof bridge.geminiExplain !== 'function' || !B.gemini) {
+        if (B.gemini) B.gemini.renderExplainBox(explainHost, { error: new Error('Gemini explain bridge is unavailable.') });
+        return;
+      }
+      explainBtn.disabled = true;
+      B.gemini.renderExplainBox(explainHost, { loading: true });
+      Promise.resolve(bridge.geminiExplain({
+        type: 'citation',
+        item: citation,
+        text: raw || txt(citation.target_title),
+        bookId: citation.bookId || citation.book_id
+      })).then(function (r) {
+        explainBtn.disabled = false;
+        B.gemini.renderExplainBox(explainHost, { data: B.gemini.unwrap(r) }, function () { explainHost.innerHTML = ''; });
+      }).catch(function (err) {
+        explainBtn.disabled = false;
+        B.gemini.renderExplainBox(explainHost, { error: err, retry: runExplainCit });
+      });
+    }
+    explainBtn.addEventListener('click', runExplainCit);
+    item.appendChild(el('div', { class: 'bi-row' }, [btn, explainBtn]));
+    item.appendChild(explainHost);
     return item;
   }
 

@@ -29,6 +29,8 @@ const CHANNELS = {
   download: 'zlib:download',
   cancel: 'zlib:cancel',
   downloadStatus: 'zlib:downloadStatus',
+  cover: 'zlib:cover',
+  probeMirrors: 'zlib:probe-mirrors',
   openExternal: 'zlib:open-external',
   revealLibrary: 'zlib:reveal-library'
 };
@@ -115,10 +117,12 @@ function registerZlibIpc({ ipcMain, service, shell = null, log = () => {} } = {}
       query: value.query,
       page: value.page,
       limit: value.limit,
+      extensions: Array.isArray(value.extensions) ? value.extensions : undefined,
       languages: value.languages,
       yearFrom: value.yearFrom,
       yearTo: value.yearTo,
       order: value.order,
+      contentType: typeof value.contentType === 'string' ? value.contentType : undefined,
       formatsOnly: value.formatsOnly === true
     });
   });
@@ -136,13 +140,22 @@ function registerZlibIpc({ ipcMain, service, shell = null, log = () => {} } = {}
       id: value.id,
       hash: value.hash,
       title: typeof value.title === 'string' ? value.title : null,
-      record: value.record && typeof value.record === 'object' ? value.record : null
+      record: value.record && typeof value.record === 'object' ? value.record : null,
+      folderId: value.folderId != null ? value.folderId : null,
+      collectionId: value.collectionId != null ? value.collectionId : null
     });
   });
 
   handle(CHANNELS.cancel, (id) => service.cancelDownload(id));
 
   handle(CHANNELS.downloadStatus, () => service.downloadStatus());
+
+  handle(CHANNELS.cover, (params) => {
+    const url = typeof params === 'string' ? params : (params && typeof params === 'object' ? params.url : null);
+    return service.getCover(url);
+  });
+
+  handle(CHANNELS.probeMirrors, (opts) => service.probeMirrors(opts && typeof opts === 'object' ? opts : {}));
 
   handle(CHANNELS.openExternal, async (url) => {
     const clean = publicHttps(url);

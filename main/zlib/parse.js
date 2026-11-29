@@ -100,6 +100,108 @@ function authorsOf(raw) {
   return out;
 }
 
+/** Format a byte count into a human-readable filesize label. */
+function formatFilesize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(mb >= 100 ? 0 : 2)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
+function normalizeISBN(value) {
+  return String(value == null ? '' : value).replace(/[-\s]/g, '').toUpperCase();
+}
+
+function validISBN10(value) {
+  if (!/^\d{9}[\dX]$/.test(value)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i += 1) {
+    sum += Number(value[i]) * (10 - i);
+  }
+  sum += value[9] === 'X' ? 10 : Number(value[9]);
+  return sum % 11 === 0;
+}
+
+function validISBN13(value) {
+  if (!/^\d{13}$/.test(value)) return false;
+  let sum = 0;
+  for (let i = 0; i < 13; i += 1) {
+    sum += Number(value[i]) * (i % 2 === 1 ? 3 : 1);
+  }
+  return sum % 10 === 0;
+}
+
+function isbn10FromCore(core) {
+  if (!/^\d{9}$/.test(core)) return '';
+  let sum = 0;
+  for (let i = 0; i < 9; i += 1) {
+    sum += Number(core[i]) * (10 - i);
+  }
+  const check = (11 - (sum % 11)) % 11;
+  return core + (check === 10 ? 'X' : String(check));
+}
+
+function isbn13FromCore(core) {
+  if (!/^\d{12}$/.test(core)) return '';
+  let sum = 0;
+  for (let i = 0; i < 12; i += 1) {
+    sum += Number(core[i]) * (i % 2 === 1 ? 3 : 1);
+  }
+  return core + String((10 - (sum % 10)) % 10);
+}
+
+/**
+ * Extract validated ISBN-10 and ISBN-13 from Z-Library's identifier/isbn fields,
+ * filtering out ASINs (e.g. B07S7CCQGL), UUIDs, and bad check digits.
+ */
+function parseISBNs(detail) {
+  let isbn10 = normalizeISBN(detail.isbn10 || detail.isbn_10 || '');
+  let isbn13 = normalizeISBN(detail.isbn13 || detail.isbn_13 || '');
+  if (!validISBN10(isbn10)) isbn10 = '';
+  if (!validISBN13(isbn13)) isbn13 = '';
+
+  const isbn10s = [];
+  const isbn13s = [];
+  for (const field of [detail.identifier, detail.isbn]) {
+    if (field == null) continue;
+    const tokens = String(field).split(/[,;\s|\n]+/);
+    for (const token of tokens) {
+      const normalized = normalizeISBN(token);
+      if (!normalized) continue;
+      if (validISBN10(normalized)) isbn10s.push(normalized);
+      else if (validISBN13(normalized)) isbn13s.push(normalized);
+    }
+  }
+
+  if (!isbn13 && isbn13s.length) isbn13 = isbn13s[0];
+  for (const v of isbn10s) {
+    if (!isbn10 && (!isbn13 || isbn13FromCore('978' + v.slice(0, 9)) === isbn13)) {
+      isbn10 = v;
+    }
+  }
+  if (!isbn10 && isbn13.startsWith('978') && validISBN13(isbn13)) {
+    isbn10 = isbn10FromCore(isbn13.slice(3, 12));
+  }
+  if (!isbn13 && validISBN10(isbn10)) {
+    isbn13 = isbn13FromCore('978' + isbn10.slice(0, 9));
+  }
+  return {
+    isbn10: isbn10 || null,
+    isbn13: isbn13 || null,
+    isbn: isbn13 || isbn10 || null
+  };
+}
+
+function scoreOf(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
 /**
  * One book, in the shape the rest of Flipbook reads.
  *
@@ -120,13 +222,12 @@ function normalizeBook(raw, { domain = null } = {}) {
     (typeof detail.download === 'string' ? detail.download.split('.').pop() : '')
   );
   const cover = safeCoverUrl(detail.cover || detail.cover_url || detail.image);
-  // The EAPI reports ISBN-13 and ISBN-10 in one comma-separated `identifier`
-  // field. Gluing them together would invent a 23-digit "ISBN", so only the
-  // first token is kept — the identifier, not a concatenation of two.
-  const isbn = (cleanText(detail.isbn || detail.isbn13 || detail.isbn_13 || detail.identifier, 64)
-    .split(/[,;\s]+/)
-    .find(Boolean) || '')
-    .replace(/[^0-9Xx-]/g, '') || null;
+  const rawSize = detail.filesizeString || detail.filesize_string || detail.filesize || detail.file_size || detail.size;
+  const bytes = sizeBytes(detail.filesize || detail.file_size || detail.size || detail.filesizeString || detail.filesize_string);
+  const filesizeLabel = typeof rawSize === 'string' && /[a-z]/i.test(rawSize)
+    ? cleanText(rawSize, 32)
+    : formatFilesize(bytes);
+  const isbns = parseISBNs(detail);
 
   return {
     id,
@@ -137,11 +238,17 @@ function normalizeBook(raw, { domain = null } = {}) {
     publisher: cleanText(detail.publisher, 200) || null,
     language: safeLanguage(detail.language) || null,
     extension,
-    sizeBytes: sizeBytes(detail.filesize || detail.file_size || detail.size),
+    filesize: filesizeLabel || null,
+    filesizeBytes: bytes,
+    sizeBytes: bytes,
     pages: safeInt(detail.pages || detail.page_count, { max: 20000 }) || null,
-    isbn,
+    isbn: isbns.isbn,
+    isbn10: isbns.isbn10,
+    isbn13: isbns.isbn13,
+    rating: scoreOf(detail.interestScore ?? detail.interest_score ?? detail.rating),
+    quality: scoreOf(detail.qualityScore ?? detail.quality_score ?? detail.quality),
     description: cleanText(detail.description || detail.annotation || detail.summary, 6000) || null,
-    categories: categoryList(detail.categories),
+    categories: categoryList(detail.categories || detail.category),
     coverUrl: cover,
     // The catalogue page a reader can open in a browser. `href` is the canonical
     // form the mirror itself returns (it carries a short token), and a bare
@@ -163,7 +270,8 @@ function categoryList(value) {
   if (value && typeof value === 'object') {
     return Object.values(value).map((entry) => cleanText(entry, 80)).filter(Boolean).slice(0, 8);
   }
-  return cleanText(value, 200);
+  const text = cleanText(value, 200);
+  return text ? [text] : [];
 }
 
 /** The record page, only when the mirror itself supplied an https one. */
@@ -291,6 +399,9 @@ function parseFileError(text) {
 module.exports = {
   classifyMessage,
   sizeBytes,
+  normalizeISBN,
+  validISBN10,
+  validISBN13,
   normalizeBook,
   parseSearch,
   parseBook,

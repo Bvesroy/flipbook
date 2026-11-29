@@ -21,14 +21,14 @@
    ========================================================================== */
 
 /** The hub's panes, in the order the rail shows them. */
-const PANES = ['search', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads'];
+const PANES = ['search', 'browse', 'engines', 'wiki', 'papers', 'books', 'libgen', 'ai', 'downloads'];
 
 /** Sources the hub can fan a single query out to. */
 const SOURCES = [
   'arxiv', 'semanticscholar', 'openalex', 'crossref', 'europepmc',
   'pubmed', 'doaj', 'openaire', 'zenodo', 'hal', 'osf',
   'googlebooks', 'openlibrary', 'archive', 'gutenberg',
-  'annas', 'zlib', 'core', 'nasaads', 'ieee'
+  'annas', 'zlib', 'libgen', 'core', 'nasaads', 'ieee'
 ];
 
 /** Core two sources for backward compatibility. */
@@ -56,7 +56,8 @@ const PANE_ALIASES = {
   engines: 'engines',
   'search-engines': 'engines',
   wiki: 'wiki',
-  wikipedia: 'wiki'
+  wikipedia: 'wiki',
+  libgen: 'libgen'
 };
 
 /** Download worker pool. */

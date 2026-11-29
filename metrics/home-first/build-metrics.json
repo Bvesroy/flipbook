@@ -1,0 +1,44 @@
+{
+  "session_id": "flipbook-home-first-20261128232746260",
+  "generated_at": "2026-11-28T23:29:03.983Z",
+  "exit_code": 0,
+  "success": true,
+  "required_stages": [
+    "syntax-check",
+    "bundle-build",
+    "packaged-artifact",
+    "targeted-tests"
+  ],
+  "stages": {
+    "syntax-check": 906,
+    "bundle-build": 21026,
+    "packaged-artifact": 499,
+    "targeted-tests": 55278
+  },
+  "stage_list": [
+    {
+      "name": "syntax-check",
+      "status": "OK"
+    },
+    {
+      "name": "bundle-build",
+      "status": "OK"
+    },
+    {
+      "name": "packaged-artifact",
+      "status": "OK"
+    },
+    {
+      "name": "targeted-tests",
+      "status": "OK"
+    }
+  ],
+  "uninstrumented_overhead_ms": 0,
+  "total_duration_ms": 77709,
+  "commands": {
+    "syntax": "node --check on all task-modified JavaScript files; git diff --check",
+    "build": "npm run install:app -- --dry",
+    "artifact": "tools/app-current.js /Applications/FlipBook.app",
+    "tests": "Electron core contracts plus live tabs/workspace UI"
+  }
+}

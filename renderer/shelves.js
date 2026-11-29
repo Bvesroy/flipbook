@@ -171,7 +171,209 @@
    * which is the pattern the rest of the shell already uses for segmented
    * controls.
    */
+  /**
+   * Build a home-style section for Favourites when HomeRecommendations is active
+   * (which otherwise omits the Favorites fallback section) and keep it synced.
+   */
+  function buildCollectionNode(books, max) {
+    const slice = max ? books.slice(0, max) : books;
+    const layout = (window.Store && window.Store.state && window.Store.state.layout) || 'grid';
+    const lib = window.Library;
+    if ((layout === 'list' || layout === 'detail') && lib && typeof lib.bookRow === 'function') {
+      const list = document.createElement('div');
+      list.className = 'booklist' + (layout === 'detail' ? ' booklist--detail' : '');
+      for (const b of slice) list.appendChild(lib.bookRow(b, { detail: layout === 'detail' }));
+      return list;
+    }
+    const grid = document.createElement('div');
+    grid.className = 'bookgrid is-entering' + (layout === 'compact' ? ' bookgrid--compact' : '');
+    if (lib && typeof lib.bookCard === 'function') {
+      slice.forEach((b, i) => {
+        const card = lib.bookCard(b, { compact: layout === 'compact' });
+        card.style.animationDelay = `${Math.min(300, i * 20)}ms`;
+        grid.appendChild(card);
+      });
+    }
+    return grid;
+  }
+
+  function syncHomeFavouritesSection(nav, home, current) {
+    if (!nav || !nav.isConnected) return;
+    const homeEl = nav.closest('.home');
+    if (!homeEl) return;
+
+    const existingInjected = homeEl.querySelector('[data-shelf-section="favourites"]');
+    if (current !== 'all') {
+      if (existingInjected) existingInjected.remove();
+      return;
+    }
+
+    // Respect the fallback Favorites section if Library.renderHome already mounted one.
+    const hasNativeFavSection = Array.from(homeEl.querySelectorAll('.section:not([data-shelf-section="favourites"]) .section__title'))
+      .some((el) => {
+        const t = (el.textContent || '').trim().toLowerCase();
+        return t === 'favorites' || t === 'favourites';
+      });
+    if (hasNativeFavSection) {
+      if (existingInjected) existingInjected.remove();
+      return;
+    }
+
+    const favs = booksFor('favourites', home);
+    if (!favs.length) {
+      if (existingInjected) existingInjected.remove();
+      return;
+    }
+
+    const sec = document.createElement('section');
+    sec.className = 'section';
+    sec.dataset.shelfSection = 'favourites';
+
+    const head = document.createElement('div');
+    head.className = 'section__head';
+    const title = document.createElement('h3');
+    title.className = 'section__title';
+    title.textContent = 'Favourites';
+    head.appendChild(title);
+
+    const action = document.createElement('button');
+    action.className = 'section__action';
+    action.type = 'button';
+    action.textContent = 'See all';
+    action.addEventListener('click', () => {
+      if (window.Store && typeof window.Store.setShelf === 'function') {
+        window.Store.setShelf('favourites');
+      }
+      if (window.Library && typeof window.Library.refresh === 'function') {
+        Promise.resolve(window.Library.refresh()).catch(() => {});
+      }
+    });
+    head.appendChild(action);
+    sec.appendChild(head);
+    sec.appendChild(buildCollectionNode(favs, 6));
+
+    if (existingInjected) {
+      existingInjected.replaceWith(sec);
+      return;
+    }
+
+    const anchor =
+      homeEl.querySelector('.home__recommendations') ||
+      homeEl.querySelector('.archive') ||
+      nav;
+    if (anchor && anchor.parentNode === homeEl) {
+      anchor.insertAdjacentElement('afterend', sec);
+    } else {
+      homeEl.appendChild(sec);
+    }
+  }
+
+  function patchHomeFavoriteState(bookId, isFavorite) {
+    const state = window.Store && window.Store.state;
+    if (!state) return;
+    const key = String(bookId);
+    const flag = isFavorite ? 1 : 0;
+    let matchedBook = null;
+
+    const scan = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const b of arr) {
+        if (b && String(b.id) === key) {
+          b.is_favorite = flag;
+          if (!matchedBook) matchedBook = b;
+        }
+      }
+    };
+
+    scan(state.books);
+    const home = state.home;
+    if (!home) return;
+
+    scan(home.inProgress);
+    scan(home.recent);
+    scan(home.added);
+    scan(home.favorites);
+    scan(home.toRead);
+    scan(home.onReading);
+    scan(home.finished);
+    scan(home.read);
+
+    const favs = Array.isArray(home.favorites) ? home.favorites : [];
+    const alreadyInFavs = favs.some((b) => b && String(b.id) === key);
+    if (isFavorite) {
+      if (!alreadyInFavs && matchedBook) {
+        home.favorites = [matchedBook, ...favs];
+      }
+      home.favoriteCount = alreadyInFavs
+        ? Math.max(home.favorites.length, Number(home.favoriteCount) || 0)
+        : Math.max(home.favorites.length, (Number(home.favoriteCount) || 0) + 1);
+    } else {
+      home.favorites = favs.filter((b) => b && String(b.id) !== key);
+      home.favoriteCount = home.favorites.length;
+    }
+
+    const nav = document.querySelector('.home .shelfbar');
+    if (nav) {
+      const chip = nav.querySelector('[data-shelf="favourites"]');
+      if (chip) {
+        const count = countOf('favourites', home);
+        const tally = chip.querySelector('.shelfchip__count');
+        if (tally) tally.textContent = String(count);
+        chip.setAttribute('aria-label', `Favourites, ${count} ${count === 1 ? 'book' : 'books'}`);
+      }
+      const currentShelf = state.shelf || 'all';
+      syncHomeFavouritesSection(nav, home, currentShelf);
+    }
+  }
+
+  let _favoriteSyncInstalled = false;
+
+  function installFavoriteSync() {
+    if (_favoriteSyncInstalled) return;
+    _favoriteSyncInstalled = true;
+
+    if (window.Library && typeof window.Library.toggleFavorite === 'function' && !Object.isFrozen(window.Library)) {
+      const origLibToggle = window.Library.toggleFavorite;
+      if (!origLibToggle.__shelvesWrapped) {
+        const wrapped = async (book, ...rest) => {
+          const prevFav = book && book.is_favorite ? 1 : 0;
+          const res = await origLibToggle(book, ...rest);
+          try {
+            const target = book || (window.Store && window.Store.selectedBook && window.Store.selectedBook());
+            if (target && target.id != null) {
+              const nextFav = target.is_favorite != null ? Boolean(target.is_favorite) : !prevFav;
+              patchHomeFavoriteState(target.id, nextFav);
+            }
+          } catch (_) {}
+          return res;
+        };
+        wrapped.__shelvesWrapped = true;
+        window.Library.toggleFavorite = wrapped;
+      }
+    }
+
+    if (window.Store && typeof window.Store.subscribe === 'function') {
+      window.Store.subscribe((s) => {
+        if (!s || s.view !== 'home' || !s.home) return;
+        const nav = document.querySelector('.home .shelfbar');
+        if (nav) {
+          queueMicrotask(() => syncHomeFavouritesSection(nav, s.home, s.shelf || 'all'));
+        }
+      });
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('flipbook:favorite-changed', (e) => {
+        const detail = e && e.detail;
+        if (detail && detail.bookId != null) {
+          patchHomeFavoriteState(detail.bookId, Boolean(detail.isFavorite));
+        }
+      });
+    }
+  }
+
   function strip(home, current) {
+    installFavoriteSync();
     const nav = document.createElement('nav');
     nav.className = 'shelfbar';
     nav.setAttribute('role', 'tablist');
@@ -234,7 +436,21 @@
     }
 
     if (window.Icons && typeof window.Icons.hydrate === 'function') window.Icons.hydrate(nav);
+    queueMicrotask(() => {
+      syncHomeFavouritesSection(nav, home, current);
+      if (!nav.isConnected) {
+        requestAnimationFrame(() => syncHomeFavouritesSection(nav, home, current));
+      }
+    });
     return nav;
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', installFavoriteSync, { once: true });
+    } else {
+      installFavoriteSync();
+    }
   }
 
   window.Shelves = { LISTS, strip, booksFor, countOf, labelOf, markOf, idForMark, set, menuItems };

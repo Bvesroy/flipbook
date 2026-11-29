@@ -325,6 +325,8 @@ function buildRecentlyRead(books, normalized, nowMs, limit) {
 
     scored.push({
       ...book,
+      is_favorite: sig.isFavorite ? 1 : 0,
+      favorite: sig.isFavorite,
       tags: normalized.tagsByBookId.get(String(book.id)) || [],
       collections: normalized.collectionsByBookId.get(String(book.id)) || [],
       progress: Number(sig.progress.toFixed(3)),
@@ -569,7 +571,7 @@ function buildRecommended(books, normalized, profile, nowMs, limit) {
       affinityScore += Math.min(4, (fmtEntry.weight / maxFormatW) * 4);
     }
 
-    // 6. Momentum / Unfinished curiosity (up to 20 pts)
+    // 6. Momentum / Unfinished curiosity & Favorite priority (up to 20 pts + favorite boost)
     const openedAge = sig.lastOpenedAt ? ageInDays(sig.lastOpenedAt, nowMs) : Infinity;
     let momentumScore = 0;
     if (sig.progress > 0 && sig.progress < 0.95) {
@@ -578,12 +580,15 @@ function buildRecommended(books, normalized, profile, nowMs, limit) {
       // to let fresh discovery matches surface in Recommended.
       momentumScore += openedAge < 1 ? 4 : 14;
       reasons.push(`Continue where you left off (${Math.round(sig.progress * 100)}%)`);
-    } else if (sig.isFavorite && sig.progress < 0.95) {
-      momentumScore += 16;
-      reasons.push('Favorited and ready to read');
     } else if (sig.progress >= 0.95) {
       // Completed books get a slight dampener so unfinished/unread discoveries surface
       momentumScore -= 12;
+    }
+
+    let favoriteBoost = 0;
+    if (sig.isFavorite) {
+      favoriteBoost = sig.progress < 0.95 ? 24 : 10;
+      reasons.push(sig.progress > 0 && sig.progress < 0.95 ? 'Favorited · In progress' : 'Favorited and ready to read');
     }
 
     // 7. Freshness / Discovery boost (up to 15 pts)
@@ -612,12 +617,14 @@ function buildRecommended(books, normalized, profile, nowMs, limit) {
       else reasons.push('Discover from your library');
     }
 
-    const rawTotal = affinityScore + momentumScore + freshnessScore + discoveryBonus + baseline;
-    const recentEchoFactor = openedAge < 1 ? 0.45 : 1;
+    const rawTotal = affinityScore + momentumScore + freshnessScore + discoveryBonus + favoriteBoost + baseline;
+    const recentEchoFactor = openedAge < 1 && !sig.isFavorite ? 0.45 : 1;
     const score = clamp(Math.round(rawTotal * recentEchoFactor), 1, 100);
 
     candidates.push({
       ...book,
+      is_favorite: sig.isFavorite ? 1 : 0,
+      favorite: sig.isFavorite,
       tags,
       collections,
       progress: Number(sig.progress.toFixed(3)),
@@ -755,11 +762,13 @@ function buildAiPrompt(interestProfile, candidates) {
 function snapshotSignature(snapshot, targetId, model, limit) {
   const books = Array.isArray(snapshot?.books) ? snapshot.books : [];
   let maxOpened = '';
+  const favIds = [];
   for (const b of books) {
     const opened = b?.last_opened_at || b?.lastOpenedAt || '';
     if (opened > maxOpened) maxOpened = opened;
+    if (b?.is_favorite || b?.favorite) favIds.push(b.id);
   }
-  return `${books.length}|${maxOpened}|${targetId || ''}|${model || ''}|${limit}`;
+  return `${books.length}|${maxOpened}|fav:${favIds.join(',')}|${targetId || ''}|${model || ''}|${limit}`;
 }
 
 /**

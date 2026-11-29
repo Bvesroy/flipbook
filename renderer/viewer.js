@@ -367,6 +367,83 @@
     return stage;
   }
 
+  function isAnnotationsOpen() {
+    if (reader.classList.contains('annotate')) return true;
+    const btn = $('readerAnnotateBtn');
+    if (btn && btn.classList.contains('is-active')) return true;
+    return Boolean(document.querySelector('.cap-toolbar.is-open, .cap-tb.is-open, #anToolbar:not([hidden])'));
+  }
+
+  function toggleAnnotationsMode() {
+    if (window.Annotations && window.Annotations.toggleCap) {
+      window.Annotations.toggleCap();
+    } else {
+      reader.classList.toggle('annotate');
+      const on = reader.classList.contains('annotate');
+      $('anToolbar').hidden = !on;
+      $('readerAnnotateBtn').classList.toggle('is-active', on);
+      if (on && window.Annotations && window.Annotations.setMode) window.Annotations.setMode('highlight');
+    }
+  }
+
+  function resolveContextPageNumber(target, pane) {
+    const pageEl = target && typeof target.closest === 'function' ? target.closest('[data-page]') : null;
+    const raw = pageEl && pageEl.dataset ? Number(pageEl.dataset.page) : NaN;
+    if (Number.isFinite(raw) && raw > 0) return raw;
+    return pane && pane.page ? pane.page : 1;
+  }
+
+  function onStageContextMenu(e, index) {
+    if (!window.FlipbookPageContextMenu || !window.FlipbookPageContextMenu.showFromEvent) return;
+    if (!reader || reader.hidden) return;
+    const record = paneRecord(index);
+    if (!record || !record.pane || !record.pane.isOpen) return;
+
+    const target = e.target;
+    const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea' || (target && target.isContentEditable)) return;
+
+    if (index !== focused) focusPane(index);
+    const pane = record.pane;
+    const pageNumber = resolveContextPageNumber(target, pane);
+
+    window.FlipbookPageContextMenu.showFromEvent(e, {
+      currentViewMode: pane.viewMode || 'book',
+      pageNumber,
+      annotationsOpen: isAnnotationsOpen(),
+      onSelectViewMode: (mode) => {
+        void setViewMode(mode);
+      },
+      onToggleAnnotations: () => {
+        toggleAnnotationsMode();
+      },
+      onAddNote: (ctx) => {
+        if (ctx && ctx.pageNumber && pane.page !== ctx.pageNumber) {
+          goToPage(ctx.pageNumber - 1);
+        }
+        currentPanelTab = 'notes';
+        const panel = $('readerPanel');
+        if (panel) {
+          panel.classList.add('is-open');
+          refreshPanel();
+          const field = panel.querySelector('.note-form textarea');
+          if (field) field.focus();
+        }
+      },
+      onHighlightPage: () => {
+        if (window.Annotations && window.Annotations.setMode) {
+          window.Annotations.setMode('highlight');
+        } else {
+          reader.classList.add('annotate');
+          const tb = $('anToolbar');
+          if (tb) tb.hidden = false;
+          const btn = $('readerAnnotateBtn');
+          if (btn) btn.classList.add('is-active');
+        }
+      }
+    });
+  }
+
   function ensurePane(index) {
     if (panes[index]) return panes[index];
     const stage = ensureStage(index);
@@ -383,6 +460,7 @@
     const record = { index, stage, pane, tabId: null, bookId: null, book: null, lastSoundPage: null, ownsRef: false };
     panes[index] = record;
     stage.addEventListener('pointerdown', () => focusPane(index), true);
+    stage.addEventListener('contextmenu', (e) => onStageContextMenu(e, index));
     return record;
   }
 
@@ -709,6 +787,7 @@
     readerBody.classList.remove('is-split');
     $('readerPanel').classList.remove('is-open');
     $('readerDisplayPop').hidden = true;
+    if (window.FlipbookPageContextMenu && window.FlipbookPageContextMenu.hide) window.FlipbookPageContextMenu.hide();
     closePageView();
     $('findBar').hidden = true;
     if (window.TextSelect && window.TextSelect.close) window.TextSelect.close();
@@ -1420,17 +1499,7 @@
     if (window.Reader && window.Reader.addBookmark) window.Reader.addBookmark();
   });
 
-  $('readerAnnotateBtn').addEventListener('click', () => {
-    if (window.Annotations && window.Annotations.toggleCap) {
-      window.Annotations.toggleCap();
-    } else {
-      reader.classList.toggle('annotate');
-      const on = reader.classList.contains('annotate');
-      $('anToolbar').hidden = !on;
-      $('readerAnnotateBtn').classList.toggle('is-active', on);
-      if (on && window.Annotations && window.Annotations.setMode) window.Annotations.setMode('highlight');
-    }
-  });
+  $('readerAnnotateBtn').addEventListener('click', toggleAnnotationsMode);
   const capBtn = $('readerCapBtn');
   if (capBtn) {
     capBtn.addEventListener('click', () => {

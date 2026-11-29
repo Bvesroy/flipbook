@@ -5,7 +5,10 @@
   if (!B || B.panels().some(function (p) { return p.id === 'compare'; })) return;
   var el = B.el, esc = B.escapeHtml, pct = B.formatPct;
   var MODES = ['books', 'chapters', 'concepts', 'methods', 'equations', 'tables-figures', 'definitions'];
-  var st = { root: null, ctx: null, books: [], a: null, b: null, mode: 'books', result: null, saved: [], error: '', loading: false, msg: '' };
+  var st = {
+    root: null, ctx: null, books: [], a: null, b: null, mode: 'books', result: null, saved: [],
+    error: '', loading: false, msg: '', geminiLoading: false, geminiError: null, geminiData: null
+  };
 
   function api() { return (window.flipbook && window.flipbook.bookIntel) || null; }
   function unwrap(r) {
@@ -52,11 +55,24 @@
     modeSel.addEventListener('change', function (e) { st.mode = e.target.value; });
     controls.appendChild(el('div', { class: 'bi-row' }, [el('span', { class: 'bi-small bi-muted', text: 'Mode' }), modeSel,
       el('button', { class: 'bi-btn primary', type: 'button', text: 'Run comparison', onclick: function () { run(); } }),
+      el('button', {
+        class: 'bi-btn gemini', type: 'button',
+        disabled: st.geminiLoading,
+        text: st.geminiLoading ? 'Synthesizing…' : '✦ Gemini Deep Compare',
+        onclick: function () { runGeminiCompare(); }
+      }),
       el('button', { class: 'bi-btn', type: 'button', text: 'Saved comparisons', onclick: function () { listSaved(); } })
     ]));
     host.appendChild(controls);
     if (st.msg) host.appendChild(el('div', { class: 'bi-pill', role: 'status', text: st.msg }));
     if (st.error) host.appendChild(el('div', { class: 'bi-error', role: 'alert', text: st.error }));
+    if (st.geminiLoading) {
+      host.appendChild(el('div', { class: 'bi-gemini-inline', role: 'status', text: '✦ Running Gemini Deep Compare…' }));
+    } else if (st.geminiError && B.gemini) {
+      host.appendChild(B.gemini.renderError(st.geminiError, function () { runGeminiCompare(); }));
+    } else if (st.geminiData) {
+      host.appendChild(renderGeminiSynthesisCard(st.geminiData));
+    }
     if (st.loading) { host.appendChild(el('div', { class: 'bi-empty', role: 'status', text: 'Comparing…' })); return; }
     var r = st.result;
     if (!r) { host.appendChild(el('div', { class: 'bi-empty', text: 'Select two books and run a comparison to see similarities, differences, contradictions and missing explanations.' })); return; }
@@ -77,6 +93,57 @@
     select.appendChild(el('option', { value: '', text: 'Select…' }));
     booksArr().forEach(function (b) { if (b && b.id != null) select.appendChild(el('option', { value: String(b.id), text: b.title || b.name || ('Book ' + b.id), selected: value === Number(b.id) })); });
     return el('div', {}, [el('label', { class: 'bi-small bi-muted', text: label }), select]);
+  }
+
+  function renderGeminiSynthesisCard(payload) {
+    var g = (payload && payload.gemini) ? payload.gemini : payload;
+    var card = el('div', { class: 'bi-gemini-card' });
+    card.appendChild(el('div', { class: 'bi-gemini-card-head' }, [
+      el('span', { class: 'bi-gemini-tag', text: '✦ Gemini Deep Compare' + (payload && payload.model ? ' · ' + payload.model : '') })
+    ]));
+    if (g && g.synthesis) {
+      var body = el('div', { class: 'bi-small', style: { 'line-height': '1.55' } });
+      if (B.gemini) B.gemini.renderTextParagraphs(body, g.synthesis);
+      else body.textContent = String(g.synthesis);
+      card.appendChild(body);
+    }
+    var lists = [
+      ['Common themes', g && g.commonThemes],
+      ['Key contrasts', g && g.contrasts],
+      ['Conceptual connections', g && g.connections],
+      ['Suggested reading order', g && g.readingOrder]
+    ];
+    lists.forEach(function (pair) {
+      var arr = pair[1];
+      if (!Array.isArray(arr) || !arr.length) return;
+      card.appendChild(el('div', { class: 'bi-small bi-muted', style: { 'margin-top': '10px' }, text: pair[0] }));
+      card.appendChild(el('ul', { class: 'bi-list' }, arr.slice(0, 10).map(function (item) {
+        return el('li', { class: 'bi-small', text: typeof item === 'string' ? item : JSON.stringify(item) });
+      })));
+    });
+    return card;
+  }
+
+  function runGeminiCompare() {
+    var a = api(); if (!a) return;
+    if (!st.a || !st.b || st.a === st.b) { st.geminiError = new Error('Select two different books.'); render(); return; }
+    if (typeof a.geminiCompare !== 'function') {
+      st.geminiError = new Error('Gemini compare bridge is unavailable.');
+      render();
+      return;
+    }
+    st.geminiLoading = true; st.geminiError = null; render();
+    Promise.resolve(a.geminiCompare({ a: st.a, b: st.b, mode: st.mode })).then(function (r) {
+      var data = B.gemini ? B.gemini.unwrap(r) : unwrap(r);
+      st.geminiData = data;
+      if (data && data.comparison && !st.result) st.result = data.comparison;
+      st.geminiLoading = false;
+      render();
+    }).catch(function (err) {
+      st.geminiLoading = false;
+      st.geminiError = err;
+      render();
+    });
   }
 
   function run() {

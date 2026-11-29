@@ -4,7 +4,10 @@
   var B = window.BookIntel;
   if (!B || B.panels().some(function (p) { return p.id === 'dna'; })) return;
   var el = B.el, esc = B.escapeHtml, pct = B.formatPct;
-  var st = { root: null, ctx: null, books: [], selected: null, profile: null, error: '', loading: false, msg: '' };
+  var st = {
+    root: null, ctx: null, books: [], selected: null, profile: null, error: '', loading: false, msg: '',
+    geminiLoading: false, geminiError: null, geminiProfile: null, geminiCards: null
+  };
 
   function api() { return (window.flipbook && window.flipbook.bookIntel) || null; }
   function unwrap(r) {
@@ -19,8 +22,8 @@
   }
   function load(bookId) {
     var a = api(); if (!a) { st.error = 'Bridge unavailable.'; render(); return; }
-    if (!bookId) { st.profile = null; render(); return; }
-    st.loading = true; st.error = ''; render();
+    if (!bookId) { st.profile = null; st.geminiProfile = null; st.geminiCards = null; st.geminiError = null; render(); return; }
+    st.loading = true; st.error = ''; st.geminiProfile = null; st.geminiCards = null; st.geminiError = null; render();
     Promise.resolve(a.dnaGet(bookId)).then(unwrap).then(function (p) { st.profile = p; st.loading = false; render(); }).catch(function (err) { st.profile = null; st.loading = false; st.error = err.message; render(); });
   }
   function chip(label, value) {
@@ -54,11 +57,26 @@
       el('h2', { class: 'bi-section-title', text: 'Book DNA — Content Profile' }),
       el('div', { class: 'bi-row' }, [
         bookSelect(),
-        el('button', { class: 'bi-btn', type: 'button', text: 'Rebuild profile', onclick: function () { rebuild(); } })
+        el('button', { class: 'bi-btn', type: 'button', text: 'Rebuild profile', onclick: function () { rebuild(); } }),
+        el('button', {
+          class: 'bi-btn gemini', type: 'button',
+          disabled: !st.selected || st.geminiLoading,
+          text: st.geminiLoading ? 'Profiling…' : '✦ Profile with Gemini',
+          onclick: function () { analyzeWithGemini(); }
+        })
       ])
     ]));
     if (st.msg) host.appendChild(el('div', { class: 'bi-pill', role: 'status', text: st.msg }));
     if (st.error) host.appendChild(el('div', { class: 'bi-error', role: 'alert', text: st.error }));
+    if (st.geminiLoading) {
+      host.appendChild(el('div', { class: 'bi-gemini-inline', role: 'status', text: '✦ Analyzing book DNA & generating study flashcards with Gemini…' }));
+    } else if (st.geminiError && B.gemini) {
+      host.appendChild(B.gemini.renderError(st.geminiError, function () { analyzeWithGemini(); }));
+    } else if (st.geminiProfile && B.gemini) {
+      var gHost = el('div', {});
+      B.gemini.renderProfileCard(gHost, st.geminiProfile, st.geminiCards);
+      host.appendChild(gHost);
+    }
     if (st.loading) { host.appendChild(el('div', { class: 'bi-empty', role: 'status', text: 'Loading profile…' })); return; }
     if (!st.profile) { host.appendChild(el('div', { class: 'bi-empty', text: 'Choose a book to explore its content fingerprint.' })); return; }
     var p = st.profile;
@@ -146,6 +164,37 @@
     var a = api(); if (!a || !st.selected) return;
     st.msg = 'Queued profile rebuild…'; render();
     Promise.resolve(a.dnaRebuild(st.selected)).then(unwrap).then(function () { setTimeout(function () { load(st.selected); }, 400); }).catch(function (err) { st.error = err.message; st.msg = ''; render(); });
+  }
+
+  function analyzeWithGemini() {
+    var a = api();
+    if (!a || !st.selected) return;
+    if (typeof a.geminiProfile !== 'function') {
+      st.geminiError = new Error('Gemini profiling bridge is unavailable.');
+      render();
+      return;
+    }
+    st.geminiLoading = true;
+    st.geminiError = null;
+    render();
+    var pReq = Promise.resolve(a.geminiProfile(st.selected, {})).then(function (r) {
+      return B.gemini ? B.gemini.unwrap(r) : unwrap(r);
+    });
+    var cReq = typeof a.geminiStudyCards === 'function'
+      ? Promise.resolve(a.geminiStudyCards(st.selected, {})).then(function (r) {
+        return B.gemini ? B.gemini.unwrap(r) : unwrap(r);
+      }).catch(function () { return null; })
+      : Promise.resolve(null);
+    Promise.all([pReq, cReq]).then(function (res) {
+      st.geminiProfile = res[0];
+      st.geminiCards = res[1];
+      st.geminiLoading = false;
+      render();
+    }).catch(function (err) {
+      st.geminiLoading = false;
+      st.geminiError = err;
+      render();
+    });
   }
 
   window.BookIntel.registerPanel({

@@ -19,8 +19,71 @@
 }
 .bookintel *, .bookintel *::before, .bookintel *::after { box-sizing: border-box; }
 .bookintel .bi-header { margin-bottom: 22px; }
+.bookintel .bi-header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.bookintel .bi-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bookintel .bi-title { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -0.02em; }
 .bookintel .bi-subtitle { margin: 6px 0 0; color: var(--bi-muted); font-size: 13.5px; }
+.bookintel .bi-gemini-badge {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px;
+  border-radius: 999px; font-size: 12px; font-weight: 550;
+  border: 1px solid var(--bi-line); background: var(--bi-panel); color: var(--bi-muted);
+}
+.bookintel .bi-gemini-badge.is-ready {
+  background: var(--bi-accent-soft); border-color: color-mix(in srgb, var(--bi-accent) 35%, transparent);
+  color: var(--bi-accent);
+}
+.bookintel .bi-gemini-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0;
+}
+.bookintel .bi-btn.gemini {
+  border-color: color-mix(in srgb, var(--bi-accent) 38%, transparent);
+  background: var(--bi-accent-soft); color: var(--bi-accent); font-weight: 560;
+}
+.bookintel .bi-btn.gemini:hover:not(:disabled) {
+  background: var(--bi-accent); color: #fff; border-color: var(--bi-accent);
+}
+.bookintel .bi-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.bookintel .bi-gemini-card {
+  background: var(--bi-panel);
+  border: 1px solid color-mix(in srgb, var(--bi-accent) 28%, var(--bi-line));
+  border-radius: var(--bi-radius); padding: 16px 18px; margin-top: 12px;
+  box-shadow: var(--bi-shadow);
+}
+.bookintel .bi-gemini-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 10px; flex-wrap: wrap;
+}
+.bookintel .bi-gemini-tag {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
+  color: var(--bi-accent); background: var(--bi-accent-soft); padding: 2px 9px; border-radius: 999px;
+}
+.bookintel .bi-gemini-inline {
+  margin-top: 10px; padding: 12px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--bi-accent) 6%, var(--bi-panel));
+  border: 1px solid color-mix(in srgb, var(--bi-accent) 24%, var(--bi-line));
+  font-size: 13px; line-height: 1.5;
+}
+.bookintel .bi-gemini-inline p { margin: 0 0 8px; }
+.bookintel .bi-gemini-inline p:last-child { margin-bottom: 0; }
+.bookintel .bi-gemini-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.bookintel .bi-gemini-chip-btn {
+  appearance: none; border: 1px solid var(--bi-line); background: var(--bi-panel);
+  color: var(--bi-ink); font: inherit; font-size: 12px; padding: 4px 10px;
+  border-radius: 999px; cursor: pointer; transition: background 140ms ease, border-color 140ms ease;
+}
+.bookintel .bi-gemini-chip-btn:hover { background: var(--bi-accent-soft); border-color: var(--bi-accent); color: var(--bi-accent); }
+.bookintel .bi-gemini-flashcards {
+  display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); margin-top: 10px;
+}
+.bookintel .bi-gemini-flashcard {
+  border: 1px solid var(--bi-line); border-radius: 10px; padding: 12px; background: var(--bi-bg);
+  cursor: pointer; text-align: left; font: inherit; color: var(--bi-ink);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.bookintel .bi-gemini-flashcard:hover { border-color: var(--bi-accent); }
+.bookintel .bi-gemini-ask-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.bookintel .bi-gemini-ask-form .bi-input { flex: 1 1 260px; }
+.bookintel .bi-gemini-ask-form .bi-select { flex: 0 1 240px; }
 .bookintel .bi-tabs {
   display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 20px;
   border-bottom: 1px solid var(--bi-line); padding-bottom: 8px;

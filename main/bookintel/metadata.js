@@ -749,6 +749,47 @@ function createMetadataService({ store = null, text = null, jobs = null, events 
       }
     }
 
+    // Gemini bibliographic fallback when public APIs yield no candidates.
+    if (!candidates.length && input.useGemini !== false && (q.title || q.doi || q.isbn)) {
+      try {
+        const gem = require('./gemini');
+        const status = gem && typeof gem.getGeminiStatus === 'function' ? await gem.getGeminiStatus() : null;
+        if (status && status.configured && status.enabled) {
+          const gemCacheKey = `bookintel:metadata:gemini:${C.stableId(JSON.stringify(q))}`;
+          let gemData = cacheRead(gemCacheKey);
+          if (!gemData) {
+            const gemRes = await gem.generateJSON({
+              system: 'You are FlipBook Book Intelligence. Infer probable bibliographic metadata from the given query. Only include fields you are confident about.',
+              schemaHint: '{"title":"","author":"","year":2020,"publisher":"","subject":"","docType":"book"}',
+              prompt: `Query: ${JSON.stringify(q)}`,
+              temperature: 0.1,
+              maxTokens: 600
+            });
+            if (gemRes && gemRes.ok && gemRes.data) {
+              gemData = gemRes.data;
+              cacheWrite(gemCacheKey, gemData, CACHE_TTL_MS);
+            }
+          }
+          if (gemData && typeof gemData === 'object') {
+            const fields = {};
+            for (const k of ['title', 'author', 'year', 'publisher', 'subject', 'docType']) {
+              if (gemData[k] != null && String(gemData[k]).trim()) fields[k] = gemData[k];
+            }
+            if (Object.keys(fields).length) {
+              candidates.push({
+                source: 'inferred',
+                provider: 'gemini',
+                reliability: C.RELIABILITY.inferred,
+                confidence: 0.65,
+                fields
+              });
+              providers.push({ source: 'gemini', status: 'ok', count: 1 });
+            }
+          }
+        }
+      } catch (_) { /* optional Gemini fallback */ }
+    }
+
     // Keep results reusable without another network round-trip.
     if (candidates.length) {
       const key = `bookintel:metadata:last:${C.stableId(JSON.stringify(q))}`;

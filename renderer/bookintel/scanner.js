@@ -49,7 +49,12 @@
     correctionBusy: false,
     busyJobs: new Set(),
     unsubscribe: null,
-    refreshTimer: null
+    refreshTimer: null,
+    geminiProfile: null,
+    geminiCards: null,
+    geminiLoading: false,
+    geminiError: null,
+    geminiBookId: null
   };
 
   var regions = {};
@@ -585,6 +590,12 @@
             type: 'button', class: 'bi-btn', 'data-action': 'scan-all',
             'data-focus': 'scan-all', 'aria-label': 'Scan all ' + state.books.length + ' documents',
             text: 'Scan all (' + state.books.length + ')'
+          }),
+          h('button', {
+            type: 'button', class: 'bi-btn gemini', 'data-action': 'gemini-profile-selected',
+            'data-focus': 'gemini-profile-selected', 'aria-label': 'Analyze and profile the selected document with Gemini',
+            disabled: state.geminiLoading ? true : false,
+            text: state.geminiLoading ? 'Profiling…' : '✦ Profile with Gemini'
           })
         ]),
         h('label', { class: 'bi-scanner-toggle' }, [
@@ -704,8 +715,30 @@
           'data-focus': 'load-metadata', 'aria-label': 'Reload metadata for the selected document',
           text: 'Reload metadata'
         }));
+        controls.push(h('button', {
+          type: 'button', class: 'bi-btn gemini', 'data-action': 'gemini-profile-inspected',
+          'data-focus': 'gemini-profile-inspected', 'aria-label': 'Analyze and profile this document with Gemini',
+          disabled: state.geminiLoading ? true : false,
+          text: state.geminiLoading ? 'Profiling…' : '✦ Analyze with Gemini'
+        }));
       }
       setRegion(regions.inspectorControls, controls);
+
+      if (regions.geminiProfile) {
+        if (state.geminiLoading) {
+          setRegion(regions.geminiProfile, h('div', { class: 'bi-gemini-inline', role: 'status', text: '✦ Analyzing & profiling book with Gemini…' }));
+        } else if (state.geminiError && BOOKINTEL && BOOKINTEL.gemini) {
+          setRegion(regions.geminiProfile, BOOKINTEL.gemini.renderError(state.geminiError, function () {
+            void runGeminiProfile(state.selectedBookId);
+          }));
+        } else if (state.geminiProfile && String(state.geminiBookId) === String(state.selectedBookId) && BOOKINTEL && BOOKINTEL.gemini) {
+          var gpHost = h('div', {});
+          BOOKINTEL.gemini.renderProfileCard(gpHost, state.geminiProfile, state.geminiCards);
+          setRegion(regions.geminiProfile, gpHost);
+        } else {
+          setRegion(regions.geminiProfile, null);
+        }
+      }
 
       if (state.selectedBookId == null) {
         setRegion(regions.metadata, emptyNode('Choose a document to inspect its extracted metadata.'));
@@ -894,6 +927,43 @@
     if (state.selectedBookId != null && state.metadataBookId !== state.selectedBookId) {
       loadMetadata(state.selectedBookId);
     }
+  }
+
+  async function runGeminiProfile(bookId) {
+    if (bookId == null || !isMounted()) return;
+    var bridge = api();
+    if (!bridge || typeof bridge.geminiProfile !== 'function') {
+      state.geminiError = new Error('Gemini profiling bridge is unavailable.');
+      state.geminiBookId = bookId;
+      renderInspector();
+      return;
+    }
+    state.geminiLoading = true;
+    state.geminiError = null;
+    state.geminiBookId = bookId;
+    renderScanControls();
+    renderInspector();
+    try {
+      var rawProfile = await bridge.geminiProfile(bookId, {});
+      var profileData = BOOKINTEL && BOOKINTEL.gemini ? BOOKINTEL.gemini.unwrap(rawProfile) : rawProfile;
+      var cardsData = null;
+      if (typeof bridge.geminiStudyCards === 'function') {
+        try {
+          var rawCards = await bridge.geminiStudyCards(bookId, {});
+          cardsData = BOOKINTEL && BOOKINTEL.gemini ? BOOKINTEL.gemini.unwrap(rawCards) : rawCards;
+        } catch (_) {}
+      }
+      state.geminiProfile = profileData;
+      state.geminiCards = cardsData;
+      state.geminiLoading = false;
+      setLive('Gemini book profile ready.', 'info');
+    } catch (err) {
+      state.geminiLoading = false;
+      state.geminiError = err;
+      setLive(err && err.message ? err.message : 'Gemini profile failed.', 'error');
+    }
+    renderScanControls();
+    renderInspector();
   }
 
   async function loadMetadata(bookId) {
@@ -1103,6 +1173,14 @@
       renderScanControls();
     } else if (action === 'job-pause' || action === 'job-resume' || action === 'job-cancel' || action === 'job-retry') {
       if (id != null) jobAction(action, id);
+    } else if (action === 'gemini-profile-selected') {
+      if (state.singleBookId == null) { setLive('Select a document to profile.', 'error'); return; }
+      state.selectedBookId = state.singleBookId;
+      state.selectionTouched = true;
+      void runGeminiProfile(state.singleBookId);
+    } else if (action === 'gemini-profile-inspected') {
+      if (state.selectedBookId == null) { setLive('Select a document to analyze.', 'error'); return; }
+      void runGeminiProfile(state.selectedBookId);
     } else if (action === 'refresh') {
       loadAll();
     } else if (action === 'retry-status' || action === 'retry-jobs' || action === 'load-metadata' || action === 'retry-metadata' || action === 'retry-history') {
@@ -1192,6 +1270,7 @@
       h('section', { class: 'bi-card bi-scanner-inspector', 'aria-labelledby': 'bi-scanner-inspect-title' }, [
         h('h3', { id: 'bi-scanner-inspect-title', class: 'bi-scanner-section-title', text: 'Metadata inspector' }),
         h('div', { class: 'bi-scanner-controls', 'data-region': 'inspector-controls' }),
+        h('div', { 'data-region': 'gemini-profile' }),
         h('div', { 'data-region': 'metadata' }),
         h('div', { class: 'bi-scanner-history-wrap', 'data-region': 'history' })
       ]),
@@ -1202,6 +1281,7 @@
     regions.scan = state.root.querySelector('[data-region="scan"]');
     regions.jobs = state.root.querySelector('[data-region="jobs"]');
     regions.inspectorControls = state.root.querySelector('[data-region="inspector-controls"]');
+    regions.geminiProfile = state.root.querySelector('[data-region="gemini-profile"]');
     regions.inspector = state.root.querySelector('.bi-scanner-inspector');
     regions.metadata = state.root.querySelector('[data-region="metadata"]');
     regions.history = state.root.querySelector('[data-region="history"]');

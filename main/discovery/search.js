@@ -99,12 +99,12 @@ function normalizeBook(record) {
     source: record.source || 'annas',
     id: md5 || slugId(title),
     title,
-    authors: authorList(record.authors),
+    authors: authorList(record.authors != null ? record.authors : record.author),
     year: yearOf(record.year),
     publisher: record.publisher ? clean(record.publisher, 200) : null,
     language: record.language ? clean(record.language, 40) : null,
-    extension: record.extension ? clean(record.extension, 12) : null,
-    size: record.size || null,
+    extension: record.extension ? clean(record.extension, 12) : (record.format ? clean(record.format, 12) : null),
+    size: record.size || record.filesize || null,
     abstract: clean(record.description || record.abstract, 3000),
     coverUrl: /^(https?:\/\/|data:image\/)/i.test(String(record.coverUrl || '')) ? String(record.coverUrl) : null,
     md5: md5 || null,
@@ -160,6 +160,7 @@ async function pool(items, limit, worker) {
 function createHubSearch({
   research = null,
   annas = null,
+  libgen = null,
   researchService = null,
   sourceRegistry = null,
   store = null,
@@ -279,6 +280,31 @@ function createHubSearch({
         const items = records.map(normalizeBook).filter(Boolean);
         return {
           source,
+          ok: true,
+          count: items.length,
+          total: Number.isFinite(Number(result && result.total)) ? Number(result.total) : items.length,
+          ms: Date.now() - started,
+          items
+        };
+      }
+
+      // 2b. Check LibGen collaborator if provided directly
+      if (source === 'libgen' && libgen && typeof libgen.search === 'function') {
+        const result = await withTimeout(
+          libgen.search({ query, page, limit }),
+          legTimeoutMs,
+          'libgen',
+          signal
+        );
+        if (result && result.__timeout) return { source, ok: false, slow: true, error: 'LibGen is slow to answer right now.', count: 0, ms: Date.now() - started, items: [] };
+        if (result && result.ok === false) {
+          return { source, ok: false, error: result.error || result.message || 'LibGen search failed.', count: 0, ms: Date.now() - started, items: [] };
+        }
+        const records = Array.isArray(result && result.results) ? result.results : [];
+        const items = records.map((r) => normalizeBook({ ...r, source: 'libgen' })).filter(Boolean);
+        return {
+          source,
+          label: 'LibGen',
           ok: true,
           count: items.length,
           total: Number.isFinite(Number(result && result.total)) ? Number(result.total) : items.length,
@@ -472,6 +498,7 @@ function createHubSearch({
       const enabledIds = list.filter((s) => s.capabilities && s.capabilities.search && s.enabled).map((s) => s.id);
       targetSources = enabledIds.length > 0 ? enabledIds : CORE_SOURCES.slice();
       if (annas && !targetSources.includes('annas')) targetSources.push('annas');
+      if (libgen && !targetSources.includes('libgen')) targetSources.push('libgen');
       if (research && !targetSources.includes('arxiv')) targetSources.unshift('arxiv');
     } else {
       targetSources = CORE_SOURCES.slice();

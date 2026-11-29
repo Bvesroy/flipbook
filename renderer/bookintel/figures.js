@@ -397,11 +397,41 @@
       actions.appendChild(view);
     }
 
+    var explainHost = el('div', {});
+    var explain = el('button', { type: 'button', class: 'bi-btn gemini', text: '✦ Explain with Gemini' });
+    explain.setAttribute('aria-label', 'Explain figure with Gemini for ' + captionOrKind(fig));
+    function runExplainFig() {
+      var bridge = api();
+      var g = shell().gemini;
+      if (!bridge || typeof bridge.geminiExplain !== 'function' || !g) {
+        if (g) g.renderExplainBox(explainHost, { error: new Error('Gemini explain bridge is unavailable.') });
+        return;
+      }
+      explain.disabled = true;
+      g.renderExplainBox(explainHost, { loading: true });
+      Promise.resolve(bridge.geminiExplain({
+        type: 'figure',
+        item: fig,
+        text: cap || captionOrKind(fig),
+        bookId: fig.bookId || fig.book_id,
+        bookTitle: bookTitleOf(fig, state.books)
+      })).then(function (r) {
+        explain.disabled = false;
+        g.renderExplainBox(explainHost, { data: g.unwrap(r) }, function () { explainHost.innerHTML = ''; });
+      }).catch(function (err) {
+        explain.disabled = false;
+        g.renderExplainBox(explainHost, { error: err, retry: runExplainFig });
+      });
+    }
+    explain.addEventListener('click', runExplainFig);
+    actions.appendChild(explain);
+
     var open = el('button', { type: 'button', class: 'bi-btn', text: 'Open original page' });
     open.setAttribute('aria-label', 'Open original page for ' + captionOrKind(fig));
     open.addEventListener('click', function () { void openOriginal(fig); });
     actions.appendChild(open);
     card.appendChild(actions);
+    card.appendChild(explainHost);
     return card;
   }
 

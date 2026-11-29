@@ -142,6 +142,7 @@ function createZlibService({
   thumbnails = null,
   onProgress = null,
   onChange = null,
+  onImported = null,
   log = () => {},
   now = () => Date.now(),
   fetchImpl = null
@@ -160,6 +161,9 @@ function createZlibService({
   const inflightDetails = new Map();
   /** id -> bookId, filled when a download registers a row. */
   const registered = new Map();
+  /** coverUrl -> cover fetch result (LRU bounded to 100 entries). */
+  const COVER_CACHE_MAX = 100;
+  const coverCache = new Map();
 
   /** The last credential state read, so `isConfigured()` can answer synchronously. */
   let credentialState = { configured: false, backend: secretStore.supported ? 'keychain' : 'memory', mode: null, hint: null };
@@ -391,15 +395,22 @@ function createZlibService({
   // ------------------------------- searching -------------------------------
 
   function searchKey(params) {
+    const conf = settings();
+    const extensions = Array.isArray(params.extensions) && params.extensions.length
+      ? params.extensions.map((value) => safeFormat(value)).filter(Boolean)
+      : (params.formatsOnly ? conf.extensions : null);
     return JSON.stringify([
-      settings().domain,
+      conf.domain,
       String(params.query || '').trim().toLowerCase(),
       Number(params.page) || 1,
       Number(params.limit) || 20,
-      settings().extensions,
+      extensions,
       params.languages || null,
       params.yearFrom || null,
-      params.yearTo || null
+      params.yearTo || null,
+      params.order || null,
+      params.formatsOnly === true,
+      params.contentType || null
     ]);
   }
 
@@ -447,6 +458,7 @@ function createZlibService({
           yearFrom: params.yearFrom,
           yearTo: params.yearTo,
           order: params.order,
+          contentType: params.contentType || null,
           signal: params.signal || null
         });
       } catch (err) {
@@ -458,7 +470,8 @@ function createZlibService({
           result = await api.search({
             session: null, domain: conf.domain, query, page: params.page, limit,
             extensions, languages: params.languages || (conf.language ? [conf.language] : null),
-            yearFrom: params.yearFrom, yearTo: params.yearTo, order: params.order, signal: params.signal || null
+            yearFrom: params.yearFrom, yearTo: params.yearTo, order: params.order,
+            contentType: params.contentType || null, signal: params.signal || null
           });
         } else {
           throw wrapped;
@@ -557,13 +570,45 @@ function createZlibService({
     return { path: filePath, bytes: integrity.sizeBytes, format, bookId: book ? book.id : null };
   }
 
+  function assignDestination(bookId, { folderId = null, collectionId = null } = {}) {
+    if (bookId == null) return false;
+    let assigned = false;
+    if (folderId != null && folderId !== '') {
+      const numFolderId = Number(folderId);
+      if (Number.isInteger(numFolderId) && numFolderId > 0 && typeof store.setBookFolders === 'function') {
+        store.setBookFolders(bookId, numFolderId);
+        assigned = true;
+      }
+    }
+    if (collectionId != null && collectionId !== '') {
+      if (typeof store.addCollectionItem === 'function') {
+        store.addCollectionItem(collectionId, { bookId });
+        assigned = true;
+      } else if (typeof store.setBookFolders === 'function') {
+        const numColId = Number(collectionId);
+        if (Number.isInteger(numColId) && numColId > 0) {
+          store.setBookFolders(bookId, numColId);
+          assigned = true;
+        }
+      }
+    }
+    return assigned;
+  }
+
+  function needsDetailDescription(record) {
+    if (!record) return true;
+    const desc = String(record.description || '').trim();
+    if (!desc || desc.length < 20) return true;
+    return desc.endsWith('…') || desc.endsWith('...');
+  }
+
   /**
    * Download one book and, when it is readable here, shelve it.
    *
    * `open` only tells the caller's UI what the reader asked for; the service
    * never opens a window, so the decision stays in the renderer.
    */
-  async function download({ id, hash, record = null, title = null } = {}) {
+  async function download({ id, hash, record = null, title = null, folderId = null, collectionId = null } = {}) {
     const cleanId = safeBookId(id);
     const cleanHash = safeHash(hash);
     if (!cleanId || !cleanHash) throw new ZlibError('That result has no usable book id or file hash.', { code: 'invalid' });
@@ -576,19 +621,37 @@ function createZlibService({
 
     const already = existingAcquisition(cleanId);
     if (already) {
+      const bookId = already.bookId || registered.get(cleanId) || null;
+      const wasRegistered = bookId != null && registered.has(cleanId);
+      if (bookId != null) registered.set(cleanId, bookId);
+      const assigned = assignDestination(bookId, { folderId, collectionId });
+      if (assigned || (bookId != null && !wasRegistered)) {
+        notifyChange({ reason: 'reused', id: cleanId, bookId, assigned });
+      }
       return {
         ok: true,
         downloaded: false,
         reused: true,
-        bookId: already.bookId || registered.get(cleanId) || null,
+        bookId,
         path: already.path,
         bytes: already.bytes,
         format: already.format,
+        readable: already.format === 'pdf',
         record
       };
     }
 
-    const job = { controller: new AbortController(), received: 0, total: null, title: title || (record && record.title) || null, startedAt: now() };
+    const job = {
+      controller: new AbortController(),
+      phase: 'start',
+      received: 0,
+      total: null,
+      percent: null,
+      error: null,
+      code: null,
+      title: title || (record && record.title) || null,
+      startedAt: now()
+    };
     downloads.set(cleanId, job);
 
     job.promise = (async () => {
@@ -607,9 +670,25 @@ function createZlibService({
         // and failing an otherwise good download on it would be a guess
         // pretending to be a check.
         const supplied = Boolean(record && record.title);
-        const book = supplied ? record : await api.detail({
+        let book = supplied ? { ...record } : await api.detail({
           session: active, domain: conf.domain, id: cleanId, hash: cleanHash
         });
+        if (supplied && needsDetailDescription(book)) {
+          const detailed = await api.detail({
+            session: active, domain: conf.domain, id: cleanId, hash: cleanHash
+          }).catch(() => null);
+          if (detailed && typeof detailed === 'object') {
+            book = {
+              ...book,
+              description: detailed.description || book.description || null,
+              publisher: book.publisher || detailed.publisher || null,
+              pages: book.pages || detailed.pages || null,
+              year: book.year || detailed.year || null,
+              authors: (Array.isArray(book.authors) && book.authors.length) ? book.authors : (detailed.authors || []),
+              extension: book.extension || detailed.extension || null
+            };
+          }
+        }
         const title2 = cleanText(book.title || job.title, 300) || `Z-Library ${cleanId}`;
         const stem = safeStem(title2, cleanId);
         let format = safeFormat(book.extension) || safeFormat((book.hash || '').split('.').pop()) || null;
@@ -630,8 +709,10 @@ function createZlibService({
               fallbackFormat: format,
               signal: job.controller.signal,
               onProgress: (payload) => {
+                job.phase = 'downloading';
                 job.received = payload.received;
                 job.total = payload.total;
+                job.percent = payload.percent;
                 emitProgress({
                   id: cleanId,
                   phase: 'downloading',
@@ -643,6 +724,7 @@ function createZlibService({
               }
             });
             format = result.format || format || 'pdf';
+            job.phase = 'verifying';
             const integrity = checkIntegrity(partPath, { format });
             if (!integrity.ok) throw new ZlibError(integrity.reason, { code: 'invalid' });
 
@@ -651,9 +733,11 @@ function createZlibService({
             await fsp.rename(partPath, finalPath);
             partPath = null;
 
-            const readable = isReadableFormat(format) && ACCEPTED_FORMATS.has(format);
+            const readable = format === 'pdf';
+            const shelvable = isReadableFormat(format) && ACCEPTED_FORMATS.has(format);
             let bookId = null;
-            if (readable) {
+            if (shelvable) {
+              job.phase = 'importing';
               bookId = store.addBook({
                 title: title2,
                 author: (book.authors && book.authors[0]) || null,
@@ -670,12 +754,20 @@ function createZlibService({
                 publisher: book.publisher || null,
                 publishedAt: book.year ? String(book.year) : null
               });
+              assignDestination(bookId, { folderId, collectionId });
               registered.set(cleanId, bookId);
               if (thumbnails && typeof thumbnails.request === 'function') {
                 Promise.resolve().then(() => thumbnails.request(bookId)).catch(() => {});
               }
+              if (typeof onImported === 'function') {
+                Promise.resolve().then(() => onImported(bookId)).catch(() => {});
+              }
             }
 
+            job.phase = 'done';
+            job.received = integrity.sizeBytes;
+            job.total = integrity.sizeBytes;
+            job.percent = 100;
             emitProgress({
               id: cleanId, phase: 'done', received: integrity.sizeBytes,
               total: integrity.sizeBytes, percent: 100, title: title2, bookId
@@ -704,8 +796,13 @@ function createZlibService({
         throw lastError || new ZlibError('The download failed.', { code: 'error' });
       } catch (err) {
         const wrapped = asZlibError(err);
-        emitProgress({ id: cleanId, phase: 'failed', received: job.received, total: job.total, percent: null, title: job.title, code: wrapped.code, message: wrapped.message });
-        notifyChange({ reason: 'download-failed', id: cleanId, code: wrapped.code });
+        const isCancelled = wrapped.code === 'cancelled';
+        const phase = isCancelled ? 'cancelled' : 'failed';
+        job.phase = phase;
+        job.code = wrapped.code;
+        job.error = wrapped.message;
+        emitProgress({ id: cleanId, phase, received: job.received, total: job.total, percent: null, title: job.title, code: wrapped.code, message: wrapped.message });
+        notifyChange({ reason: isCancelled ? 'download-cancelled' : 'download-failed', id: cleanId, code: wrapped.code });
         throw wrapped;
       } finally {
         if (partPath) await fsp.rm(partPath, { force: true }).catch(() => {});
@@ -721,6 +818,8 @@ function createZlibService({
     if (!cleanId) return { ok: false, reason: 'invalid' };
     const job = downloads.get(cleanId);
     if (!job) return { ok: false, reason: 'not-running' };
+    job.phase = 'cancelled';
+    job.code = 'cancelled';
     job.controller.abort();
     return { ok: true };
   }
@@ -729,10 +828,47 @@ function createZlibService({
     return {
       ok: true,
       active: [...downloads.entries()].map(([id, job]) => ({
-        id, received: job.received, total: job.total, title: job.title, startedAt: job.startedAt
+        id,
+        phase: job.phase,
+        received: job.received,
+        total: job.total,
+        percent: job.percent,
+        error: job.error,
+        code: job.code,
+        title: job.title,
+        startedAt: job.startedAt
       })),
       dir: libraryDir()
     };
+  }
+
+  async function getCover(url) {
+    const key = String(url || '').trim();
+    if (!key) return { ok: false, error: 'Missing cover URL.', code: 'invalid' };
+    if (coverCache.has(key)) {
+      const cached = coverCache.get(key);
+      coverCache.delete(key);
+      coverCache.set(key, cached);
+      return cached;
+    }
+    if (typeof api.fetchCover !== 'function') {
+      return { ok: false, error: 'Cover fetching is unavailable.', code: 'unsupported' };
+    }
+    const result = await api.fetchCover(key);
+    if (result && result.ok && result.dataUrl) {
+      coverCache.set(key, result);
+      if (coverCache.size > COVER_CACHE_MAX) {
+        coverCache.delete(coverCache.keys().next().value);
+      }
+    }
+    return result;
+  }
+
+  async function probeMirrors(opts = {}) {
+    if (typeof api.probeMirrors !== 'function') {
+      return { ok: false, error: 'Mirror probing is unavailable.', code: 'unsupported' };
+    }
+    return api.probeMirrors(opts);
   }
 
   // --------------------------------- status --------------------------------
@@ -811,6 +947,8 @@ function createZlibService({
     download,
     cancelDownload,
     downloadStatus,
+    getCover,
+    probeMirrors,
     discoverySearch,
     libraryDir,
     // Exposed for the harness: the same client the service uses, so a test can

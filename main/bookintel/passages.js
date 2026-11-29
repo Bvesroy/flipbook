@@ -583,6 +583,56 @@ function createPassagesService({ store, jobs, text, events = () => {}, services 
       });
     }
 
+    const getGemini = () => {
+      try {
+        if (services && typeof services.get === 'function' && services.get('gemini')) return services.get('gemini');
+        if (services && services.gemini) return services.gemini;
+        return require('./gemini');
+      } catch (_) { return null; }
+    };
+
+    if (toInsert.length > 0 && payload.useGemini !== false) {
+      try {
+        const gem = getGemini();
+        const status = gem && typeof gem.getGeminiStatus === 'function' ? await gem.getGeminiStatus() : null;
+        if (status && status.configured && status.enabled) {
+          const gemKey = C.stableId('gemini:passages-concepts', String(bookId), String(fingerprint || ''));
+          let conceptsByIndex = store.readCache ? store.readCache(gemKey) : null;
+          if (!conceptsByIndex) {
+            const sampleRows = toInsert.slice(0, 8).map((p, idx) => ({
+              idx,
+              kind: p.kind,
+              text: p.text.slice(0, 450)
+            }));
+            const gemRes = await gem.generateJSON({
+              system: 'You are FlipBook Book Intelligence. Extract 2-5 concise key concepts per passage.',
+              schemaHint: '{"items":[{"idx":0,"concepts":["concept 1","concept 2"]}]}',
+              prompt: `Book: ${(book && book.title) || `Book #${bookId}`}\nPassages:\n${JSON.stringify(sampleRows)}`,
+              temperature: 0.15,
+              maxTokens: 900
+            });
+            if (gemRes && gemRes.ok && gemRes.data && Array.isArray(gemRes.data.items)) {
+              conceptsByIndex = {};
+              for (const item of gemRes.data.items) {
+                if (item && Number.isFinite(Number(item.idx)) && Array.isArray(item.concepts)) {
+                  conceptsByIndex[Number(item.idx)] = item.concepts.map((c) => String(c).trim()).filter(Boolean).slice(0, 6);
+                }
+              }
+              if (store.touchCache) store.touchCache(gemKey, conceptsByIndex, 7 * 24 * 3600 * 1000);
+            }
+          }
+          if (conceptsByIndex && typeof conceptsByIndex === 'object') {
+            for (const [idxStr, extra] of Object.entries(conceptsByIndex)) {
+              const row = toInsert[Number(idxStr)];
+              if (row && Array.isArray(extra) && extra.length) {
+                row.concepts = [...new Set([...(row.concepts || []), ...extra])];
+              }
+            }
+          }
+        }
+      } catch (_) { /* optional Gemini concept enrichment */ }
+    }
+
     const vectors = await embedMany(toInsert.map((p) => p.text));
     let inserted = 0;
     let mirrored = 0;
@@ -1073,12 +1123,20 @@ function createPassagesService({ store, jobs, text, events = () => {}, services 
     };
   }
 
+  async function explain(passage, bookTitle = '', mode = 'clear') {
+    const gem = (services && typeof services.get === 'function' && services.get('gemini'))
+      || (services && services.gemini)
+      || require('./gemini');
+    return gem.explainPassage(passage, bookTitle, mode);
+  }
+
   return {
     name: 'passages',
     index,
     search,
     get,
     related,
+    explain,
     asUniversalHit,
     mirrorToUniversal,
     corpusStats,

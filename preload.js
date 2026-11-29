@@ -80,6 +80,13 @@ contextBridge.exposeInMainWorld('flipbook', {
       jobsRetry: (id) => invoke('bookintel:jobs:retry', id),
       settingsGet: (key) => invoke('bookintel:settings:get', key),
       settingsSet: (key, value) => invoke('bookintel:settings:set', key, value),
+      geminiStatus: () => invoke('bookintel:gemini-status'),
+      geminiProfile: (bookId, opts) => invoke('bookintel:gemini-profile', bookId, opts || {}),
+      geminiAsk: (input) => invoke('bookintel:gemini-ask', input || {}),
+      geminiExplain: (input) => invoke('bookintel:gemini-explain', input || {}),
+      geminiSynthesize: (input) => invoke('bookintel:gemini-synthesize', input || {}),
+      geminiStudyCards: (bookId, opts) => invoke('bookintel:gemini-study-cards', bookId, opts || {}),
+      geminiCompare: (input) => invoke('bookintel:gemini-compare', input || {}),
       onEvent: (handler) => {
         if (typeof handler !== 'function') return () => {};
         const listener = (_event, message) => handler(message);
@@ -554,6 +561,8 @@ contextBridge.exposeInMainWorld('flipbook', {
     download: (params) => ipcRenderer.invoke('zlib:download', params || {}),
     cancelDownload: (id) => ipcRenderer.invoke('zlib:cancel', id),
     downloadStatus: () => ipcRenderer.invoke('zlib:downloadStatus'),
+    cover: (url) => ipcRenderer.invoke('zlib:cover', url),
+    probeMirrors: (opts) => ipcRenderer.invoke('zlib:probe-mirrors', opts || {}),
     openExternal: (url) => ipcRenderer.invoke('zlib:open-external', url),
     revealLibrary: () => ipcRenderer.invoke('zlib:reveal-library'),
     // main -> renderer
@@ -566,6 +575,30 @@ contextBridge.exposeInMainWorld('flipbook', {
       const listener = (_e, payload) => handler(payload);
       ipcRenderer.on('zlib:changed', listener);
       return () => ipcRenderer.removeListener('zlib:changed', listener);
+    }
+  },
+
+  libgen: {
+    status: () => ipcRenderer.invoke('libgen:status'),
+    updateSettings: (patch) => ipcRenderer.invoke('libgen:settings', patch),
+    mirrors: () => ipcRenderer.invoke('libgen:mirrors'),
+    search: (params) => ipcRenderer.invoke('libgen:search', params || {}),
+    detail: (params) => ipcRenderer.invoke('libgen:detail', params || {}),
+    download: (params) => ipcRenderer.invoke('libgen:download', params || {}),
+    cancel: (md5) => ipcRenderer.invoke('libgen:cancel', md5),
+    downloadStatus: () => ipcRenderer.invoke('libgen:downloadStatus'),
+    openExternal: (url) => ipcRenderer.invoke('libgen:openExternal', url),
+    revealLibrary: () => ipcRenderer.invoke('libgen:revealLibrary'),
+    // main -> renderer
+    onProgress: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('libgen:progress', listener);
+      return () => ipcRenderer.removeListener('libgen:progress', listener);
+    },
+    onChanged: (handler) => {
+      const listener = (_e, payload) => handler(payload);
+      ipcRenderer.on('libgen:changed', listener);
+      return () => ipcRenderer.removeListener('libgen:changed', listener);
     }
   },
 
@@ -1142,6 +1175,11 @@ contextBridge.exposeInMainWorld('flipbook', {
   backup: {
     getSummary: () => ipcRenderer.invoke('backup:getSummary'),
     create: (options) => ipcRenderer.invoke('backup:create', options || {}),
+    createQuick: (options) => ipcRenderer.invoke('backup:createQuick', options || {}),
+    list: () => ipcRenderer.invoke('backup:list'),
+    verify: (archivePath) => ipcRenderer.invoke('backup:verify', archivePath),
+    delete: (archivePath) => ipcRenderer.invoke('backup:delete', archivePath),
+    reveal: (archivePath) => ipcRenderer.invoke('backup:reveal', archivePath),
     selectArchive: () => ipcRenderer.invoke('backup:selectArchive'),
     inspect: (archivePath) => ipcRenderer.invoke('backup:inspect', archivePath),
     restore: (archivePath, options) => ipcRenderer.invoke('backup:restore', { archivePath, options: options || {} }),

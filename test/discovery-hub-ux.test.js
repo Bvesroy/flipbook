@@ -134,7 +134,7 @@ test('sidebar active state is announced and the permanent effects stay linked', 
   has(app, /window\.DiscoveryHub\.state/, 'hub state is consulted');
   has(app, /setAttribute\(['"]aria-current['"], ['"]page['"]\)/, 'the active item is announced');
   const values = Array.from(html.matchAll(/data-discovery="([^"]+)"/g), (m) => m[1]);
-  assert.deepEqual(values, ['search', 'export', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
+  assert.deepEqual(values, ['search', 'export', 'libgen', 'zlib', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
   assert.match(html, /leon-vasari-effects\.css/, 'AGENTS.md invariant: effects stylesheet linked');
   assert.match(html, /leon-vasari-effects\.js/, 'AGENTS.md invariant: effects script linked');
 });
