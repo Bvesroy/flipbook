@@ -923,6 +923,311 @@ function buildGraph(input = {}, options = {}) {
     });
   }
 
+  // ------------------------------------------------ journals & academy ------
+  const journalNodeById = new Map();
+  const journalPageByNum = new Map();
+  for (const journal of input.journals || []) {
+    if (!journal || !journal.id) continue;
+    const journalId = `journal:${journal.id}`;
+    journalNodeById.set(String(journal.id), journalId);
+    addNode(journalId, 'journal', journal.title || 'Journal', {
+      ref: String(journal.id),
+      scope_mask: 1,
+      sublabel: labelOf(journal.notebookType || 'Journal'),
+      meta: {
+        journalId: String(journal.id),
+        notebookType: journal.notebookType || null,
+        updatedAt: journal.updatedAt || journal.updated_at || null
+      }
+    });
+    addConceptEdges(journalId, parseList(journal.tags), 'journal tag');
+
+    const pages = Array.isArray(journal.pages) ? journal.pages : [];
+    for (let idx = 0; idx < pages.length; idx += 1) {
+      const page = pages[idx];
+      if (!page) continue;
+      const pageNum = Number(page.pageNumber || page.number || page.index || idx + 1);
+      const pageKey = page.id != null ? String(page.id) : String(pageNum);
+      const pageId = `journal_page:${journal.id}:${pageKey}`;
+      journalPageByNum.set(`${journal.id}:${pageNum}`, pageId);
+      const excerpt = labelOf(page.title || page.text || '', `${journal.title || 'Journal'} · p.${pageNum}`).slice(0, 120);
+      addNode(pageId, 'journal_page', excerpt, {
+        ref: `${journal.id}:${pageNum}`,
+        scope_mask: 1,
+        sublabel: `p.${pageNum}`,
+        meta: {
+          journalId: String(journal.id),
+          pageId: page.id != null ? String(page.id) : null,
+          page: pageNum
+        }
+      });
+      addEdge({
+        from: pageId,
+        to: journalId,
+        kind: 'in-collection',
+        origin: 'metadata',
+        confidence: 1,
+        evidence: `Page ${pageNum} of journal "${labelOf(journal.title, 'Journal')}".`
+      });
+
+      const pageLinks = Array.isArray(page.links) ? page.links : (Array.isArray(page.sourceLinks) ? page.sourceLinks : []);
+      for (const link of pageLinks) {
+        if (!link) continue;
+        const targetBookId = link.bookId != null ? Number(link.bookId) : (link.targetType === 'book' ? Number(link.targetId) : null);
+        if (targetBookId != null && Number.isFinite(targetBookId) && nodes.has(`book:${targetBookId}`)) {
+          addEdge({
+            from: pageId,
+            to: `book:${targetBookId}`,
+            kind: 'user-link',
+            origin: 'user',
+            confidence: 1,
+            evidence: `Journal page ${pageNum} linked to document #${targetBookId}.`,
+            meta: { page: link.page != null ? Number(link.page) : null }
+          });
+        }
+        const targetPaper = link.canonicalKey || (link.targetType === 'paper' ? link.targetId : null);
+        if (targetPaper && nodes.has(`paper:${targetPaper}`)) {
+          addEdge({
+            from: pageId,
+            to: `paper:${targetPaper}`,
+            kind: 'user-link',
+            origin: 'user',
+            confidence: 1,
+            evidence: `Journal page ${pageNum} linked to research paper ${targetPaper}.`
+          });
+        }
+      }
+    }
+  }
+
+  const courseNodeById = new Map();
+  const courseLookup = new Map();
+  for (const course of input.academyCourses || []) {
+    if (!course || !course.id) continue;
+    const courseId = `course:${course.id}`;
+    const modules = Array.isArray(course.modules) ? course.modules : parseList(course.modules_json);
+    const prerequisites = Array.isArray(course.prerequisites) ? course.prerequisites : parseList(course.prerequisites_json);
+    const learningOutcomes = Array.isArray(course.learningOutcomes) ? course.learningOutcomes : parseList(course.learning_outcomes_json);
+
+    addNode(courseId, 'course', course.title || course.code || course.id, {
+      ref: String(course.id),
+      scope_mask: 1,
+      sublabel: [course.code, course.institution].filter(Boolean).join(' · ') || 'Academy Course',
+      meta: {
+        courseId: String(course.id),
+        code: course.code || null,
+        category: course.category || null,
+        subtopic: course.subtopic || null,
+        instructor: course.instructor || null,
+        institution: course.institution || null,
+        platform: course.platform || null,
+        difficulty: course.difficulty || null,
+        year: Number(course.year) || null,
+        lectureCount: Number(course.lecture_count) || modules.length,
+        bookmarked: Boolean(course.is_bookmarked),
+        note: course.note || '',
+        learningOutcomes,
+        prerequisites
+      }
+    });
+    courseNodeById.set(String(course.id), courseId);
+    courseLookup.set(String(course.id).toLowerCase(), courseId);
+    if (course.code) courseLookup.set(String(course.code).toLowerCase().trim(), courseId);
+    if (course.title) courseLookup.set(String(course.title).toLowerCase().trim(), courseId);
+
+    const subjectParts = [course.category, course.subtopic].filter(Boolean);
+    if (subjectParts.length) addSubjectPath(courseId, subjectParts, 'academy course');
+    if (course.instructor) addAuthorEdges(courseId, splitAuthors(course.instructor), 'academy instructor');
+    if (course.institution) {
+      const instId = `institution:${slug(course.institution)}`;
+      addNode(instId, 'institution', labelOf(course.institution), { scope_mask: 1, meta: { source: 'academy' } });
+      addEdge({
+        from: courseId,
+        to: instId,
+        kind: 'affiliated-with',
+        origin: 'metadata',
+        confidence: 1,
+        evidence: `Course offered by ${labelOf(course.institution)}.`
+      });
+    }
+
+    for (let idx = 0; idx < modules.length; idx += 1) {
+      const mod = modules[idx];
+      if (!mod) continue;
+      const lessonId = mod.id != null ? Number(mod.id) : idx + 1;
+      const lectureNodeId = `lecture:${course.id}:${lessonId}`;
+      addNode(lectureNodeId, 'lecture', mod.title || `Lecture ${lessonId}`, {
+        ref: `${course.id}:${lessonId}`,
+        scope_mask: 1,
+        sublabel: `${course.code || course.title || 'Course'} · #${lessonId}`,
+        meta: {
+          courseId: String(course.id),
+          lessonId,
+          duration: mod.duration || null,
+          topic: mod.topic || null,
+          youtubeId: mod.youtubeId || null
+        }
+      });
+      addEdge({
+        from: lectureNodeId,
+        to: courseId,
+        kind: 'in-collection',
+        origin: 'metadata',
+        confidence: 1,
+        evidence: `Lecture #${lessonId} in course "${labelOf(course.title)}".`
+      });
+      if (mod.topic) {
+        addConceptEdges(lectureNodeId, [mod.topic], 'lecture topic');
+        addConceptEdges(courseId, [mod.topic], 'course module');
+      }
+    }
+  }
+
+  // Course prerequisites (course -> course, or concept -> course)
+  for (const course of input.academyCourses || []) {
+    if (!course || !course.id) continue;
+    const courseId = courseNodeById.get(String(course.id));
+    if (!courseId) continue;
+    const prerequisites = Array.isArray(course.prerequisites) ? course.prerequisites : parseList(course.prerequisites_json);
+    for (const rawPrereq of prerequisites) {
+      const prereq = labelOf(rawPrereq);
+      if (!prereq) continue;
+      const lower = prereq.toLowerCase();
+      let matchedCourseId = courseLookup.get(lower) || null;
+      if (!matchedCourseId) {
+        for (const [key, cid] of courseLookup) {
+          if (key.length >= 4 && (lower.includes(key) || key.includes(lower))) {
+            matchedCourseId = cid;
+            break;
+          }
+        }
+      }
+      if (matchedCourseId && matchedCourseId !== courseId) {
+        addEdge({
+          from: matchedCourseId,
+          to: courseId,
+          kind: 'prerequisite',
+          origin: 'metadata',
+          confidence: 0.9,
+          evidence: `Course prerequisite: "${prereq}" is required before "${labelOf(course.title)}".`,
+          meta: { basis: 'academy-prerequisite' }
+        });
+      } else {
+        const conceptId = `concept:${slug(prereq)}`;
+        addNode(conceptId, 'concept', prereq, { meta: { source: 'academy-prerequisite' } });
+        addEdge({
+          from: conceptId,
+          to: courseId,
+          kind: 'prerequisite',
+          origin: 'metadata',
+          confidence: 0.85,
+          evidence: `Prerequisite concept "${prereq}" for "${labelOf(course.title)}".`,
+          meta: { basis: 'academy-prerequisite-concept' }
+        });
+      }
+    }
+  }
+
+  // Explicit Academy cross-app links (academy_course_links)
+  for (const link of input.academyCourseLinks || []) {
+    if (!link || !link.course_id || !link.target_type || !link.target_id) continue;
+    const courseNodeId = `course:${link.course_id}`;
+    const lectureNodeId = link.lesson_id != null ? `lecture:${link.course_id}:${link.lesson_id}` : null;
+    const sourceId = (lectureNodeId && nodes.has(lectureNodeId)) ? lectureNodeId : courseNodeId;
+    if (!nodes.has(sourceId)) continue;
+
+    const targetType = String(link.target_type);
+    const targetRaw = String(link.target_id);
+    const evidenceText = labelOf(link.label || link.quote || `Linked ${targetType} (${link.relation || 'related'}) from Academy.`);
+
+    if (targetType === 'book') {
+      const targetId = `book:${targetRaw}`;
+      if (nodes.has(targetId)) {
+        addEdge({
+          from: sourceId,
+          to: targetId,
+          kind: 'user-link',
+          origin: 'integration',
+          confidence: 1,
+          evidence: evidenceText,
+          meta: { page: link.page != null ? Number(link.page) : null, highlightId: link.highlight_id || null, relation: link.relation || 'related' }
+        });
+      }
+      if (link.highlight_id && nodes.has(`highlight:${link.highlight_id}`)) {
+        addEdge({
+          from: sourceId,
+          to: `highlight:${link.highlight_id}`,
+          kind: 'annotates',
+          origin: 'integration',
+          confidence: 1,
+          evidence: evidenceText
+        });
+      }
+    } else if (targetType === 'journal') {
+      const pageTarget = link.page != null
+        ? (journalPageByNum.get(`${targetRaw}:${link.page}`) || `journal_page:${targetRaw}:${link.page}`)
+        : null;
+      let targetId = (pageTarget && nodes.has(pageTarget)) ? pageTarget : `journal:${targetRaw}`;
+      if (!nodes.has(targetId)) {
+        addNode(`journal:${targetRaw}`, 'journal', labelOf(link.label, `Journal ${targetRaw}`), {
+          ref: targetRaw,
+          scope_mask: 1,
+          meta: { journalId: targetRaw }
+        });
+        targetId = `journal:${targetRaw}`;
+      }
+      addEdge({
+        from: sourceId,
+        to: targetId,
+        kind: 'user-link',
+        origin: 'integration',
+        confidence: 1,
+        evidence: evidenceText,
+        meta: { page: link.page != null ? Number(link.page) : null, relation: link.relation || 'related' }
+      });
+    } else if (targetType === 'paper') {
+      const targetId = `paper:${targetRaw}`;
+      if (nodes.has(targetId)) {
+        addEdge({
+          from: sourceId,
+          to: targetId,
+          kind: 'related-research',
+          origin: 'integration',
+          confidence: 1,
+          evidence: evidenceText
+        });
+      }
+    } else if (targetType === 'concept') {
+      const conceptSlug = slug(targetRaw);
+      if (conceptSlug) {
+        const targetId = `concept:${conceptSlug}`;
+        addNode(targetId, 'concept', labelOf(link.label || targetRaw), { meta: { source: 'academy-link' } });
+        addEdge({
+          from: sourceId,
+          to: targetId,
+          kind: 'shared-concept',
+          origin: 'integration',
+          confidence: 1,
+          evidence: evidenceText
+        });
+      }
+    } else if (targetType === 'annotation') {
+      const targetId = nodes.has(`highlight:${targetRaw}`)
+        ? `highlight:${targetRaw}`
+        : (nodes.has(`note:${targetRaw}`) ? `note:${targetRaw}` : null);
+      if (targetId) {
+        addEdge({
+          from: sourceId,
+          to: targetId,
+          kind: 'annotates',
+          origin: 'integration',
+          confidence: 1,
+          evidence: evidenceText
+        });
+      }
+    }
+  }
+
   // --------------------------------------------------- degree / importance --
   for (const edge of edges.values()) {
     const from = nodes.get(edge.from);
@@ -954,7 +1259,7 @@ function buildGraph(input = {}, options = {}) {
   // hub made entirely of cloud documents stays out of the offline graph.
   const scopeById = new Map();
   for (const node of nodes.values()) {
-    scopeById.set(node.id, node.kind === 'book' || node.kind === 'note' || node.kind === 'highlight' || node.kind === 'collection' || node.kind === 'institution'
+    scopeById.set(node.id, node.kind === 'book' || node.kind === 'note' || node.kind === 'highlight' || node.kind === 'collection' || node.kind === 'institution' || node.kind === 'course' || node.kind === 'lecture' || node.kind === 'journal' || node.kind === 'journal_page'
       ? node.scope_mask
       : node.kind === 'paper'
         ? 1

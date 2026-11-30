@@ -12,6 +12,204 @@
    ========================================================================== */
 (() => {
   const SOUNDLESS = { onFlip: null, onPageRendered: null, onState: null, onError: null };
+  let activeAcademyPane = null;
+
+  function academyApi() {
+    return (typeof window !== 'undefined' && window.flipbook && window.flipbook.academy) || null;
+  }
+
+  function toast(msg) {
+    if (typeof window !== 'undefined' && window.FB && typeof window.FB.toast === 'function') {
+      window.FB.toast(msg);
+    }
+  }
+
+  function navigateToAcademyCourse(courseId, lessonId = null) {
+    if (!courseId || typeof window === 'undefined') return;
+    if (window.Store && typeof window.Store.navigate === 'function') {
+      window.Store.navigate('academy', { courseId, lessonId });
+    }
+    if (window.AcademyView && typeof window.AcademyView.openCourse === 'function') {
+      setTimeout(() => {
+        try {
+          void window.AcademyView.openCourse(courseId, lessonId);
+        } catch (_) {}
+      }, 60);
+    }
+  }
+
+  async function fetchAcademyCourses() {
+    const api = academyApi();
+    if (!api) return [];
+    try {
+      if (typeof api.listCourses === 'function') {
+        const res = await api.listCourses({});
+        return Array.isArray(res) ? res : (Array.isArray(res?.courses) ? res.courses : []);
+      }
+      if (typeof api.getSnapshot === 'function') {
+        const snap = await api.getSnapshot();
+        return Array.isArray(snap?.courses) ? snap.courses : [];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function showAcademyPickerModal({ mode, bookTitle, page, quote }) {
+    return new Promise((resolve) => {
+      if (typeof document === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const overlay = document.createElement('div');
+      overlay.className = 'pane__academy-modal-backdrop';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('aria-label', mode === 'note' ? 'Save to Academy Course Note' : 'Link Page to Academy Lesson');
+      overlay.style.cssText = [
+        'position:fixed', 'inset:0', 'z-index:9999',
+        'background:rgba(15,23,42,0.42)', 'backdrop-filter:blur(3px)',
+        'display:flex', 'align-items:center', 'justify-content:center', 'padding:16px'
+      ].join(';');
+
+      const stop = (e) => e.stopPropagation();
+      overlay.addEventListener('mousedown', stop);
+      overlay.addEventListener('pointerdown', stop);
+
+      const card = document.createElement('div');
+      card.style.cssText = [
+        'width:min(440px,100%)', 'background:var(--bg-elevated,#ffffff)',
+        'color:var(--text-primary,#1d2430)', 'border:1px solid var(--border-subtle,rgba(0,0,0,0.12))',
+        'border-radius:12px', 'box-shadow:0 18px 42px rgba(0,0,0,0.22)',
+        'padding:16px', 'display:flex', 'flex-direction:column', 'gap:10px',
+        'font-family:var(--font-sans,system-ui,sans-serif)', 'font-size:13px'
+      ].join(';');
+
+      const heading = document.createElement('div');
+      heading.style.cssText = 'font-weight:600;font-size:14px;display:flex;justify-content:space-between;align-items:center;';
+      heading.textContent = mode === 'note' ? 'Save to Academy Course Note' : 'Link Page to Academy Lesson';
+      const sub = document.createElement('span');
+      sub.style.cssText = 'font-weight:500;font-size:11px;opacity:0.7;';
+      sub.textContent = `${bookTitle || 'Document'} · p.${page}`;
+      heading.appendChild(sub);
+      card.appendChild(heading);
+
+      const filterInput = document.createElement('input');
+      filterInput.type = 'search';
+      filterInput.placeholder = 'Filter courses by code or title…';
+      filterInput.style.cssText = 'width:100%;padding:7px 10px;border-radius:7px;border:1px solid var(--border-subtle,rgba(0,0,0,0.16));background:var(--bg-surface,#f8fafc);color:inherit;font:inherit;box-sizing:border-box;';
+      card.appendChild(filterInput);
+
+      const courseSelect = document.createElement('select');
+      courseSelect.style.cssText = 'width:100%;padding:7px 10px;border-radius:7px;border:1px solid var(--border-subtle,rgba(0,0,0,0.16));background:var(--bg-surface,#f8fafc);color:inherit;font:inherit;';
+      card.appendChild(courseSelect);
+
+      const lessonSelect = document.createElement('select');
+      lessonSelect.style.cssText = 'width:100%;padding:7px 10px;border-radius:7px;border:1px solid var(--border-subtle,rgba(0,0,0,0.16));background:var(--bg-surface,#f8fafc);color:inherit;font:inherit;';
+      card.appendChild(lessonSelect);
+
+      const noteArea = document.createElement('textarea');
+      noteArea.rows = mode === 'note' ? 4 : 2;
+      noteArea.placeholder = mode === 'note' ? 'Course note text…' : 'Optional note or label for this link…';
+      noteArea.value = quote ? `> ${quote}` : '';
+      noteArea.style.cssText = 'width:100%;padding:8px 10px;border-radius:7px;border:1px solid var(--border-subtle,rgba(0,0,0,0.16));background:var(--bg-surface,#f8fafc);color:inherit;font:inherit;resize:vertical;box-sizing:border-box;';
+      card.appendChild(noteArea);
+
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:4px;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.style.cssText = 'padding:6px 12px;border-radius:7px;border:1px solid var(--border-subtle,rgba(0,0,0,0.15));background:transparent;color:inherit;cursor:pointer;font:inherit;';
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.textContent = mode === 'note' ? 'Save Note' : 'Link Page';
+      confirmBtn.style.cssText = 'padding:6px 14px;border-radius:7px;border:none;background:var(--accent,#2563eb);color:#fff;cursor:pointer;font:inherit;font-weight:500;';
+      actions.append(cancelBtn, confirmBtn);
+      card.appendChild(actions);
+
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+
+      let allCourses = [];
+      const populateLessons = (course) => {
+        lessonSelect.innerHTML = '';
+        const whole = document.createElement('option');
+        whole.value = '';
+        whole.textContent = '(Whole Course)';
+        lessonSelect.appendChild(whole);
+        const mods = Array.isArray(course?.modules) ? course.modules : [];
+        for (const m of mods) {
+          const opt = document.createElement('option');
+          opt.value = String(m.id);
+          opt.textContent = `Lesson ${m.id}: ${m.title || ''}`;
+          lessonSelect.appendChild(opt);
+        }
+      };
+
+      const populateCourses = (query = '') => {
+        const q = query.trim().toLowerCase();
+        const filtered = q
+          ? allCourses.filter((c) => `${c.code || ''} ${c.title || ''} ${c.category || ''}`.toLowerCase().includes(q))
+          : allCourses;
+        courseSelect.innerHTML = '';
+        if (filtered.length === 0) {
+          const empty = document.createElement('option');
+          empty.value = '';
+          empty.textContent = allCourses.length ? 'No matching courses' : 'Loading courses…';
+          courseSelect.appendChild(empty);
+          populateLessons(null);
+          confirmBtn.disabled = true;
+          return;
+        }
+        confirmBtn.disabled = false;
+        for (const c of filtered) {
+          const opt = document.createElement('option');
+          opt.value = c.id;
+          opt.textContent = c.code ? `${c.code} — ${c.title}` : c.title;
+          courseSelect.appendChild(opt);
+        }
+        populateLessons(filtered[0]);
+      };
+
+      courseSelect.addEventListener('change', () => {
+        const selected = allCourses.find((c) => c.id === courseSelect.value) || null;
+        populateLessons(selected);
+      });
+      filterInput.addEventListener('input', () => populateCourses(filterInput.value));
+
+      const close = (result) => {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        resolve(result);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          close(null);
+        }
+      };
+      document.addEventListener('keydown', onKey, true);
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) close(null);
+      });
+      cancelBtn.addEventListener('click', () => close(null));
+      confirmBtn.addEventListener('click', () => {
+        const courseId = courseSelect.value;
+        if (!courseId) return;
+        const lessonId = lessonSelect.value ? Number(lessonSelect.value) : null;
+        const course = allCourses.find((c) => c.id === courseId) || null;
+        close({ courseId, lessonId, course, noteText: noteArea.value.trim() });
+      });
+
+      populateCourses('');
+      fetchAcademyCourses().then((courses) => {
+        allCourses = courses;
+        populateCourses(filterInput.value);
+        filterInput.focus();
+      });
+    });
+  }
 
   class DocumentPane {
     constructor(host, hooks = {}) {
@@ -69,6 +267,16 @@
       this.el.dataset.pane = 'primary';
       this.host.appendChild(this.el);
 
+      this.academyBar = document.createElement('div');
+      this.academyBar.className = 'pane__academy-bar';
+      this.academyBar.hidden = true;
+      this.academyBar.style.cssText = [
+        'position:absolute', 'top:8px', 'left:12px', 'right:12px', 'z-index:25',
+        'display:flex', 'flex-wrap:wrap', 'align-items:center', 'gap:6px',
+        'pointer-events:none'
+      ].join(';');
+      this.host.appendChild(this.academyBar);
+
       this.bar = document.createElement('div');
       this.bar.className = 'pane__selbar';
       this.bar.hidden = true;
@@ -93,6 +301,15 @@
         }
         this.highlights.clickAt(e);
       }, true);
+
+      // Keep activeAcademyPane synced with whichever pane the user interacts with
+      // in Split View (capture phase so textLayer stopPropagation cannot hide it).
+      const activateAcademyPane = () => {
+        if (this.pdf) activeAcademyPane = this;
+      };
+      this.host.addEventListener('pointerdown', activateAcademyPane, true);
+      this.host.addEventListener('focus', activateAcademyPane, true);
+      this.host.addEventListener('contextmenu', activateAcademyPane, true);
     }
 
     get isOpen() {
@@ -309,6 +526,10 @@
       this.scheduleNearbyPages(initialZeroIdx);
       this.refreshTextLayers();
       if (this.viewMode === 'scroll' || this.viewMode === 'grid') this.setViewMode(this.viewMode, { silent: true });
+      activeAcademyPane = this;
+      if (!this.journal && this.book && this.book.id != null) {
+        void this.refreshAcademyLinks();
+      }
       return this;
     }
 
@@ -585,6 +806,16 @@
         },
         extraActions: [
           {
+            label: 'Save to Academy Course Note',
+            title: 'Save selected passage to an Academy course note',
+            run: (sel) => this.saveSelectionToAcademyNote(sel)
+          },
+          {
+            label: 'Link Page to Academy Lesson',
+            title: 'Link this page or selection to an Academy course or lesson',
+            run: (sel) => this.linkPageToAcademyLesson(sel)
+          },
+          {
             label: 'Export PDF',
             title: 'Save a copy of this book with its highlights drawn into the pages',
             run: () => this.exportHighlightedPdf()
@@ -592,6 +823,149 @@
         ]
       });
       return this.highlights;
+    }
+
+    async refreshAcademyLinks() {
+      if (!this.academyBar) return;
+      this.academyBar.innerHTML = '';
+      this.academyBar.hidden = true;
+      if (this.journal || !this.book || this.book.id == null) return;
+      const api = academyApi();
+      if (!api || typeof api.linksForTarget !== 'function') return;
+      try {
+        const links = await api.linksForTarget('book', String(this.book.id));
+        if (!Array.isArray(links) || links.length === 0) return;
+
+        const seen = new Set();
+        const label = document.createElement('span');
+        label.className = 'pane__academy-label';
+        label.textContent = 'Academy:';
+        label.style.cssText = 'font-size:11px;font-weight:600;opacity:0.75;background:var(--bg-elevated,rgba(255,255,255,0.88));padding:2px 7px;border-radius:999px;border:1px solid var(--border-subtle,rgba(0,0,0,0.1));';
+        this.academyBar.appendChild(label);
+
+        for (const link of links) {
+          const key = `${link.courseId}:${link.lessonId || ''}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'pane__academy-chip';
+          const courseLabel = (link.course && (link.course.code || link.course.title)) || link.courseId;
+          chip.textContent = link.lessonId != null ? `${courseLabel} · L${link.lessonId}` : courseLabel;
+          chip.title = (link.course && link.course.title) || link.label || 'Open in Academy';
+          chip.style.cssText = [
+            'pointer-events:auto', 'cursor:pointer', 'font-size:11px', 'font-weight:500',
+            'padding:2px 9px', 'border-radius:999px',
+            'border:1px solid var(--border-subtle,rgba(37,99,235,0.28))',
+            'background:var(--bg-elevated,rgba(255,255,255,0.92))',
+            'color:var(--accent,#2563eb)', 'backdrop-filter:blur(4px)',
+            'box-shadow:0 1px 3px rgba(0,0,0,0.08)'
+          ].join(';');
+          chip.addEventListener('pointerdown', (e) => e.stopPropagation());
+          chip.addEventListener('mousedown', (e) => e.stopPropagation());
+          chip.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            navigateToAcademyCourse(link.courseId, link.lessonId || null);
+          });
+          this.academyBar.appendChild(chip);
+        }
+        this.academyBar.hidden = false;
+      } catch (_) {}
+    }
+
+    async saveSelectionToAcademyNote(selOrCtx = {}) {
+      const api = academyApi();
+      if (!api || typeof api.saveNote !== 'function') {
+        toast('Academy is not available');
+        return null;
+      }
+      const page = selOrCtx.page || selOrCtx.pageNumber || this.page || 1;
+      const quote = String(selOrCtx.text || this.selection?.text || '').trim();
+      const bookTitle = (this.book && this.book.title) || 'Document';
+      const picked = await showAcademyPickerModal({ mode: 'note', bookTitle, page, quote });
+      if (!picked) return null;
+
+      try {
+        let existingNote = '';
+        if (typeof api.getCourse === 'function') {
+          const full = await api.getCourse(picked.courseId);
+          existingNote = (full && full.note) || '';
+        } else if (picked.course && picked.course.note) {
+          existingNote = picked.course.note;
+        }
+        const header = `[${bookTitle} — p.${page}]${picked.lessonId != null ? ` (Lesson ${picked.lessonId})` : ''}`;
+        const body = picked.noteText || (quote ? `> ${quote}` : '');
+        const entry = body ? `${header}\n${body}` : header;
+        const nextNote = existingNote.trim() ? `${existingNote.trim()}\n\n${entry}` : entry;
+        await api.saveNote(picked.courseId, nextNote);
+
+        if (this.book && this.book.id != null && typeof api.createLink === 'function') {
+          await api.createLink({
+            courseId: picked.courseId,
+            lessonId: picked.lessonId,
+            targetType: 'book',
+            targetId: String(this.book.id),
+            page,
+            quote: quote || null,
+            relation: 'note',
+            label: `${bookTitle} p.${page}`
+          });
+          void this.refreshAcademyLinks();
+        }
+        toast('Saved to Academy Course Note');
+        return { ok: true, courseId: picked.courseId };
+      } catch (err) {
+        toast(err?.message || 'Failed to save Academy note');
+        return { ok: false };
+      }
+    }
+
+    async linkPageToAcademyLesson(selOrCtx = {}) {
+      const api = academyApi();
+      if (!api || typeof api.createLink !== 'function') {
+        toast('Academy is not available');
+        return null;
+      }
+      if (!this.book || this.book.id == null) {
+        toast('No document open to link');
+        return null;
+      }
+      const page = selOrCtx.page || selOrCtx.pageNumber || this.page || 1;
+      const quote = String(selOrCtx.text || this.selection?.text || '').trim();
+      const bookTitle = this.book.title || 'Document';
+      const picked = await showAcademyPickerModal({ mode: 'link', bookTitle, page, quote });
+      if (!picked) return null;
+
+      try {
+        const created = await api.createLink({
+          courseId: picked.courseId,
+          lessonId: picked.lessonId,
+          targetType: 'book',
+          targetId: String(this.book.id),
+          page,
+          quote: quote || null,
+          relation: 'reading',
+          label: picked.noteText || `${bookTitle} p.${page}`
+        });
+        if (picked.noteText && typeof api.saveNote === 'function') {
+          let existingNote = '';
+          if (typeof api.getCourse === 'function') {
+            const full = await api.getCourse(picked.courseId);
+            existingNote = (full && full.note) || '';
+          }
+          const entry = `[${bookTitle} — p.${page}]\n${picked.noteText}`;
+          const nextNote = existingNote.trim() ? `${existingNote.trim()}\n\n${entry}` : entry;
+          await api.saveNote(picked.courseId, nextNote);
+        }
+        void this.refreshAcademyLinks();
+        toast('Linked page to Academy');
+        return created;
+      } catch (err) {
+        toast(err?.message || 'Failed to link page to Academy');
+        return null;
+      }
     }
 
     /** Export this book plus its highlights to a new PDF. The original is never
@@ -919,6 +1293,11 @@
       this.entries = [];
       this.textBuilds = [];
       this.selection = null;
+      if (this.academyBar) {
+        this.academyBar.innerHTML = '';
+        this.academyBar.hidden = true;
+      }
+      if (activeAcademyPane === this) activeAcademyPane = null;
       if (this.highlights) void this.highlights.load(null);
       this.el.style.width = '';
       this.el.style.height = '';
@@ -930,4 +1309,8 @@
   }
 
   window.DocumentPane = DocumentPane;
+  window.FlipbookAcademyReaderBridge = {
+    saveToAcademyNote: (ctx) => activeAcademyPane && activeAcademyPane.saveSelectionToAcademyNote(ctx),
+    linkPageToAcademyLesson: (ctx) => activeAcademyPane && activeAcademyPane.linkPageToAcademyLesson(ctx)
+  };
 })();

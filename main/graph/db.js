@@ -13,6 +13,8 @@
    ========================================================================== */
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { EDGE_KINDS, PROJECTION_VERSION } = require('./constants');
 const { ensureGraphSchema } = require('./schema');
@@ -128,6 +130,37 @@ function createGraphStore({ db }) {
       meta = excluded.meta,
       updated_at = datetime('now')
   `);
+
+  function tableExists(name) {
+    try {
+      const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(String(name));
+      return Boolean(row);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function loadJournalsFromDisk(journalsDir) {
+    if (!journalsDir) return [];
+    try {
+      if (!fs.existsSync(journalsDir)) return [];
+      const entries = fs.readdirSync(journalsDir, { withFileTypes: true });
+      const out = [];
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        try {
+          const raw = fs.readFileSync(path.join(journalsDir, entry.name), 'utf8');
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.id) out.push(parsed);
+        } catch (_) {
+          /* skip malformed journal json */
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
 
   function bookScopeMask(row) {
     const remote = row && (row.origin === 'remote' || row.source === 'remote');
@@ -256,6 +289,26 @@ function createGraphStore({ db }) {
       }
     }
 
+    const academyCourses = tableExists('academy_courses')
+      ? db.prepare('SELECT * FROM academy_courses ORDER BY repo_order ASC, title ASC').all().map((row) => ({
+          ...row,
+          prerequisites: safeJson(row.prerequisites_json, []),
+          learningOutcomes: safeJson(row.learning_outcomes_json, []),
+          modules: safeJson(row.modules_json, [])
+        }))
+      : [];
+
+    const academyCourseLinks = tableExists('academy_course_links')
+      ? db.prepare('SELECT * FROM academy_course_links ORDER BY id ASC').all()
+      : [];
+
+    const academyLessonProgress = tableExists('academy_lesson_progress')
+      ? db.prepare('SELECT course_id, lesson_id, completed, completed_at FROM academy_lesson_progress').all()
+      : [];
+
+    const journalsDir = options.journalsDir || (db.name && db.name !== ':memory:' ? path.join(path.dirname(db.name), 'journals') : null);
+    const journals = loadJournalsFromDisk(journalsDir);
+
     return {
       books,
       bookScope: new Map(books.map((row) => [row.id, bookScopeMask(row)])),
@@ -271,6 +324,10 @@ function createGraphStore({ db }) {
       researchEdges,
       queueKeys: new Set(selectQueueKeys.all().map((row) => row.canonical_key)),
       embeddings,
+      academyCourses,
+      academyCourseLinks,
+      academyLessonProgress,
+      journals,
       paperLimit
     };
   }
@@ -290,9 +347,21 @@ function createGraphStore({ db }) {
         (SELECT COUNT(*) FROM research_edges) AS research_edges,
         (SELECT COUNT(*) FROM publication_meta) AS publication
     `).get();
+    const academyCoursesCount = tableExists('academy_courses')
+      ? db.prepare("SELECT COUNT(*) AS n, IFNULL(MAX(updated_at), '') AS updated_at FROM academy_courses").get()
+      : { n: 0, updated_at: '' };
+    const academyLinksCount = tableExists('academy_course_links')
+      ? db.prepare('SELECT COUNT(*) AS n FROM academy_course_links').get()
+      : { n: 0 };
     // The rules are part of the fingerprint: a projection change must not keep
     // serving edges drawn under the previous ones.
-    return digest({ ...row, projection: PROJECTION_VERSION });
+    return digest({
+      ...row,
+      academyCourses: academyCoursesCount.n,
+      academyCoursesAt: academyCoursesCount.updated_at,
+      academyLinks: academyLinksCount.n,
+      projection: PROJECTION_VERSION
+    });
   }
 
   function readState(key) {

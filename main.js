@@ -29,6 +29,8 @@ let mainWindow = null;
 let journalWindow = null;
 let journalWindowReady = false;
 let pendingCreateJournal = false;
+let corsoeWindow = null;
+let corsoeWindowReady = false;
 
 function focusWindow(win) {
   if (!win || win.isDestroyed()) return;
@@ -265,6 +267,69 @@ function openJournalWindow({ create = false } = {}) {
   return win;
 }
 
+function openCorsoeWindow({ courseId = null, lessonId = null } = {}) {
+  if (corsoeWindow && !corsoeWindow.isDestroyed()) {
+    if (corsoeWindowReady) {
+      focusWindow(corsoeWindow);
+      if (courseId) {
+        corsoeWindow.webContents.send('corsoe:open-course', { courseId, lessonId });
+      }
+    }
+    return corsoeWindow;
+  }
+
+  corsoeWindowReady = false;
+  const win = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 900,
+    minHeight: 600,
+    title: 'Corsoe — Athenaeum Course Library',
+    icon: path.join(__dirname, 'renderer', 'logo.png'),
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: isMac ? '#00000000' : '#1c1c1e',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: true
+    }
+  });
+  corsoeWindow = win;
+  trackWindowVisibility(win);
+
+  win.once('ready-to-show', () => {
+    if (corsoeWindow !== win || win.isDestroyed()) return;
+    corsoeWindowReady = true;
+    focusWindow(win);
+  });
+  win.on('closed', () => {
+    if (corsoeWindow === win) {
+      corsoeWindow = null;
+      corsoeWindowReady = false;
+    }
+  });
+
+  const query = { window: 'corsoe' };
+  if (courseId) query.courseId = String(courseId);
+  if (lessonId != null) query.lessonId = String(lessonId);
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query });
+
+  const pushFullScreen = () => {
+    if (!win.isDestroyed()) win.webContents.send('window:fullscreen', win.isFullScreen());
+  };
+  win.on('enter-full-screen', pushFullScreen);
+  win.on('leave-full-screen', pushFullScreen);
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  return win;
+}
+
 // The open tabs, as the renderer last reported them. The Window menu is built
 // from this, the way a document-based Mac app lists its open windows.
 let syncedTabs = [];
@@ -319,6 +384,7 @@ function buildMenu() {
         { label: 'New Collection…', accelerator: 'CmdOrCtrl+N', click: () => send('menu:newCollection') },
         { label: 'Open Journal Window', click: () => openJournalWindow() },
         { label: 'New Journal…', click: () => openJournalWindow({ create: true }) },
+        { label: 'Open Corsoe Window', click: () => openCorsoeWindow() },
         { type: 'separator' },
         { label: 'Export Annotated PDF…', accelerator: 'CmdOrCtrl+Shift+A', click: () => send('menu:exportAnnotatedPdf') },
         { label: 'Export / Backup Library…', accelerator: 'CmdOrCtrl+Shift+E', click: () => send('menu:exportBackup') },
@@ -400,6 +466,7 @@ function buildMenu() {
       submenu: [
         { label: 'Flipbook Library', accelerator: 'CmdOrCtrl+Shift+L', click: () => openMainWindow() },
         { label: 'Journal', accelerator: 'CmdOrCtrl+Shift+J', click: () => openJournalWindow() },
+        { label: 'Corsoe', accelerator: 'CmdOrCtrl+Shift+C', click: () => openCorsoeWindow() },
         { type: 'separator' },
         { role: 'minimize' },
         { role: 'zoom' },
@@ -492,7 +559,8 @@ app.whenReady().then(() => {
   // Command-1…9 and the window list describe the real tabs.
   ipcMain.on('tabs:sync', (event, list) => {
     try {
-      if (new URL(event.sender.getURL()).searchParams.get('window') === 'journal') return;
+      const winParam = new URL(event.sender.getURL()).searchParams.get('window');
+      if (winParam === 'journal' || winParam === 'corsoe') return;
     } catch (_) {}
     syncedTabs = Array.isArray(list) ? list : [];
     buildMenu();
@@ -500,6 +568,12 @@ app.whenReady().then(() => {
 
   ipcMain.on('journal:open-window', (_event, options) => {
     openJournalWindow({ create: Boolean(options && options.create) });
+  });
+  ipcMain.on('corsoe:open-window', (_event, options) => {
+    openCorsoeWindow({
+      courseId: options && options.courseId ? String(options.courseId) : null,
+      lessonId: options && options.lessonId != null ? Number(options.lessonId) : null
+    });
   });
   ipcMain.on('window:open-main', () => openMainWindow());
 

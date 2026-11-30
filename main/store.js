@@ -2981,6 +2981,47 @@ function createStore(dbPath) {
       return db.prepare('UPDATE books SET folder_id = ? WHERE id = ?').run(folderId, bookId).changes > 0;
     },
 
+    ensureWatchedCollection({ name, path: folderPath, bookmark = null } = {}) {
+      if (!folderPath || !String(folderPath).trim()) {
+        throw new Error('ensureWatchedCollection requires a path');
+      }
+      const existing = db.prepare("SELECT * FROM folders WHERE kind = 'collection' AND path = ?").get(folderPath);
+      if (existing) {
+        if (bookmark != null && bookmark !== existing.bookmark) {
+          db.prepare('UPDATE folders SET bookmark = ? WHERE id = ?').run(bookmark, existing.id);
+          return this.getFolder(existing.id);
+        }
+        return existing;
+      }
+      const cleanName = String(name || '').trim() || path.basename(folderPath) || 'Collection';
+      const info = db.prepare(`
+        INSERT INTO folders (name, parent_id, kind, path, bookmark, added_at)
+        VALUES (@name, NULL, 'collection', @path, @bookmark, @addedAt)
+      `).run({
+        name: cleanName,
+        path: folderPath,
+        bookmark: bookmark ?? null,
+        addedAt: new Date().toISOString()
+      });
+      return this.getFolder(Number(info.lastInsertRowid));
+    },
+
+    listWatchedCollections() {
+      return db.prepare("SELECT * FROM folders WHERE kind = 'collection' AND path IS NOT NULL AND path != '' ORDER BY name COLLATE NOCASE ASC").all();
+    },
+
+    addBookToFolder(bookId, folderId) {
+      if (bookId == null || folderId == null) return false;
+      return db.prepare('UPDATE books SET folder_id = ? WHERE id = ? AND folder_id IS NULL').run(folderId, bookId).changes > 0;
+    },
+
+    linkCollectionToFolder(folderId, { path: folderPath, bookmark = null } = {}) {
+      if (folderId == null) return null;
+      db.prepare("UPDATE folders SET path = ?, bookmark = ? WHERE id = ? AND kind = 'collection'")
+        .run(folderPath || null, bookmark ?? null, folderId);
+      return this.getFolder(folderId);
+    },
+
     // ---------- home / browsing ----------
     listInProgress(limit = 12) {
       return selectInProgress.all(limit);

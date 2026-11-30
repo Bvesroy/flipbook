@@ -12,6 +12,451 @@
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const AI_TIMEOUT_MS = 15000;
 
+function safeJsonParse(raw, fallback) {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function tableExists(db, tableName) {
+  if (!db || typeof db.prepare !== 'function') return false;
+  try {
+    const row = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(tableName);
+    return Boolean(row);
+  } catch (_) {
+    return false;
+  }
+}
+
+function resolveStoreDb(store) {
+  if (!store) return null;
+  if (typeof store.getDb === 'function') return store.getDb();
+  if (store._db && typeof store._db.prepare === 'function') return store._db;
+  return null;
+}
+
+function buildEmptyAcademyHub() {
+  return {
+    available: false,
+    continueWatching: [],
+    currentLearningPaths: [],
+    recentlyOpenedCourses: [],
+    weeklyProgress: {
+      completedThisWeek: 0,
+      weeklyGoal: 5,
+      streakWeeks: 0
+    },
+    recommendedCourses: [],
+    pendingLessons: [],
+    recentStudyNotes: [],
+    connectedResearch: []
+  };
+}
+
+function getMondayWeekKey(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  d.setHours(0, 0, 0, 0);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dayNum = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dayNum}`;
+}
+
+function buildAcademyHubPayload(store, local, options = {}) {
+  const db = resolveStoreDb(store);
+  if (!tableExists(db, 'academy_courses')) {
+    return buildEmptyAcademyHub();
+  }
+
+  try {
+    const courseRows = db.prepare(`
+      SELECT id, code, title, description, category, subtopic, instructor, institution,
+             platform, difficulty, duration_hours, lecture_count, thumbnail_pattern,
+             prerequisites_json, learning_outcomes_json, modules_json, rating,
+             is_bookmarked, last_viewed_at, note, note_updated_at, updated_at
+      FROM academy_courses
+    `).all();
+
+    const courseById = new Map();
+    const parsedCourses = [];
+    for (const row of courseRows) {
+      const modules = safeJsonParse(row.modules_json, []);
+      const course = {
+        id: row.id,
+        code: row.code,
+        title: row.title,
+        description: row.description || '',
+        category: row.category || 'cs',
+        subtopic: row.subtopic || '',
+        instructor: row.instructor || '',
+        institution: row.institution || '',
+        platform: row.platform || 'YouTube',
+        difficulty: row.difficulty || 'Introductory',
+        durationHours: Number(row.duration_hours || 0),
+        lectureCount: Number(row.lecture_count || modules.length || 0),
+        thumbnailPattern: row.thumbnail_pattern || 'algorithms-graph',
+        prerequisites: safeJsonParse(row.prerequisites_json, []),
+        learningOutcomes: safeJsonParse(row.learning_outcomes_json, []),
+        modules,
+        rating: Number(row.rating || 4.8),
+        isBookmarked: Boolean(row.is_bookmarked),
+        lastViewedAt: row.last_viewed_at || null,
+        note: row.note || '',
+        noteUpdatedAt: row.note_updated_at || row.updated_at || null
+      };
+      courseById.set(course.id, course);
+      parsedCourses.push(course);
+    }
+
+    const completedMap = new Map();
+    const progressRows = tableExists(db, 'academy_lesson_progress')
+      ? db.prepare(`
+          SELECT course_id, lesson_id, completed, completed_at,
+                 video_position_sec, video_duration_sec, last_watched_at, updated_at
+          FROM academy_lesson_progress
+        `).all()
+      : [];
+
+    const countsByWeek = new Map();
+    for (const p of progressRows) {
+      if (p.completed) {
+        if (!completedMap.has(p.course_id)) completedMap.set(p.course_id, new Set());
+        completedMap.get(p.course_id).add(Number(p.lesson_id));
+        const ts = parseTimestampMs(p.completed_at);
+        if (ts != null) {
+          const wk = getMondayWeekKey(new Date(ts));
+          countsByWeek.set(wk, (countsByWeek.get(wk) || 0) + 1);
+        }
+      }
+    }
+
+    // 1. weeklyProgress
+    let weeklyGoal = 5;
+    if (tableExists(db, 'academy_meta')) {
+      const goalRow = db.prepare('SELECT value FROM academy_meta WHERE key = ?').get('weekly_goal');
+      const parsedGoal = goalRow ? Math.round(Number(goalRow.value)) : NaN;
+      if (Number.isFinite(parsedGoal)) {
+        weeklyGoal = clamp(parsedGoal, 1, 30);
+      }
+    }
+    const now = new Date();
+    const currentWeekKey = getMondayWeekKey(now);
+    const completedThisWeek = countsByWeek.get(currentWeekKey) || 0;
+    let streakWeeks = 0;
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const dow = monday.getDay();
+    monday.setDate(monday.getDate() + (dow === 0 ? -6 : 1 - dow));
+    monday.setHours(0, 0, 0, 0);
+    const startOffset = completedThisWeek > 0 ? 0 : 1;
+    for (let w = startOffset; w < 52; w++) {
+      const checkDate = new Date(monday);
+      checkDate.setDate(monday.getDate() - w * 7);
+      if ((countsByWeek.get(getMondayWeekKey(checkDate)) || 0) > 0) {
+        streakWeeks += 1;
+      } else {
+        break;
+      }
+    }
+
+    // 2. continueWatching
+    const watchedRows = progressRows
+      .filter((p) => Number(p.video_position_sec || 0) > 0 || p.last_watched_at)
+      .sort((a, b) => {
+        const ta = parseTimestampMs(a.last_watched_at || a.updated_at) || 0;
+        const tb = parseTimestampMs(b.last_watched_at || b.updated_at) || 0;
+        return tb - ta;
+      });
+    const continueWatching = [];
+    const seenCW = new Set();
+    for (const w of watchedRows) {
+      if (seenCW.has(w.course_id)) continue;
+      const c = courseById.get(w.course_id);
+      if (!c) continue;
+      seenCW.add(w.course_id);
+      const lesson = c.modules.find((m) => Number(m.id) === Number(w.lesson_id)) || c.modules[0] || { id: w.lesson_id, title: `Lesson ${w.lesson_id}` };
+      const doneSet = completedMap.get(c.id) || new Set();
+      const totalLessons = Math.max(1, c.modules.length || c.lectureCount || 1);
+      const videoPct = Number(w.video_duration_sec || 0) > 0
+        ? Math.min(100, Math.round((Number(w.video_position_sec) / Number(w.video_duration_sec)) * 100))
+        : Math.min(100, Math.round((doneSet.size / totalLessons) * 100));
+      continueWatching.push({
+        courseId: c.id,
+        code: c.code,
+        title: c.title,
+        institution: c.institution,
+        category: c.category,
+        lessonId: Number(lesson.id || w.lesson_id || 1),
+        lessonTitle: lesson.title || `Lesson ${w.lesson_id}`,
+        positionSec: Number(w.video_position_sec || 0),
+        durationSec: Number(w.video_duration_sec || 0),
+        lastWatchedAt: w.last_watched_at || w.updated_at || null,
+        completedCount: doneSet.size,
+        totalLessons,
+        pct: videoPct
+      });
+      if (continueWatching.length >= 4) break;
+    }
+
+    // 3. recentlyOpenedCourses
+    const recentlyOpenedCourses = parsedCourses
+      .filter((c) => Boolean(c.lastViewedAt))
+      .sort((a, b) => (parseTimestampMs(b.lastViewedAt) || 0) - (parseTimestampMs(a.lastViewedAt) || 0))
+      .slice(0, 6)
+      .map((c) => {
+        const doneSet = completedMap.get(c.id) || new Set();
+        const totalLessons = Math.max(1, c.modules.length || c.lectureCount || 1);
+        const nextLesson = c.modules.find((m) => !doneSet.has(Number(m.id))) || c.modules[0] || { id: 1 };
+        return {
+          id: c.id,
+          code: c.code,
+          title: c.title,
+          institution: c.institution,
+          category: c.category,
+          difficulty: c.difficulty,
+          durationHours: c.durationHours,
+          lectureCount: c.lectureCount,
+          lastViewedAt: c.lastViewedAt,
+          isBookmarked: c.isBookmarked,
+          completedCount: doneSet.size,
+          totalLessons,
+          pct: Math.min(100, Math.round((doneSet.size / totalLessons) * 100)),
+          nextLessonId: Number(nextLesson.id || 1)
+        };
+      });
+
+    // 4. currentLearningPaths
+    const pathRows = tableExists(db, 'academy_learning_paths')
+      ? db.prepare(`
+          SELECT id, title, description, level, category, total_hours, course_ids_json
+          FROM academy_learning_paths
+          ORDER BY sort_order ASC
+        `).all()
+      : [];
+    const currentLearningPaths = pathRows.map((p) => {
+      const courseIds = safeJsonParse(p.course_ids_json, []);
+      let completedCourses = 0;
+      let totalLessons = 0;
+      let completedLessons = 0;
+      let activeCourses = 0;
+      let nextCourseId = courseIds[0] || null;
+      let nextLessonId = 1;
+      let foundNext = false;
+      for (const cid of courseIds) {
+        const c = courseById.get(cid);
+        if (!c) continue;
+        const doneSet = completedMap.get(cid) || new Set();
+        const cTotal = Math.max(1, c.modules.length || c.lectureCount || 1);
+        totalLessons += cTotal;
+        completedLessons += doneSet.size;
+        if (doneSet.size > 0 || c.lastViewedAt || c.isBookmarked) activeCourses += 1;
+        if (doneSet.size >= cTotal && cTotal > 0) {
+          completedCourses += 1;
+        } else if (!foundNext) {
+          nextCourseId = cid;
+          const nextM = c.modules.find((m) => !doneSet.has(Number(m.id))) || c.modules[0];
+          nextLessonId = nextM ? Number(nextM.id || 1) : 1;
+          foundNext = true;
+        }
+      }
+      const pct = totalLessons > 0 ? Math.min(100, Math.round((completedLessons / totalLessons) * 100)) : 0;
+      return {
+        id: p.id,
+        title: p.title,
+        description: p.description || '',
+        level: p.level || 'Intermediate',
+        category: p.category || 'cs',
+        totalHours: Number(p.total_hours || 0),
+        courseIds,
+        completedCourses,
+        totalCourses: courseIds.length,
+        activeCourses,
+        pct,
+        nextCourseId,
+        nextLessonId
+      };
+    })
+      .sort((a, b) => (b.pct - a.pct) || (b.activeCourses - a.activeCourses))
+      .slice(0, 4);
+
+    // 5. pendingLessons (next uncompleted lessons from active/viewed/bookmarked courses)
+    const pendingLessons = [];
+    const activeCourses = parsedCourses
+      .filter((c) => (completedMap.get(c.id)?.size || 0) > 0 || c.lastViewedAt || c.isBookmarked)
+      .sort((a, b) => {
+        const aDone = completedMap.get(a.id)?.size || 0;
+        const bDone = completedMap.get(b.id)?.size || 0;
+        if (aDone !== bDone) return bDone - aDone;
+        return (parseTimestampMs(b.lastViewedAt) || 0) - (parseTimestampMs(a.lastViewedAt) || 0);
+      });
+    for (const c of activeCourses) {
+      const doneSet = completedMap.get(c.id) || new Set();
+      const nextLesson = c.modules.find((m) => !doneSet.has(Number(m.id)));
+      if (!nextLesson) continue;
+      pendingLessons.push({
+        courseId: c.id,
+        courseCode: c.code,
+        courseTitle: c.title,
+        institution: c.institution,
+        lessonId: Number(nextLesson.id || 1),
+        lessonTitle: nextLesson.title || 'Next Lesson',
+        duration: nextLesson.duration || '',
+        topic: nextLesson.topic || c.subtopic || ''
+      });
+      if (pendingLessons.length >= 6) break;
+    }
+
+    // 6. recentStudyNotes
+    const recentStudyNotes = parsedCourses
+      .filter((c) => c.note && c.note.trim().length > 0)
+      .sort((a, b) => (parseTimestampMs(b.noteUpdatedAt) || 0) - (parseTimestampMs(a.noteUpdatedAt) || 0))
+      .slice(0, 5)
+      .map((c) => ({
+        courseId: c.id,
+        code: c.code,
+        title: c.title,
+        institution: c.institution,
+        note: c.note.trim().slice(0, 220),
+        noteUpdatedAt: c.noteUpdatedAt
+      }));
+
+    // 7. connectedResearch (from academy_course_links if table exists)
+    let connectedResearch = [];
+    if (tableExists(db, 'academy_course_links')) {
+      const linkRows = db.prepare(`
+        SELECT l.id, l.course_id, l.lesson_id, l.target_type, l.target_id, l.page,
+               l.relation, l.label, l.quote, l.created_at,
+               c.code AS course_code, c.title AS course_title
+        FROM academy_course_links l
+        LEFT JOIN academy_courses c ON c.id = l.course_id
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT 6
+      `).all();
+      connectedResearch = linkRows.map((r) => ({
+        id: r.id,
+        courseId: r.course_id,
+        courseCode: r.course_code || r.course_id,
+        courseTitle: r.course_title || 'Course',
+        lessonId: r.lesson_id == null ? null : Number(r.lesson_id),
+        targetType: r.target_type,
+        targetId: r.target_id,
+        page: r.page == null ? null : Number(r.page),
+        relation: r.relation || 'related',
+        label: r.label || r.target_id,
+        quote: r.quote || null,
+        createdAt: r.created_at
+      }));
+    }
+
+    // 8. recommendedCourses (matched against recent reading/research signals)
+    const signalTokens = new Map();
+    const addSignalTokens = (text, weight, label) => {
+      for (const tok of tokenizeTitle(text)) {
+        const prev = signalTokens.get(tok) || { weight: 0, label: label || tok };
+        prev.weight += weight;
+        if (!prev.label && label) prev.label = label;
+        signalTokens.set(tok, prev);
+      }
+    };
+    const profile = local && local.interestProfile ? local.interestProfile : {};
+    for (const kw of (profile.topKeywords || []).slice(0, 12)) {
+      addSignalTokens(kw.keyword, 3, kw.keyword);
+    }
+    for (const t of (profile.topTags || []).slice(0, 8)) {
+      addSignalTokens(t.name, 4, t.name);
+    }
+    for (const col of (profile.topCollections || []).slice(0, 5)) {
+      addSignalTokens(col.name, 3, col.name);
+    }
+    for (const book of (local && Array.isArray(local.recentlyRead) ? local.recentlyRead : []).slice(0, 6)) {
+      addSignalTokens(book.title, 3.5, book.title);
+      for (const t of (book.tags || [])) addSignalTokens(t.name, 3, t.name);
+    }
+    if (tableExists(db, 'research_papers')) {
+      try {
+        const paperRows = db.prepare(`
+          SELECT title, keywords, domains FROM research_papers
+          ORDER BY updated_at DESC LIMIT 12
+        `).all();
+        for (const pr of paperRows) {
+          addSignalTokens(pr.title, 3, pr.title);
+          const kws = safeJsonParse(pr.keywords, []);
+          for (const k of kws) addSignalTokens(String(k), 3.5, String(k));
+          const doms = safeJsonParse(pr.domains, []);
+          for (const d of doms) addSignalTokens(String(d), 2.5, String(d));
+        }
+      } catch (_) {}
+    }
+
+    const maxRecs = clamp(Number(options.limit) || 6, 1, 12);
+    const scoredCourses = parsedCourses.map((c) => {
+      const doneSet = completedMap.get(c.id) || new Set();
+      const totalLessons = Math.max(1, c.modules.length || c.lectureCount || 1);
+      const isCompleted = doneSet.size >= totalLessons && c.modules.length > 0;
+      const haystack = `${c.title} ${c.subtopic} ${c.category} ${c.description} ${(c.learningOutcomes || []).join(' ')}`;
+      const cTokens = tokenizeTitle(haystack);
+      let overlapScore = 0;
+      let bestMatch = null;
+      for (const tok of cTokens) {
+        const sig = signalTokens.get(tok);
+        if (sig) {
+          overlapScore += sig.weight;
+          if (!bestMatch || sig.weight > bestMatch.weight) {
+            bestMatch = { token: tok, weight: sig.weight, label: sig.label };
+          }
+        }
+      }
+      const ratingBoost = Number(c.rating || 4.5) * 1.5;
+      const activePenalty = isCompleted ? -20 : 0;
+      const score = Math.round((overlapScore * 6 + ratingBoost + activePenalty) * 10) / 10;
+      const reason = bestMatch
+        ? `Matches your reading & research in ${capitalizeWord(bestMatch.token)}`
+        : `${c.institution || c.category.toUpperCase()} · ${c.difficulty}`;
+      return {
+        id: c.id,
+        code: c.code,
+        title: c.title,
+        institution: c.institution,
+        category: c.category,
+        subtopic: c.subtopic,
+        difficulty: c.difficulty,
+        durationHours: c.durationHours,
+        lectureCount: c.lectureCount,
+        rating: c.rating,
+        score,
+        reason
+      };
+    });
+    scoredCourses.sort((a, b) => b.score - a.score || b.rating - a.rating);
+    const recommendedCourses = scoredCourses.slice(0, maxRecs);
+
+    return {
+      available: true,
+      continueWatching,
+      currentLearningPaths,
+      recentlyOpenedCourses,
+      weeklyProgress: {
+        completedThisWeek,
+        weeklyGoal,
+        streakWeeks
+      },
+      recommendedCourses,
+      pendingLessons,
+      recentStudyNotes,
+      connectedResearch
+    };
+  } catch (err) {
+    return buildEmptyAcademyHub();
+  }
+}
+
 const STOPWORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'he',
   'in', 'is', 'it', 'its', 'of', 'on', 'or', 'that', 'the', 'to', 'was', 'were',
@@ -789,7 +1234,10 @@ async function getHomeRecommendations({ store, aiManager = null, forceRefresh = 
     recommendationCache.signature === sig &&
     nowMs - recommendationCache.computedAtMs < CACHE_TTL_MS
   ) {
-    return recommendationCache.result;
+    return {
+      ...recommendationCache.result,
+      academyHub: buildAcademyHubPayload(store, local, { limit: Math.min(6, limit) })
+    };
   }
 
   let recommended = local.recommended;
@@ -847,11 +1295,14 @@ async function getHomeRecommendations({ store, aiManager = null, forceRefresh = 
     }
   }
 
+  const academyHub = buildAcademyHubPayload(store, local, { limit: Math.min(6, limit) });
+
   const result = {
     ok: true,
     recentlyRead: local.recentlyRead,
     recommended,
     interestProfile: local.interestProfile,
+    academyHub,
     engine: {
       mode: usedAi ? 'gemini' : 'local-algorithm',
       geminiConfigured: target.geminiConfigured,
@@ -872,6 +1323,7 @@ async function getHomeRecommendations({ store, aiManager = null, forceRefresh = 
 module.exports = {
   computeLocalRecommendations,
   getHomeRecommendations,
+  buildAcademyHubPayload,
   clearRecommendationCache,
   tokenizeTitle
 };

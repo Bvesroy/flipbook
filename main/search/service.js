@@ -24,7 +24,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 
-const { createIndexManager } = require('./indexer');
+const { createIndexManager, collectAcademySources } = require('./indexer');
 const { createSearchEngine } = require('./engine');
 const { extractDocument, fileSignature, normaliseFormat } = require('./extract');
 const { CONCEPTS } = require('./semantic');
@@ -301,6 +301,13 @@ function createSearchService({ store, text = null, journals = null, emit = () =>
         }
       } catch (_) { /* journals are optional */ }
     }
+
+    try {
+      for (const academySrc of collectAcademySources(db)) {
+        sources.push(academySrc);
+      }
+    } catch (_) { /* academy tables are optional */ }
+
     return sources;
   }
 

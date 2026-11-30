@@ -104,6 +104,38 @@
       light: '#c08a00',
       dark: '#ffd166',
       hint: 'A passage you highlighted'
+    },
+    course: {
+      label: 'Course',
+      shape: 'hex',
+      base: 9,
+      light: '#0d9488',
+      dark: '#2dd4bf',
+      hint: 'A course in Corsoe'
+    },
+    lecture: {
+      label: 'Lecture',
+      shape: 'diamond',
+      base: 6.5,
+      light: '#0284c7',
+      dark: '#38bdf8',
+      hint: 'A lecture in a course'
+    },
+    journal: {
+      label: 'Journal',
+      shape: 'stack',
+      base: 9,
+      light: '#4f46e5',
+      dark: '#818cf8',
+      hint: 'A journal notebook'
+    },
+    journal_page: {
+      label: 'Journal page',
+      shape: 'pill',
+      base: 5,
+      light: '#0369a1',
+      dark: '#7dd3fc',
+      hint: 'A page inside a journal'
     }
   });
 

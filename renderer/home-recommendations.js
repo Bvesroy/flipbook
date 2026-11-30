@@ -474,7 +474,305 @@
     }
 
     frag.appendChild(recSec);
+
+    // ---- 3. Academy Learning Hub ----
+    const academyHub = data && data.academyHub;
+    if (academyHub && academyHub.available) {
+      frag.appendChild(renderAcademyHubSection(academyHub));
+    }
+
     root.replaceChildren(frag);
+  }
+
+  function openInAcademy(courseId, lessonId) {
+    if (window.Store && typeof window.Store.navigate === 'function') {
+      window.Store.navigate('academy', {
+        academyCourseId: courseId || null,
+        academyLessonId: lessonId || null
+      });
+    }
+    if (courseId && window.AcademyView && typeof window.AcademyView.openCourse === 'function') {
+      setTimeout(() => {
+        try {
+          if (window.AcademyView && typeof window.AcademyView.openCourse === 'function') {
+            window.AcademyView.openCourse(courseId, lessonId || undefined);
+          }
+        } catch (_) {}
+      }, 0);
+    }
+  }
+
+  function createAcademySubhead(label, countText) {
+    const subhead = document.createElement('div');
+    subhead.className = 'home-rec__academy-subhead';
+    const title = document.createElement('span');
+    title.className = 'home-rec__academy-subtitle';
+    title.textContent = label;
+    subhead.appendChild(title);
+    if (countText) {
+      const count = document.createElement('span');
+      count.className = 'home-rec__subtitle';
+      count.textContent = countText;
+      subhead.appendChild(count);
+    }
+    return subhead;
+  }
+
+  function renderAcademyHubSection(hub) {
+    const sec = document.createElement('section');
+    sec.className = 'home-rec__section home-rec__academy';
+
+    const head = document.createElement('div');
+    head.className = 'home-rec__head';
+
+    const tg = document.createElement('div');
+    tg.className = 'home-rec__title-group';
+    const h3 = document.createElement('h3');
+    h3.className = 'home-rec__title';
+    h3.textContent = 'Academy Learning Hub';
+    const wp = hub.weeklyProgress || { completedThisWeek: 0, weeklyGoal: 5, streakWeeks: 0 };
+    const sub = document.createElement('span');
+    sub.className = 'home-rec__subtitle';
+    sub.textContent = `${wp.completedThisWeek}/${wp.weeklyGoal} weekly lessons`;
+    tg.appendChild(h3);
+    tg.appendChild(sub);
+
+    const controls = document.createElement('div');
+    controls.className = 'home-rec__controls';
+
+    const streakPill = document.createElement('span');
+    streakPill.className = 'home-rec__engine-pill' + (wp.completedThisWeek >= wp.weeklyGoal ? ' home-rec__engine-pill--gemini' : '');
+    const dot = document.createElement('span');
+    dot.className = 'home-rec__engine-dot';
+    const streakLabel = document.createElement('span');
+    streakLabel.textContent = wp.streakWeeks > 0
+      ? `${wp.streakWeeks}w streak · ${wp.completedThisWeek}/${wp.weeklyGoal}`
+      : `Goal ${wp.completedThisWeek}/${wp.weeklyGoal}`;
+    streakPill.appendChild(dot);
+    streakPill.appendChild(streakLabel);
+    controls.appendChild(streakPill);
+
+    const openAllBtn = document.createElement('button');
+    openAllBtn.type = 'button';
+    openAllBtn.className = 'section__action';
+    openAllBtn.textContent = 'Open Academy';
+    openAllBtn.addEventListener('click', () => openInAcademy(null, null));
+    controls.appendChild(openAllBtn);
+
+    head.appendChild(tg);
+    head.appendChild(controls);
+    sec.appendChild(head);
+
+    // Continue Watching
+    const continueWatching = Array.isArray(hub.continueWatching) ? hub.continueWatching : [];
+    if (continueWatching.length > 0) {
+      sec.appendChild(createAcademySubhead('Continue Watching', `${continueWatching.length} active`));
+      const grid = document.createElement('div');
+      grid.className = 'home-rec__academy-grid';
+      for (const item of continueWatching.slice(0, 4)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'home-rec__academy-card';
+        card.addEventListener('click', () => openInAcademy(item.courseId, item.lessonId));
+
+        const top = document.createElement('div');
+        top.className = 'home-rec__academy-card-top';
+        const code = document.createElement('span');
+        code.className = 'home-rec__academy-code';
+        code.textContent = item.code || 'COURSE';
+        const pct = document.createElement('span');
+        pct.className = 'home-rec__academy-pct';
+        pct.textContent = `${item.pct || 0}%`;
+        top.appendChild(code);
+        top.appendChild(pct);
+
+        const title = document.createElement('div');
+        title.className = 'home-rec__academy-card-title';
+        title.textContent = item.title;
+
+        const lesson = document.createElement('div');
+        lesson.className = 'home-rec__academy-card-meta';
+        lesson.textContent = item.lessonTitle || `Lesson ${item.lessonId}`;
+
+        const bar = document.createElement('div');
+        bar.className = 'home-rec__progress-track';
+        const fill = document.createElement('div');
+        fill.className = 'home-rec__progress-fill';
+        fill.style.width = `${Math.max(4, Math.min(100, item.pct || 0))}%`;
+        bar.appendChild(fill);
+
+        card.appendChild(top);
+        card.appendChild(title);
+        card.appendChild(lesson);
+        card.appendChild(bar);
+        grid.appendChild(card);
+      }
+      sec.appendChild(grid);
+    }
+
+    // Current Learning Paths
+    const paths = Array.isArray(hub.currentLearningPaths) ? hub.currentLearningPaths : [];
+    if (paths.length > 0) {
+      sec.appendChild(createAcademySubhead('Learning Paths'));
+      const pathGrid = document.createElement('div');
+      pathGrid.className = 'home-rec__academy-grid';
+      for (const path of paths.slice(0, 4)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'home-rec__academy-card';
+        card.addEventListener('click', () => openInAcademy(path.nextCourseId, path.nextLessonId));
+
+        const top = document.createElement('div');
+        top.className = 'home-rec__academy-card-top';
+        const lvl = document.createElement('span');
+        lvl.className = 'home-rec__academy-code';
+        lvl.textContent = path.level || 'Path';
+        const pct = document.createElement('span');
+        pct.className = 'home-rec__academy-pct';
+        pct.textContent = `${path.completedCourses}/${path.totalCourses} courses`;
+        top.appendChild(lvl);
+        top.appendChild(pct);
+
+        const title = document.createElement('div');
+        title.className = 'home-rec__academy-card-title';
+        title.textContent = path.title;
+
+        const bar = document.createElement('div');
+        bar.className = 'home-rec__progress-track';
+        const fill = document.createElement('div');
+        fill.className = 'home-rec__progress-fill';
+        fill.style.width = `${Math.max(0, Math.min(100, path.pct || 0))}%`;
+        bar.appendChild(fill);
+
+        card.appendChild(top);
+        card.appendChild(title);
+        card.appendChild(bar);
+        pathGrid.appendChild(card);
+      }
+      sec.appendChild(pathGrid);
+    }
+
+    // Recommended Courses (matched against recent reading/research)
+    const recCourses = Array.isArray(hub.recommendedCourses) ? hub.recommendedCourses : [];
+    if (recCourses.length > 0) {
+      sec.appendChild(createAcademySubhead('Recommended Courses For Your Reading'));
+      const recGrid = document.createElement('div');
+      recGrid.className = 'home-rec__academy-grid';
+      for (const course of recCourses.slice(0, 4)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'home-rec__academy-card';
+        card.addEventListener('click', () => openInAcademy(course.id, null));
+
+        const top = document.createElement('div');
+        top.className = 'home-rec__academy-card-top';
+        const code = document.createElement('span');
+        code.className = 'home-rec__academy-code';
+        code.textContent = course.code || course.category.toUpperCase();
+        const inst = document.createElement('span');
+        inst.className = 'home-rec__academy-pct';
+        inst.textContent = course.institution || course.difficulty;
+        top.appendChild(code);
+        top.appendChild(inst);
+
+        const title = document.createElement('div');
+        title.className = 'home-rec__academy-card-title';
+        title.textContent = course.title;
+
+        const reason = document.createElement('div');
+        reason.className = 'home-rec__academy-reason';
+        reason.textContent = course.reason || `${course.lectureCount || 0} lectures`;
+
+        card.appendChild(top);
+        card.appendChild(title);
+        card.appendChild(reason);
+        recGrid.appendChild(card);
+      }
+      sec.appendChild(recGrid);
+    }
+
+    // Pending Lessons & Recently Opened Courses
+    const pendingLessons = Array.isArray(hub.pendingLessons) ? hub.pendingLessons : [];
+    const recentCourses = Array.isArray(hub.recentlyOpenedCourses) ? hub.recentlyOpenedCourses : [];
+    if (pendingLessons.length > 0 || recentCourses.length > 0) {
+      sec.appendChild(createAcademySubhead('Pending Lessons & Recently Opened'));
+      const chips = document.createElement('div');
+      chips.className = 'home-rec__academy-chips';
+      for (const pl of pendingLessons.slice(0, 4)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'home-rec__academy-chip';
+        chip.textContent = `${pl.courseCode}: ${pl.lessonTitle}`;
+        chip.title = `${pl.courseTitle} — ${pl.lessonTitle}`;
+        chip.addEventListener('click', () => openInAcademy(pl.courseId, pl.lessonId));
+        chips.appendChild(chip);
+      }
+      for (const rc of recentCourses.slice(0, 4)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'home-rec__academy-chip home-rec__academy-chip--subtle';
+        chip.textContent = `${rc.code} · ${rc.title} (${rc.pct}%)`;
+        chip.addEventListener('click', () => openInAcademy(rc.id, rc.nextLessonId));
+        chips.appendChild(chip);
+      }
+      sec.appendChild(chips);
+    }
+
+    // Recent Study Notes & Connected Research
+    const studyNotes = Array.isArray(hub.recentStudyNotes) ? hub.recentStudyNotes : [];
+    const connected = Array.isArray(hub.connectedResearch) ? hub.connectedResearch : [];
+    if (studyNotes.length > 0 || connected.length > 0) {
+      sec.appendChild(createAcademySubhead('Study Notes & Connected Research'));
+      const notesGrid = document.createElement('div');
+      notesGrid.className = 'home-rec__academy-grid';
+      for (const n of studyNotes.slice(0, 2)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'home-rec__academy-card';
+        card.addEventListener('click', () => openInAcademy(n.courseId, null));
+        const top = document.createElement('div');
+        top.className = 'home-rec__academy-card-top';
+        const tag = document.createElement('span');
+        tag.className = 'home-rec__academy-code';
+        tag.textContent = `${n.code} · Note`;
+        top.appendChild(tag);
+        const title = document.createElement('div');
+        title.className = 'home-rec__academy-card-title';
+        title.textContent = n.title;
+        const body = document.createElement('div');
+        body.className = 'home-rec__academy-card-meta';
+        body.textContent = n.note;
+        card.appendChild(top);
+        card.appendChild(title);
+        card.appendChild(body);
+        notesGrid.appendChild(card);
+      }
+      for (const link of connected.slice(0, 2)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'home-rec__academy-card';
+        card.addEventListener('click', () => openInAcademy(link.courseId, link.lessonId));
+        const top = document.createElement('div');
+        top.className = 'home-rec__academy-card-top';
+        const tag = document.createElement('span');
+        tag.className = 'home-rec__academy-code';
+        tag.textContent = `${link.courseCode} ↔ ${link.targetType}`;
+        top.appendChild(tag);
+        const title = document.createElement('div');
+        title.className = 'home-rec__academy-card-title';
+        title.textContent = link.label || link.courseTitle;
+        const body = document.createElement('div');
+        body.className = 'home-rec__academy-card-meta';
+        body.textContent = link.quote || link.courseTitle;
+        card.appendChild(top);
+        card.appendChild(title);
+        card.appendChild(body);
+        notesGrid.appendChild(card);
+      }
+      sec.appendChild(notesGrid);
+    }
+
+    return sec;
   }
 
   async function fetchRecommendations(forceRefresh = false) {
@@ -500,8 +798,19 @@
     return null;
   }
 
+  let academyListenerWired = false;
+  function ensureAcademyListener() {
+    if (academyListenerWired) return;
+    const api = window.flipbook && window.flipbook.academy;
+    if (api && typeof api.onChanged === 'function') {
+      academyListenerWired = true;
+      api.onChanged(() => invalidate());
+    }
+  }
+
   function mount(container, home, helpers = {}) {
     if (!container) return;
+    ensureAcademyListener();
     container.classList.add('home-rec');
 
     const state = {

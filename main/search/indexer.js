@@ -34,6 +34,172 @@ function safeJson(value, fallback) {
   }
 }
 
+function tableExists(db, name) {
+  try {
+    const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(String(name));
+    return Boolean(row);
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Build search source descriptors for Academy courses (`course:<id>`) and
+ * lessons (`lesson:<courseId>:<lessonId>`). Guarded so missing academy tables
+ * return an empty array without throwing.
+ */
+function collectAcademySources(db) {
+  if (!db || !tableExists(db, 'academy_courses')) return [];
+  let courses = [];
+  try {
+    courses = db.prepare('SELECT * FROM academy_courses ORDER BY repo_order ASC, title ASC').all();
+  } catch (_) {
+    return [];
+  }
+  if (!courses.length) return [];
+
+  const pathsByCourse = new Map();
+  if (tableExists(db, 'academy_learning_paths')) {
+    try {
+      const paths = db.prepare('SELECT id, title, description, level, category, course_ids_json FROM academy_learning_paths').all();
+      for (const p of paths) {
+        const ids = safeJson(p.course_ids_json, []);
+        if (!Array.isArray(ids)) continue;
+        for (const cid of ids) {
+          const key = String(cid);
+          const list = pathsByCourse.get(key) || [];
+          list.push(p);
+          pathsByCourse.set(key, list);
+        }
+      }
+    } catch (_) { /* optional */ }
+  }
+
+  const sources = [];
+  for (const course of courses) {
+    if (!course || !course.id) continue;
+    const prerequisites = safeJson(course.prerequisites_json, []);
+    const learningOutcomes = safeJson(course.learning_outcomes_json, []);
+    const modules = safeJson(course.modules_json, []);
+    const learningPaths = pathsByCourse.get(String(course.id)) || [];
+
+    const moduleLines = Array.isArray(modules)
+      ? modules.map((m, i) => [m && m.title, m && m.topic, m && m.duration].filter(Boolean).join(' · ') || `Lesson ${i + 1}`)
+      : [];
+    const pathNames = learningPaths.map((p) => p.title).filter(Boolean);
+    const pathDescs = learningPaths.map((p) => [p.title, p.description].filter(Boolean).join(': ')).filter(Boolean);
+
+    const courseText = [
+      course.code,
+      course.title,
+      course.description,
+      course.instructor,
+      course.institution,
+      course.platform,
+      course.category,
+      course.subtopic,
+      course.difficulty,
+      ...(Array.isArray(prerequisites) ? prerequisites : []),
+      ...(Array.isArray(learningOutcomes) ? learningOutcomes : []),
+      ...moduleLines,
+      course.note || '',
+      ...pathDescs
+    ].filter(Boolean).join('\n');
+
+    const courseMetaText = [
+      course.code,
+      course.institution,
+      course.platform,
+      course.instructor,
+      course.category,
+      course.subtopic,
+      ...(Array.isArray(prerequisites) ? prerequisites : []),
+      ...(Array.isArray(learningOutcomes) ? learningOutcomes : []),
+      ...pathNames
+    ].filter(Boolean).join('\n');
+
+    sources.push({
+      doc_id: `course:${course.id}`,
+      kind: 'course',
+      book_id: null,
+      title: course.title || course.code || course.id,
+      filename: course.code || '',
+      author: course.instructor || '',
+      folder: 'Academy',
+      folder_path: ['Academy', course.category, course.subtopic].filter(Boolean).join(' / '),
+      format: 'academy',
+      availability: 'local',
+      pages: Array.isArray(modules) ? modules.length : 0,
+      modified_at: course.updated_at || course.note_updated_at || null,
+      text: courseText,
+      extra: {
+        courseId: String(course.id),
+        code: course.code || '',
+        institution: course.institution || '',
+        platform: course.platform || '',
+        category: course.category || '',
+        subtopic: course.subtopic || '',
+        difficulty: course.difficulty || '',
+        abstract: course.description || '',
+        tags: [course.category, course.subtopic, course.difficulty, ...pathNames].filter(Boolean),
+        categories: [course.category, course.subtopic].filter(Boolean),
+        metaText: courseMetaText
+      }
+    });
+
+    if (Array.isArray(modules)) {
+      for (let idx = 0; idx < modules.length; idx += 1) {
+        const mod = modules[idx];
+        if (!mod) continue;
+        const lessonId = mod.id != null ? Number(mod.id) : idx + 1;
+        const lessonTitle = mod.title || `Lesson ${lessonId}`;
+        const lessonText = [
+          lessonTitle,
+          mod.topic || '',
+          mod.duration || '',
+          course.code || '',
+          course.title || '',
+          course.instructor || '',
+          course.institution || '',
+          course.category || '',
+          course.subtopic || ''
+        ].filter(Boolean).join('\n');
+
+        sources.push({
+          doc_id: `lesson:${course.id}:${lessonId}`,
+          kind: 'lesson',
+          book_id: null,
+          title: lessonTitle,
+          filename: course.code ? `${course.code} #${lessonId}` : `#${lessonId}`,
+          author: course.instructor || '',
+          folder: 'Academy',
+          folder_path: ['Academy', course.title, course.category].filter(Boolean).join(' / '),
+          format: 'academy',
+          availability: 'local',
+          pages: 1,
+          page: lessonId,
+          modified_at: course.updated_at || null,
+          text: lessonText,
+          extra: {
+            courseId: String(course.id),
+            lessonId,
+            courseTitle: course.title || '',
+            code: course.code || '',
+            institution: course.institution || '',
+            duration: mod.duration || '',
+            topic: mod.topic || '',
+            abstract: [course.title, mod.topic, mod.duration].filter(Boolean).join(' · '),
+            tags: [course.category, mod.topic].filter(Boolean),
+            categories: [course.category].filter(Boolean),
+            metaText: [course.code, course.title, course.instructor, course.institution, mod.topic].filter(Boolean).join('\n')
+          }
+        });
+      }
+    }
+  }
+  return sources;
+}
+
 /** Fold + dedupe the tokens of a set of chunks. */
 function uniqueTerms(texts) {
   const set = new Set();
@@ -418,11 +584,24 @@ function createIndexManager({ db, log = () => {} } = {}) {
       .run(key, JSON.stringify(value));
   }
 
+  /** Index all Academy courses and lessons into sx_doc / sx_doc_fts / sx_chunk / sx_chunk_fts. */
+  function indexAcademy() {
+    const sources = collectAcademySources(db);
+    let indexed = 0;
+    for (const src of sources) {
+      const chunks = [{ page: src.page || null, ord: 0, kind: 'body', text: src.text || src.title }];
+      save(src, chunks);
+      indexed += 1;
+    }
+    return { indexed };
+  }
+
   return {
     db,
     save,
     remove,
     get,
+    indexAcademy,
     statusOf,
     setStatus,
     forgetStatus,
@@ -443,4 +622,4 @@ function createIndexManager({ db, log = () => {} } = {}) {
   };
 }
 
-module.exports = { createIndexManager, uniqueTerms };
+module.exports = { createIndexManager, uniqueTerms, collectAcademySources };

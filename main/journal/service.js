@@ -17,11 +17,93 @@ const path = require('node:path');
 
 const schema = require('./schema');
 const { createJournalStore } = require('./store');
+const { createJournalAssets } = require('./assets');
+const { createJournalHistory } = require('./history');
+const { createJournalAiAssistant } = require('./ai-assistant');
+const { createJournalKnowledgeGraph } = require('./knowledge-graph');
+const { createJournalResearch } = require('./research');
+const { createJournalDaily } = require('./daily');
 
-function createJournalService({ userData, store = null, log = () => {} } = {}) {
+function createJournalService({
+  userData,
+  store = null,
+  assets = null,
+  history = null,
+  db = null,
+  aiService = null,
+  getAiService = null,
+  log = () => {}
+} = {}) {
   if (!userData) throw new Error('createJournalService needs a userData directory');
   const dir = path.join(userData, 'journals');
   const journals = store || createJournalStore({ dir });
+  const assetStore = assets || createJournalAssets({ dir: path.join(dir, 'assets') });
+  const historyStore = history || createJournalHistory({ dir: path.join(dir, 'history') });
+
+  let currentDb = db;
+  let currentAiService = aiService;
+  let currentProviders = aiService && aiService.providers ? aiService.providers : null;
+  let aiAssistant = null;
+  let knowledgeGraph = null;
+  let research = null;
+  const daily = createJournalDaily({ journalStore: journals, logger: log });
+
+  function resolveAiService() {
+    if (currentAiService) return currentAiService;
+    return typeof getAiService === 'function' ? getAiService() : null;
+  }
+
+  function buildIntegrations() {
+    const resolvedAi = resolveAiService();
+    const resolvedProviders = (resolvedAi && resolvedAi.providers) || currentProviders || null;
+    aiAssistant = createJournalAiAssistant({
+      store: journals,
+      aiService: resolvedAi,
+      providers: resolvedProviders,
+      logger: log
+    });
+    knowledgeGraph = createJournalKnowledgeGraph({
+      journalStore: journals,
+      db: currentDb,
+      logger: log
+    });
+    research = createJournalResearch({
+      journalStore: journals,
+      db: currentDb,
+      logger: log
+    });
+  }
+
+  function attachIntegrations({ db: nextDb, aiService: nextAiService, providers: nextProviders } = {}) {
+    if (nextDb !== undefined) currentDb = nextDb;
+    if (nextAiService !== undefined) {
+      currentAiService = nextAiService;
+      if (nextAiService && nextAiService.providers) {
+        currentProviders = nextAiService.providers;
+      }
+    }
+    if (nextProviders !== undefined) currentProviders = nextProviders;
+    buildIntegrations();
+  }
+
+  function getAiAssistant() {
+    if (!currentAiService && typeof getAiService === 'function') {
+      const lazyAi = getAiService();
+      if (lazyAi) {
+        currentAiService = lazyAi;
+        currentProviders = lazyAi.providers || currentProviders;
+        aiAssistant = createJournalAiAssistant({
+          store: journals,
+          aiService: currentAiService,
+          providers: currentProviders,
+          logger: log
+        });
+      }
+    }
+    return aiAssistant;
+  }
+
+  buildIntegrations();
 
   function open(journalId) {
     const journal = journals.get(journalId);
@@ -145,29 +227,105 @@ function createJournalService({ userData, store = null, log = () => {} } = {}) {
     }
   }
 
+  function remove(id) {
+    const ok = journals.remove(id);
+    if (ok) {
+      assetStore.deleteJournalAssets(id);
+      historyStore.deleteJournalHistory(id);
+    }
+    return ok;
+  }
+
+  function saveSnapshot(journalId, docOrLabel, maybeLabel) {
+    let doc = docOrLabel;
+    let label = maybeLabel;
+    if (!doc || typeof doc !== 'object') {
+      label = typeof docOrLabel === 'string' ? docOrLabel : maybeLabel;
+      doc = journals.get(journalId);
+      if (!doc) throw new Error('journal not found');
+    }
+    return historyStore.saveSnapshot(journalId, doc, label || '');
+  }
+
+  function restoreSnapshot(journalId, snapshotId) {
+    const snapDoc = historyStore.getSnapshot(journalId, snapshotId);
+    if (!snapDoc) throw new Error('snapshot not found');
+    return journals.put({ ...snapDoc, id: String(journalId) });
+  }
+
   return {
     dir,
     store: journals,
+    assets: assetStore,
+    history: historyStore,
     list: (options) => journals.list(options),
+    listCollections: () => journals.listCollections(),
+    setCollection: (id, collection) => journals.setCollection(id, collection),
     get: (id) => journals.get(id),
     open,
     openByBookId,
     create,
     update: (id, patch) => journals.update(id, patch),
     updatePage: (id, page, patch) => journals.updatePage(id, page, patch),
+    reorderPages: (id, fromIndex, toIndex) => journals.reorderPages(id, fromIndex, toIndex),
+    duplicatePage: (id, pageNumber) => journals.duplicatePage(id, pageNumber),
+    insertPage: (id, afterPage, pageData) => journals.insertPage(id, afterPage, pageData),
+    deletePage: (id, pageNumber) => journals.deletePage(id, pageNumber),
     duplicate: (id, patch) => journals.duplicate(id, patch),
-    remove: (id) => journals.remove(id),
+    remove,
     rename: (id, title) => journals.update(id, { title }),
     markOpened: (id, page) => journals.markOpened(id, page),
     addRecentPage: (id, page) => journals.addRecentPage(id, page),
     setBookmark: (id, page, label) => journals.setBookmark(id, page, label),
     removeBookmark: (id, page) => journals.removeBookmark(id, page),
     toggleBookmark: (id, page, label) => journals.toggleBookmark(id, page, label),
+    saveAsset: (journalId, payload) => assetStore.saveAsset(journalId, payload),
+    resolveAssetPath: (journalId, assetId) => assetStore.resolveAssetPath(journalId, assetId),
+    listSnapshots: (journalId) => historyStore.listSnapshots(journalId),
+    saveSnapshot,
+    restoreSnapshot,
     search: (id, query, options) => journals.search(id, query, options),
     toc: (id) => journals.toc(id),
     stats: () => journals.stats(),
     createWelcomeJournal,
-    ensureWelcomeJournal
+    ensureWelcomeJournal,
+    attachIntegrations,
+
+    // Phase 2 — AI assistant
+    aiTransform: (options) => getAiAssistant().transform(options),
+    aiSummarizeChapter: (options) => getAiAssistant().summarizeChapter(options),
+    aiExtract: (options) => getAiAssistant().extract(options),
+    aiAsk: (options) => getAiAssistant().ask(options),
+    semanticSearch: (options) => getAiAssistant().semanticSearch(options),
+    autoTag: (options) => getAiAssistant().autoTag(options),
+    detectDuplicates: (options) => getAiAssistant().detectDuplicates(options),
+    generateMindMap: (options) => getAiAssistant().generateMindMap(options),
+
+    // Phase 2 — Knowledge graph
+    buildGraph: (options) => knowledgeGraph.buildGraph(options),
+    getBacklinks: (options) => knowledgeGraph.getBacklinks(options),
+    getRelated: (options) => knowledgeGraph.getRelated(options),
+    getTimeline: (options) => knowledgeGraph.getTimeline(options),
+    getSmartCollections: () => knowledgeGraph.getSmartCollections(),
+    linkSource: (options) => knowledgeGraph.linkSource(options),
+
+    // Phase 2 — Research & citations
+    addReference: (options) => research.addReference(options),
+    removeReference: (options) => research.removeReference(options),
+    formatCitation: (options) => research.formatCitation(options),
+    generateBibliography: (options) => research.generateBibliography(options),
+    linkPdfPassage: (options) => research.linkPdfPassage(options),
+    listLibrarySources: (options) => research.listLibrarySources(options),
+
+    // Phase 2 — Daily journal, tasks, goals, habits
+    getDailyEntry: (options) => daily.getDailyEntry(options),
+    getCalendar: (options) => daily.getCalendar(options),
+    addTask: (options) => daily.addTask(options),
+    toggleTask: (options) => daily.toggleTask(options),
+    addGoal: (options) => daily.addGoal(options),
+    updateGoal: (options) => daily.updateGoal(options),
+    trackHabit: (options) => daily.trackHabit(options),
+    searchHistory: (options) => daily.searchHistory(options)
   };
 }
 

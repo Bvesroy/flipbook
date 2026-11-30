@@ -18,6 +18,10 @@
 const NODE_KINDS = Object.freeze([
   'paper',
   'book',
+  'course',
+  'lecture',
+  'journal',
+  'journal_page',
   'topic',
   'subtopic',
   'concept',
@@ -118,7 +122,7 @@ const MODES = Object.freeze({
   subject: {
     label: 'Subject',
     hint: 'Documents grouped by subject, topic and subtopic.',
-    nodeKinds: ['book', 'paper', 'subject', 'topic', 'subtopic', 'concept'],
+    nodeKinds: ['book', 'paper', 'course', 'subject', 'topic', 'subtopic', 'concept'],
     edgeKinds: ['same-subject', 'shared-concept']
   },
   papers: {
@@ -130,14 +134,14 @@ const MODES = Object.freeze({
   concepts: {
     label: 'Concepts',
     hint: 'The concepts documents share, and what they connect.',
-    nodeKinds: ['concept', 'topic', 'subtopic', 'book', 'paper'],
+    nodeKinds: ['concept', 'topic', 'subtopic', 'book', 'paper', 'course', 'lecture', 'journal'],
     edgeKinds: ['shared-concept', 'shared-keyword', 'same-subject']
   },
   reading: {
     label: 'Reading history',
     hint: 'What you have read, how far, and what you marked.',
-    nodeKinds: ['book', 'paper', 'note', 'highlight', 'subject', 'topic', 'concept'],
-    edgeKinds: ['same-subject', 'shared-concept', 'notes-on', 'annotates']
+    nodeKinds: ['book', 'paper', 'course', 'lecture', 'journal', 'journal_page', 'note', 'highlight', 'subject', 'topic', 'concept'],
+    edgeKinds: ['same-subject', 'shared-concept', 'notes-on', 'annotates', 'user-link']
   },
   authors: {
     label: 'Authors',
@@ -165,7 +169,7 @@ const DOCUMENT_KINDS = new Set(['book', 'paper']);
  * the moment the rules change: the graph the reader is shown is then the graph
  * this code would draw.
  */
-const PROJECTION_VERSION = 2;
+const PROJECTION_VERSION = 3;
 
 module.exports = {
   NODE_KINDS,

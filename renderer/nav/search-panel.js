@@ -28,6 +28,7 @@
   const FILTERS = [
     { id: 'all', label: 'Everything', patch: {} },
     { id: 'book', label: 'Books', patch: { kind: 'book' } },
+    { id: 'academy', label: 'Academy', patch: { format: 'academy' } },
     { id: 'note', label: 'Notes', patch: { kind: 'note' } },
     { id: 'annotation', label: 'Annotations', patch: { kind: 'annotation' } },
     { id: 'pdf', label: 'PDF', patch: { format: 'pdf' } },
@@ -91,7 +92,15 @@
       .replace(/&lt;\/mark&gt;/g, '</mark>');
   }
 
+  function isAcademyItem(item) {
+    const docId = String((item && item.docId) || '');
+    return item && (item.kind === 'course' || item.kind === 'lesson' || docId.startsWith('course:') || docId.startsWith('lesson:'));
+  }
+
   function kindLabel(item) {
+    const docId = String((item && item.docId) || '');
+    if (item.kind === 'course' || docId.startsWith('course:')) return 'Academy Course';
+    if (item.kind === 'lesson' || docId.startsWith('lesson:')) return 'Academy Lesson';
     if (item.kind === 'note') return 'Note';
     if (item.kind === 'annotation') return item.extra && item.extra.annotationType ? String(item.extra.annotationType) : 'Annotation';
     if (item.format) return String(item.format).toUpperCase();
@@ -103,8 +112,16 @@
     if (item.author) parts.push(item.author);
     if (item.folder) parts.push(item.folder);
     parts.push(kindLabel(item));
-    if (item.page) parts.push(`p. ${item.page}`);
-    else if (item.pages) parts.push(`${item.pages} pages`);
+    const docId = String((item && item.docId) || '');
+    if (item.kind === 'lesson' || docId.startsWith('lesson:')) {
+      if (item.page) parts.push(`Lesson #${item.page}`);
+    } else if (item.kind === 'course' || docId.startsWith('course:')) {
+      if (item.pages) parts.push(`${item.pages} lessons`);
+    } else if (item.page) {
+      parts.push(`p. ${item.page}`);
+    } else if (item.pages) {
+      parts.push(`${item.pages} pages`);
+    }
     return parts.join(' · ');
   }
 
@@ -259,6 +276,18 @@
 
       const title = el('div', 'sxs__title');
       title.innerHTML = safeSnippet(item.snippetTitle) || escapeHtml(item.title || item.filename || 'Untitled');
+      if (isAcademyItem(item)) {
+        const badge = el('span', 'sxs__badge sxs__badge--academy', 'Academy');
+        badge.style.marginLeft = '8px';
+        badge.style.fontSize = '10px';
+        badge.style.padding = '1px 6px';
+        badge.style.borderRadius = '999px';
+        badge.style.background = 'var(--accent-soft, rgba(99, 102, 241, 0.14))';
+        badge.style.color = 'var(--accent, #6366f1)';
+        badge.style.fontWeight = '600';
+        badge.style.verticalAlign = 'middle';
+        title.appendChild(badge);
+      }
       row.title = item.title || '';
       main.appendChild(title);
 
@@ -524,6 +553,37 @@
     const item = state.items[index];
     if (!item) return;
     close({ keepQuery: true });
+
+    const docId = String(item.docId || '');
+    if (item.kind === 'course' || docId.startsWith('course:')) {
+      const courseId = (item.extra && item.extra.courseId) || docId.replace(/^course:/, '');
+      if (courseId) {
+        if (window.Store && window.Store.navigate) {
+          window.Store.navigate('academy', { courseId });
+        }
+        if (window.AcademyView && window.AcademyView.openCourse) {
+          await window.AcademyView.openCourse(courseId);
+        }
+      }
+      return;
+    }
+    if (item.kind === 'lesson' || docId.startsWith('lesson:')) {
+      const rest = docId.replace(/^lesson:/, '');
+      const lastColon = rest.lastIndexOf(':');
+      const courseId = (item.extra && item.extra.courseId) || (lastColon > 0 ? rest.slice(0, lastColon) : rest);
+      const lessonId = (item.extra && item.extra.lessonId != null)
+        ? Number(item.extra.lessonId)
+        : (lastColon > 0 ? Number(rest.slice(lastColon + 1)) : (item.page ? Number(item.page) : undefined));
+      if (courseId) {
+        if (window.Store && window.Store.navigate) {
+          window.Store.navigate('academy', { courseId, lessonId });
+        }
+        if (window.AcademyView && window.AcademyView.openCourse) {
+          await window.AcademyView.openCourse(courseId, lessonId);
+        }
+      }
+      return;
+    }
 
     const page = item.page || null;
     if (item.kind === 'journal' || String(item.docId || '').startsWith('journal:')) {

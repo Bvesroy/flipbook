@@ -75,6 +75,9 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
       title: journal.title,
       subtitle: journal.subtitle,
       author: journal.author,
+      collection: journal.collection || 'General',
+      notebookType: journal.notebookType || 'standard',
+      tags: Array.isArray(journal.tags) ? journal.tags : [],
       pageCount: journal.pageCount,
       paper: journal.paper.type,
       format: journal.format,
@@ -134,9 +137,13 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
       if (count) entries = rebuildIndex();
     }
     let result = entries.slice();
+    if (options.collection) {
+      const targetCollection = String(options.collection).trim();
+      result = result.filter((entry) => (entry.collection || 'General') === targetCollection);
+    }
     if (query) {
       result = result.filter((entry) => {
-        const haystack = `${entry.title} ${entry.subtitle} ${entry.author}`.toLowerCase();
+        const haystack = `${entry.title} ${entry.subtitle} ${entry.author} ${entry.collection || ''}`.toLowerCase();
         return haystack.includes(query);
       });
     }
@@ -198,6 +205,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
   }
 
   function remove(id) {
+    const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
     const file = journalFile(id);
     let existed = false;
     try {
@@ -206,12 +214,41 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     } catch (_) {
       existed = false;
     }
+    if (safeId) {
+      try {
+        fsModule.rmSync(path.join(root, 'assets', safeId), { recursive: true, force: true });
+      } catch (_) {
+        /* best effort cleanup */
+      }
+      try {
+        fsModule.unlinkSync(path.join(root, 'history', `${safeId}.json`));
+      } catch (_) {
+        /* best effort cleanup */
+      }
+    }
     const index = loadIndex();
     const before = index.entries.length;
     index.entries = index.entries.filter((entry) => entry.id !== String(id));
     if (index.entries.length !== before) saveIndex(index);
     pageTextCache.delete(String(id));
     return existed;
+  }
+
+  function listCollections() {
+    const entries = list();
+    const seen = new Set();
+    for (const entry of entries) {
+      seen.add(entry.collection || 'General');
+    }
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
+  }
+
+  function setCollection(id, collection) {
+    const clean = String(collection == null ? '' : collection)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80) || 'General';
+    return update(id, { collection: clean });
   }
 
   function duplicate(id, patch = {}) {
@@ -248,6 +285,170 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     upsertSummary(next);
     pageTextCache.delete(next.id);
     return next.pages[index];
+  }
+
+  function reorderPages(id, fromIndex, toIndex) {
+    const current = get(id);
+    if (!current) throw new Error('journal not found');
+    const rawFrom = Number(fromIndex);
+    const rawTo = Number(toIndex);
+    if (fromIndex == null || toIndex == null || !Number.isFinite(rawFrom) || !Number.isFinite(rawTo)) {
+      throw new Error('page index is required');
+    }
+    const count = current.pages.length;
+    const from = Math.max(0, Math.min(count - 1, Math.trunc(rawFrom)));
+    const to = Math.max(0, Math.min(count - 1, Math.trunc(rawTo)));
+    if (from === to) return current;
+
+    const order = current.pages.map((_, i) => i + 1);
+    const [movedPageNum] = order.splice(from, 1);
+    order.splice(to, 0, movedPageNum);
+
+    const newPageForOld = new Map();
+    order.forEach((oldPageNum, newIdx) => {
+      newPageForOld.set(oldPageNum, newIdx + 1);
+    });
+
+    const pages = current.pages.slice();
+    const [movedPage] = pages.splice(from, 1);
+    pages.splice(to, 0, movedPage);
+
+    const bookmarks = current.bookmarks.map((bm) => ({
+      ...bm,
+      page: newPageForOld.get(bm.page) || bm.page
+    }));
+    const recentPages = current.recentPages.map((p) => newPageForOld.get(p) || p);
+    const tocEntries = current.toc.map((entry) => ({
+      ...entry,
+      page: newPageForOld.get(entry.page) || entry.page
+    }));
+    const lastPage = newPageForOld.get(current.lastPage) || current.lastPage;
+
+    return put({
+      ...current,
+      pages,
+      bookmarks,
+      recentPages,
+      toc: tocEntries,
+      lastPage
+    });
+  }
+
+  function duplicatePage(id, pageNumber) {
+    const current = get(id);
+    if (!current) throw new Error('journal not found');
+    const index = Math.round(Number(pageNumber)) - 1;
+    if (!Number.isFinite(index) || index < 0 || index >= current.pages.length) {
+      throw new Error('page out of range');
+    }
+    const targetPageNum = index + 1;
+    const copy = JSON.parse(JSON.stringify(current.pages[index]));
+    copy.id = schema.newId('page');
+
+    const pages = current.pages.slice();
+    pages.splice(index + 1, 0, copy);
+
+    const shift = (p) => (p > targetPageNum ? p + 1 : p);
+    const bookmarks = current.bookmarks.map((bm) => ({ ...bm, page: shift(bm.page) }));
+    const recentPages = current.recentPages.map(shift);
+    const tocEntries = current.toc.map((entry) => ({ ...entry, page: shift(entry.page) }));
+    const lastPage = shift(current.lastPage);
+
+    return put({
+      ...current,
+      pages,
+      bookmarks,
+      recentPages,
+      toc: tocEntries,
+      lastPage
+    });
+  }
+
+  function insertPage(id, afterPage = null, pageData = {}) {
+    const current = get(id);
+    if (!current) throw new Error('journal not found');
+    const count = current.pages.length;
+    let insertAt = count;
+    if (afterPage != null) {
+      const n = Number(afterPage);
+      if (!Number.isFinite(n)) throw new Error('invalid afterPage');
+      insertAt = Math.max(0, Math.min(count, Math.trunc(n)));
+    }
+    const rawPage = pageData && typeof pageData === 'object' ? pageData : {};
+    const newPage = {
+      background: current.paper.type,
+      paper: current.paper,
+      ...rawPage,
+      id: schema.newId('page')
+    };
+
+    const pages = current.pages.slice();
+    pages.splice(insertAt, 0, newPage);
+
+    const shift = (p) => (p > insertAt ? p + 1 : p);
+    const bookmarks = current.bookmarks.map((bm) => ({ ...bm, page: shift(bm.page) }));
+    const recentPages = current.recentPages.map(shift);
+    const tocEntries = current.toc.map((entry) => ({ ...entry, page: shift(entry.page) }));
+    const lastPage = shift(current.lastPage);
+
+    return put({
+      ...current,
+      pages,
+      bookmarks,
+      recentPages,
+      toc: tocEntries,
+      lastPage
+    });
+  }
+
+  function deletePage(id, pageNumber) {
+    const current = get(id);
+    if (!current) throw new Error('journal not found');
+    const index = Math.round(Number(pageNumber)) - 1;
+    if (!Number.isFinite(index) || index < 0 || index >= current.pages.length) {
+      throw new Error('page out of range');
+    }
+
+    if (current.pages.length === 1) {
+      const only = current.pages[0];
+      const emptied = {
+        id: only.id,
+        background: only.background,
+        paper: only.paper,
+        decorations: only.decorations
+      };
+      return put({
+        ...current,
+        pages: [emptied]
+      });
+    }
+
+    const targetPageNum = index + 1;
+    const pages = current.pages.slice();
+    pages.splice(index, 1);
+
+    const shift = (p) => (p > targetPageNum ? p - 1 : p);
+    const bookmarks = current.bookmarks
+      .filter((bm) => bm.page !== targetPageNum)
+      .map((bm) => ({ ...bm, page: shift(bm.page) }));
+    const recentPages = current.recentPages
+      .filter((p) => p !== targetPageNum)
+      .map(shift);
+    const tocEntries = current.toc
+      .filter((entry) => entry.page !== targetPageNum)
+      .map((entry) => ({ ...entry, page: shift(entry.page) }));
+    const lastPage = current.lastPage === targetPageNum
+      ? Math.min(targetPageNum, pages.length)
+      : shift(current.lastPage);
+
+    return put({
+      ...current,
+      pages,
+      bookmarks,
+      recentPages,
+      toc: tocEntries,
+      lastPage
+    });
   }
 
   function markOpened(id, page = null) {
@@ -377,12 +578,18 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     dir: root,
     ensure,
     list,
+    listCollections,
+    setCollection,
     get,
     exists,
     create,
     put,
     update,
     updatePage,
+    reorderPages,
+    duplicatePage,
+    insertPage,
+    deletePage,
     remove,
     duplicate,
     markOpened,

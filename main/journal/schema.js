@@ -26,19 +26,67 @@ const crypto = require('node:crypto');
 
 const SCHEMA_VERSION = 1;
 
-const PAPER_TYPES = Object.freeze(['plain', 'ruled', 'dotted', 'grid', 'aged', 'cream', 'kraft', 'black']);
+const PAPER_TYPES = Object.freeze([
+  'plain',
+  'ruled',
+  'dotted',
+  'grid',
+  'aged',
+  'cream',
+  'kraft',
+  'black',
+  'parchment',
+  'vintage',
+  'blueprint',
+  'scientific'
+]);
 const DECORATION_TYPES = Object.freeze(['header', 'footer', 'pageNumber', 'margin', 'stamp', 'sticker', 'washitape', 'divider']);
 const STROKE_TOOLS = Object.freeze(['pen', 'pencil', 'marker', 'brush']);
 // Reading direction. Additive: a journal written before this field existed is a
 // left-to-right journal, which is what every page it contains already assumes.
 const DIRECTIONS = Object.freeze(['ltr', 'rtl']);
+const THEMES = Object.freeze(['auto', 'light', 'dark']);
 
 // How the document was last read. This lives on the document rather than only in
 // a tab because a journal outlives any one session: reopening it should put the
 // reader back in the presentation it was left in.
 const VIEW_MODES = Object.freeze(['book', 'single', 'double', 'scroll', 'grid']);
 const FLIP_SPEEDS = Object.freeze(['slow', 'normal', 'quick', 'instant']);
-const TEXT_STYLES = Object.freeze(['title', 'subtitle', 'body', 'caption', 'quote', 'list', 'date', 'heading']);
+const TEXT_STYLES = Object.freeze([
+  'title',
+  'subtitle',
+  'body',
+  'caption',
+  'quote',
+  'list',
+  'date',
+  'heading',
+  'callout',
+  'code',
+  'math',
+  'chem',
+  'diagram',
+  'ai_note',
+  'handwriting'
+]);
+const NOTEBOOK_TYPES = Object.freeze(['standard', 'research', 'daily']);
+const REFERENCE_TYPES = Object.freeze(['article', 'book', 'paper', 'web', 'note', 'course']);
+const LINK_TARGET_TYPES = Object.freeze(['journal', 'book', 'paper', 'concept', 'course', 'lecture']);
+const TASK_PRIORITIES = Object.freeze(['low', 'medium', 'high']);
+const FONT_FAMILIES = Object.freeze([
+  'serif',
+  'sans',
+  'mono',
+  'handwriting-caveat',
+  'handwriting-kalam',
+  'handwriting-patrick',
+  'handwriting-architect'
+]);
+const CALLOUT_TONES = Object.freeze(['note', 'tip', 'warn', 'important']);
+const LIST_KINDS = Object.freeze(['bullet', 'numbered', 'check']);
+const TABLE_STYLES = Object.freeze(['default', 'minimal', 'striped', 'bordered', 'scientific']);
+const SHAPE_KINDS = Object.freeze(['arrow', 'circle', 'rect', 'line', 'sketch']);
+const EMBED_KINDS = Object.freeze(['image', 'gif', 'video', 'audio', 'pdf', 'document', 'math', 'diagram', 'link']);
 const PAGE_FORMATS = Object.freeze({
   a4: { width: 595, height: 842 },
   a5: { width: 420, height: 595 },
@@ -49,9 +97,24 @@ const PAGE_FORMATS = Object.freeze({
 
 const MAX_PAGES = 2000;
 const MAX_TITLE = 200;
+const MAX_COLLECTION = 80;
+const MAX_COLLECTIONS = 24;
+const MAX_TAGS = 20;
+const MAX_JOURNAL_TAGS = 50;
+const MAX_PAGE_TAGS = 32;
+const MAX_TAG_LENGTH = 64;
+const MAX_REFERENCES = 500;
+const MAX_LINKS = 500;
+const MAX_AI_HISTORY = 50;
 const MAX_TEXT = 20000;
 const MAX_STROKES = 4000;
 const MAX_POINTS = 4000;
+const MAX_TABLES = 50;
+const MAX_TABLE_ROWS = 100;
+const MAX_TABLE_COLS = 30;
+const MAX_STICKY_NOTES = 100;
+const MAX_SHAPES = 500;
+const MAX_EMBEDS = 100;
 
 const clamp = (value, min, max, fallback) => {
   const n = Number(value);
@@ -81,21 +144,261 @@ function newId(prefix) {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 }
 
+const asDateString = (value) => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+};
+
+const asIsoString = (value, fallback = null) => {
+  if (value == null) return fallback;
+  const trimmed = asString(value, 40).trim();
+  return trimmed || fallback;
+};
+
+const asNullablePage = (value) => {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(clamp(n, 1, 100000, 1));
+};
+
+function normalizeTags(input, maxCount = MAX_JOURNAL_TAGS) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of asArray(input)) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') continue;
+    const tag = asString(raw, 256).trim().toLowerCase().slice(0, MAX_TAG_LENGTH);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    result.push(tag);
+    if (result.length >= maxCount) break;
+  }
+  return result;
+}
+
+function normalizeCollections(input) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of asArray(input)) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') continue;
+    const col = asString(raw, 256).trim().slice(0, MAX_COLLECTION);
+    if (!col || seen.has(col)) continue;
+    seen.add(col);
+    result.push(col);
+    if (result.length >= MAX_COLLECTIONS) break;
+  }
+  return result;
+}
+
+function normalizeSourceRef(input) {
+  if (!input || typeof input !== 'object') return null;
+  const id = asString(input.id, 120);
+  const type = asString(input.type, 40);
+  if (!id && !type) return null;
+  return {
+    type: type || 'note',
+    id,
+    page: asNullablePage(input.page),
+    highlightId: input.highlightId ? asString(input.highlightId, 120) : null,
+    quote: asString(input.quote, 2000),
+    label: asString(input.label, 200)
+  };
+}
+
+function normalizeReferences(input, now) {
+  return asArray(input)
+    .slice(0, MAX_REFERENCES)
+    .map((entry, i) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const yearRaw = entry.year;
+      const year =
+        yearRaw == null || yearRaw === ''
+          ? null
+          : Number.isFinite(Number(yearRaw))
+            ? Math.round(clamp(yearRaw, -9999, 9999, 0))
+            : null;
+      return {
+        id: entry.id ? asString(entry.id, 64) : `ref_${i}`,
+        type: REFERENCE_TYPES.includes(entry.type) ? entry.type : 'article',
+        title: asTitle(entry.title, MAX_TITLE),
+        authors: asArray(entry.authors)
+          .map((a) => asTitle(a, 120))
+          .filter(Boolean)
+          .slice(0, 50),
+        year,
+        venue: asTitle(entry.venue, 200),
+        doi: asString(entry.doi, 200).trim(),
+        url: asString(entry.url, 1000).trim(),
+        bookId: entry.bookId ? asString(entry.bookId, 120) : null,
+        page: asNullablePage(entry.page),
+        highlightId: entry.highlightId ? asString(entry.highlightId, 120) : null,
+        quote: asString(entry.quote, 4000),
+        bibtex: asString(entry.bibtex, 8000),
+        createdAt: asIsoString(entry.createdAt, now)
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeLinks(input, now, options = {}) {
+  const includePageFields = Boolean(options.includePageFields);
+  return asArray(input)
+    .slice(0, MAX_LINKS)
+    .map((entry, i) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const link = {
+        id: entry.id ? asString(entry.id, 64) : `lnk_${i}`,
+        targetType: LINK_TARGET_TYPES.includes(entry.targetType) ? entry.targetType : 'concept',
+        targetId: asString(entry.targetId, 120),
+        page: asNullablePage(entry.page),
+        label: asString(entry.label, 200),
+        relation: asString(entry.relation, 80),
+        createdAt: asIsoString(entry.createdAt, now)
+      };
+      if (includePageFields) {
+        link.quote = asString(entry.quote, 4000);
+        link.highlightId = entry.highlightId ? asString(entry.highlightId, 120) : null;
+      }
+      return link;
+    })
+    .filter(Boolean);
+}
+
+function normalizeTasks(input, now) {
+  return asArray(input)
+    .slice(0, 500)
+    .map((entry, i) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const text = asString(entry.text, 500);
+      if (!text) return null;
+      return {
+        id: entry.id ? asString(entry.id, 64) : `tsk_${i}`,
+        text,
+        done: Boolean(entry.done),
+        priority: TASK_PRIORITIES.includes(entry.priority) ? entry.priority : 'medium',
+        dueDate: asIsoString(entry.dueDate, null),
+        habitId: entry.habitId ? asString(entry.habitId, 64) : null,
+        createdAt: asIsoString(entry.createdAt, now),
+        completedAt: asIsoString(entry.completedAt, null)
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeHabits(input, now) {
+  return asArray(input)
+    .slice(0, 200)
+    .map((entry, i) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const name = asTitle(entry.name, 120);
+      if (!name) return null;
+      const seenDates = new Set();
+      const completedDates = [];
+      for (const rawDate of asArray(entry.completedDates)) {
+        const d = asDateString(rawDate);
+        if (!d || seenDates.has(d)) continue;
+        seenDates.add(d);
+        completedDates.push(d);
+        if (completedDates.length >= 1000) break;
+      }
+      return {
+        id: entry.id ? asString(entry.id, 64) : `hab_${i}`,
+        name,
+        target: clamp(entry.target, 1, 1000, 1),
+        unit: asString(entry.unit, 40),
+        completedDates,
+        streak: Math.round(clamp(entry.streak, 0, 100000, 0)),
+        createdAt: asIsoString(entry.createdAt, now)
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeGoals(input, now) {
+  return asArray(input)
+    .slice(0, 200)
+    .map((entry, i) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const title = asTitle(entry.title, MAX_TITLE);
+      if (!title) return null;
+      return {
+        id: entry.id ? asString(entry.id, 64) : `gol_${i}`,
+        title,
+        progress: clamp(entry.progress, 0, 1000000, 0),
+        target: clamp(entry.target, 0, 1000000, 1),
+        unit: asString(entry.unit, 40),
+        done: Boolean(entry.done),
+        createdAt: asIsoString(entry.createdAt, now)
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeCitations(input) {
+  return asArray(input)
+    .slice(0, MAX_REFERENCES)
+    .map((entry) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const refId = asString(entry.refId, 64);
+      if (!refId) return null;
+      return {
+        refId,
+        page: asNullablePage(entry.page),
+        quote: asString(entry.quote, 4000),
+        highlightId: entry.highlightId ? asString(entry.highlightId, 120) : null
+      };
+    })
+    .filter(Boolean);
+}
+
+function normalizeAiHistory(input, now) {
+  return asArray(input)
+    .slice(0, MAX_AI_HISTORY)
+    .map((entry, i) => {
+      if (!entry || typeof entry !== 'object') return null;
+      return {
+        id: entry.id ? asString(entry.id, 64) : `ai_${i}`,
+        action: asString(entry.action, 80),
+        sourceBlockIds: asArray(entry.sourceBlockIds)
+          .map((id) => asString(id, 64))
+          .filter(Boolean)
+          .slice(0, 100),
+        resultPreview: asString(entry.resultPreview, 500),
+        model: asString(entry.model, 80),
+        createdAt: asIsoString(entry.createdAt, now)
+      };
+    })
+    .filter(Boolean);
+}
+
 // --------------------------------- paper ------------------------------------
 
 function normalizePaper(input) {
   const source = input && typeof input === 'object' ? input : {};
   const type = PAPER_TYPES.includes(source.type) ? source.type : 'ruled';
+  const defaultInk = type === 'black' ? '#ece8df' : type === 'blueprint' ? '#e8f1ff' : '#23201c';
+  const defaultAccent =
+    type === 'blueprint'
+      ? '#7fb3e6'
+      : type === 'scientific'
+        ? '#3b6e8c'
+        : type === 'parchment'
+          ? '#7a5c36'
+          : type === 'vintage'
+            ? '#8b5e3c'
+            : '#8a6a3f';
+  const texturedPaper = type === 'aged' || type === 'kraft' || type === 'parchment' || type === 'vintage';
   return {
     type,
     // A colour override lets a journal keep its identity while sharing a
     // ruling style with every other journal.
     background: asColor(source.background, null),
-    ink: asColor(source.ink, '#23201c'),
-    accent: asColor(source.accent, '#8a6a3f'),
+    ink: asColor(source.ink, defaultInk),
+    accent: asColor(source.accent, defaultAccent),
     ruleSpacing: clamp(source.ruleSpacing, 12, 64, 28),
     margin: clamp(source.margin, 0, 160, 56),
-    texture: clamp(source.texture, 0, 1, type === 'aged' || type === 'kraft' ? 0.55 : 0.18)
+    texture: clamp(source.texture, 0, 1, texturedPaper ? 0.55 : 0.18)
   };
 }
 
@@ -150,6 +453,8 @@ function normalizeTextBlock(input, index) {
   const source = input && typeof input === 'object' ? input : {};
   const text = asString(source.text, MAX_TEXT);
   if (!text) return null;
+  const rawW = source.w != null ? source.w : source.width;
+  const w = rawW == null ? null : clamp(rawW, 0.05, 1, 0.8);
   return {
     id: source.id ? asString(source.id, 64) : `txt_${index}`,
     style: TEXT_STYLES.includes(source.style) ? source.style : 'body',
@@ -158,16 +463,147 @@ function normalizeTextBlock(input, index) {
     // reading order, which is what a journal typed into linearly wants.
     x: source.x == null ? null : clamp(source.x, 0, 1, 0),
     y: source.y == null ? null : clamp(source.y, 0, 1, 0),
-    width: source.width == null ? null : clamp(source.width, 0.05, 1, 0.8),
+    width: w,
+    w,
+    h: source.h == null ? null : clamp(source.h, 0.02, 1, 0.2),
     align: ['left', 'center', 'right', 'justify'].includes(source.align) ? source.align : 'left',
     font: asString(source.font, 80) || null,
-    size: clamp(source.size, 6, 96, 14)
+    fontFamily: FONT_FAMILIES.includes(source.fontFamily) ? source.fontFamily : null,
+    size: clamp(source.size, 6, 96, 14),
+    color: asColor(source.color, null),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
+    calloutTone: CALLOUT_TONES.includes(source.calloutTone) ? source.calloutTone : 'note',
+    listKind: LIST_KINDS.includes(source.listKind) ? source.listKind : null,
+    checked: Boolean(source.checked),
+    sourceRef: normalizeSourceRef(source.sourceRef),
+    timestamp: asIsoString(source.timestamp, null),
+    aiGenerated: Boolean(source.aiGenerated)
   };
 }
 
 function normalizeText(input) {
   return asArray(input)
     .map(normalizeTextBlock)
+    .filter(Boolean);
+}
+
+// --------------------------------- tables ----------------------------------
+
+function normalizeTable(input, index) {
+  const source = input && typeof input === 'object' ? input : {};
+  const rows = asArray(source.rows)
+    .filter((row) => Array.isArray(row))
+    .slice(0, MAX_TABLE_ROWS)
+    .map((row) => row.slice(0, MAX_TABLE_COLS).map((cell) => asString(cell, 1000)));
+  if (!rows.length) return null;
+  return {
+    id: source.id ? asString(source.id, 64) : `tbl_${index}`,
+    x: clamp(source.x, 0, 1, 0.1),
+    y: clamp(source.y, 0, 1, 0.1),
+    w: clamp(source.w, 0.05, 1, 0.8),
+    h: clamp(source.h, 0.04, 1, 0.25),
+    rows,
+    headerRow: Boolean(source.headerRow),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
+    style: TABLE_STYLES.includes(source.style) ? source.style : 'default'
+  };
+}
+
+function normalizeTables(input) {
+  return asArray(input)
+    .slice(0, MAX_TABLES)
+    .map(normalizeTable)
+    .filter(Boolean);
+}
+
+// ------------------------------ sticky notes -------------------------------
+
+function normalizeStickyNote(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  const source = input;
+  return {
+    id: source.id ? asString(source.id, 64) : `note_${index}`,
+    text: asString(source.text, 4000),
+    color: asColor(source.color, '#fff3a8'),
+    x: clamp(source.x, 0, 1, 0.15),
+    y: clamp(source.y, 0, 1, 0.15),
+    w: clamp(source.w, 0.05, 1, 0.28),
+    h: clamp(source.h, 0.05, 1, 0.24),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 20))
+  };
+}
+
+function normalizeStickyNotes(input) {
+  return asArray(input)
+    .slice(0, MAX_STICKY_NOTES)
+    .map(normalizeStickyNote)
+    .filter(Boolean);
+}
+
+// --------------------------------- shapes ----------------------------------
+
+function normalizeShape(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  const source = input;
+  return {
+    id: source.id ? asString(source.id, 64) : `shp_${index}`,
+    kind: SHAPE_KINDS.includes(source.kind) ? source.kind : 'rect',
+    x: clamp(source.x, 0, 1, 0.2),
+    y: clamp(source.y, 0, 1, 0.2),
+    w: clamp(source.w, 0.01, 1, 0.25),
+    h: clamp(source.h, 0.01, 1, 0.2),
+    x2: source.x2 == null ? null : clamp(source.x2, 0, 1, 0.5),
+    y2: source.y2 == null ? null : clamp(source.y2, 0, 1, 0.5),
+    points: Array.isArray(source.points) ? normalizePoints(source.points) : [],
+    color: asColor(source.color, '#23201c'),
+    fill: asColor(source.fill, null),
+    strokeWidth: clamp(source.strokeWidth, 0.5, 24, 2),
+    opacity: clamp(source.opacity, 0.05, 1, 1),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10))
+  };
+}
+
+function normalizeShapes(input) {
+  return asArray(input)
+    .slice(0, MAX_SHAPES)
+    .map(normalizeShape)
+    .filter(Boolean);
+}
+
+// --------------------------------- embeds ----------------------------------
+
+function normalizeEmbed(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  const source = input;
+  return {
+    id: source.id ? asString(source.id, 64) : `emb_${index}`,
+    kind: EMBED_KINDS.includes(source.kind) ? source.kind : 'image',
+    assetId: asString(source.assetId, 128) || null,
+    src: asString(source.src, 4096) || null,
+    title: asString(source.title, 200),
+    caption: asString(source.caption, 500),
+    latex: asString(source.latex, 4000),
+    diagramSpec: asString(source.diagramSpec, 10000),
+    url: asString(source.url, 2048) || null,
+    targetPage: source.targetPage == null ? null : Math.round(clamp(source.targetPage, 1, MAX_PAGES, 1)),
+    x: clamp(source.x, 0, 1, 0.15),
+    y: clamp(source.y, 0, 1, 0.15),
+    w: clamp(source.w, 0.04, 1, 0.5),
+    h: clamp(source.h, 0.04, 1, 0.35),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
+    opacity: clamp(source.opacity, 0.05, 1, 1)
+  };
+}
+
+function normalizeEmbeds(input) {
+  return asArray(input)
+    .slice(0, MAX_EMBEDS)
+    .map(normalizeEmbed)
     .filter(Boolean);
 }
 
@@ -196,6 +632,7 @@ function normalizePage(input, index, format) {
   // A page may override the document paper: that is how a printed insert or a
   // photograph page sits inside an otherwise ruled journal.
   const background = PAPER_TYPES.includes(source.background) ? source.background : paper.type;
+  const now = new Date().toISOString();
   return {
     id: source.id ? asString(source.id, 64) : `pg_${index + 1}`,
     number: index + 1,
@@ -205,12 +642,26 @@ function normalizePage(input, index, format) {
     stickers: asArray(source.stickers).map(normalizeSticker).filter(Boolean).slice(0, 200),
     text: normalizeText(source.text),
     strokes: normalizeStrokes(source.strokes),
+    tables: normalizeTables(source.tables),
+    stickyNotes: normalizeStickyNotes(source.stickyNotes),
+    shapes: normalizeShapes(source.shapes),
+    embeds: normalizeEmbeds(source.embeds),
     // Page-level layout provenance: 'hand' means the strokes came from a pen,
     // 'type' means text, 'mixed' means both. The renderer only uses it to pick
     // a default ink colour for new strokes.
     origin: ['hand', 'type', 'mixed', 'import'].includes(source.origin) ? source.origin : 'mixed',
     width: format.width,
-    height: format.height
+    height: format.height,
+    tags: normalizeTags(source.tags, MAX_PAGE_TAGS),
+    date: asDateString(source.date),
+    tasks: normalizeTasks(source.tasks, now),
+    habits: normalizeHabits(source.habits, now),
+    goals: normalizeGoals(source.goals, now),
+    links: normalizeLinks(source.links, now, { includePageFields: true }),
+    citations: normalizeCitations(source.citations),
+    aiHistory: normalizeAiHistory(source.aiHistory, now),
+    createdAt: asIsoString(source.createdAt, now),
+    updatedAt: asIsoString(source.updatedAt, now)
   };
 }
 
@@ -286,6 +737,9 @@ function normalizeJournal(input, options = {}) {
     title: asTitle(source.title, MAX_TITLE) || 'Untitled Journal',
     subtitle: asTitle(source.subtitle, MAX_TITLE),
     author: asTitle(source.author, 120),
+    collection: asTitle(source.collection, MAX_COLLECTION) || 'General',
+    tags: normalizeTags(source.tags),
+    theme: THEMES.includes(source.theme) ? source.theme : 'auto',
     direction: DIRECTIONS.includes(source.direction) ? source.direction : 'ltr',
     viewMode: VIEW_MODES.includes(source.viewMode) ? source.viewMode : 'book',
     flipSpeed: FLIP_SPEEDS.includes(source.flipSpeed) ? source.flipSpeed : 'normal',
@@ -298,6 +752,11 @@ function normalizeJournal(input, options = {}) {
     bookmarks: normalizeBookmarks(source.bookmarks, pageCount),
     recentPages: normalizeRecentPages(source.recentPages, pageCount),
     lastPage: Math.round(clamp(source.lastPage, 1, pageCount, 1)),
+    notebookType: NOTEBOOK_TYPES.includes(source.notebookType) ? source.notebookType : 'standard',
+    tags: normalizeTags(source.tags, MAX_JOURNAL_TAGS),
+    collections: normalizeCollections(source.collections),
+    references: normalizeReferences(source.references, now),
+    links: normalizeLinks(source.links, now),
     createdAt: asString(source.createdAt, 40) || now,
     updatedAt: asString(source.updatedAt, 40) || now,
     lastOpenedAt: asString(source.lastOpenedAt, 40) || null,
@@ -316,6 +775,9 @@ function toBookRecord(journal) {
     title: doc.title,
     subtitle: doc.subtitle,
     author: doc.author,
+    collection: doc.collection,
+    tags: doc.tags,
+    theme: doc.theme,
     pageCount: doc.pageCount,
     lastPage: doc.lastPage,
     source: 'journal',
@@ -391,6 +853,17 @@ module.exports = {
   DECORATION_TYPES,
   STROKE_TOOLS,
   TEXT_STYLES,
+  NOTEBOOK_TYPES,
+  REFERENCE_TYPES,
+  LINK_TARGET_TYPES,
+  TASK_PRIORITIES,
+  FONT_FAMILIES,
+  CALLOUT_TONES,
+  LIST_KINDS,
+  TABLE_STYLES,
+  SHAPE_KINDS,
+  EMBED_KINDS,
+  THEMES,
   DIRECTIONS,
   VIEW_MODES,
   FLIP_SPEEDS,
@@ -402,6 +875,11 @@ module.exports = {
   normalizePaper,
   normalizeStrokes,
   normalizeText,
+  normalizeTables,
+  normalizeStickyNotes,
+  normalizeShapes,
+  normalizeEmbeds,
+  normalizeTags,
   normalizeFormat,
   normalizeToc,
   toBookRecord,

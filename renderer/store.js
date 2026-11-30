@@ -31,6 +31,8 @@
     learnFolderId: null,
     learnCourseId: null,
     learnCategoryId: null,
+    academyCourseId: null,
+    academyLessonId: null,
     shelf: localStorage.getItem('flipbook.shelf') || 'all',
     authorName: null,
     layout: localStorage.getItem('flipbook.layout') || 'grid',
@@ -219,14 +221,21 @@
       learnFolderId: state.learnFolderId,
       learnCourseId: state.learnCourseId,
       learnCategoryId: state.learnCategoryId,
+      academyCourseId: state.academyCourseId,
+      academyLessonId: state.academyLessonId,
       authorName: state.authorName,
       query: state.query,
       searchFilters: Object.assign({}, state.searchFilters)
     };
   }
 
+  function normalizeView(view) {
+    return view === 'academy' ? 'corsoe' : view;
+  }
+
   function restore(snap) {
-    set({ ...snap, selectionId: null, inspectorOpen: false });
+    const next = snap && snap.view === 'academy' ? { ...snap, view: 'corsoe' } : snap;
+    set({ ...next, selectionId: null, inspectorOpen: false });
   }
 
   function navigate(view, opts = {}) {
@@ -237,7 +246,7 @@
     forwardStack.length = 0;
 
     set({
-      view,
+      view: normalizeView(view),
       collectionId: opts.collectionId ?? null,
       allBooksCollectionId: opts.allBooksCollectionId ?? null,
       categoryId: opts.categoryId ?? null,
@@ -255,6 +264,8 @@
       learnFolderId: opts.learnFolderId ?? null,
       learnCourseId: opts.learnCourseId ?? null,
       learnCategoryId: opts.learnCategoryId ?? null,
+      academyCourseId: opts.academyCourseId ?? null,
+      academyLessonId: opts.academyLessonId ?? null,
       authorName: opts.authorName ?? null,
       query: opts.query ?? '',
       selectionId: null,
@@ -390,6 +401,29 @@
       navigate('discovery', {
         discoveryView: view || 'discover',
         discoveryId: opts.id ?? null
+      });
+    },
+    /** Navigate to Corsoe (aliased as Academy), optionally opening a specific course/lesson. */
+    openAcademy(courseId = null, lessonId = null) {
+      const isCorsoeWin = new URLSearchParams(window.location.search).get('window') === 'corsoe';
+      if (!isCorsoeWin && window.flipbook && typeof window.flipbook.openCorsoeWindow === 'function') {
+        window.flipbook.openCorsoeWindow({ courseId: courseId ?? null, lessonId: lessonId ?? null });
+        return;
+      }
+      navigate('corsoe', {
+        academyCourseId: courseId ?? null,
+        academyLessonId: lessonId ?? null
+      });
+    },
+    openCorsoe(courseId = null, lessonId = null) {
+      const isCorsoeWin = new URLSearchParams(window.location.search).get('window') === 'corsoe';
+      if (!isCorsoeWin && window.flipbook && typeof window.flipbook.openCorsoeWindow === 'function') {
+        window.flipbook.openCorsoeWindow({ courseId: courseId ?? null, lessonId: lessonId ?? null });
+        return;
+      }
+      navigate('corsoe', {
+        academyCourseId: courseId ?? null,
+        academyLessonId: lessonId ?? null
       });
     },
     enterFolder,

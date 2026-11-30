@@ -64,6 +64,13 @@ const { createReadingService, registerReadingIpc } = require('./reading');
 const { createLearnService, registerLearnIpc } = require('./learn');
 // Batch 3: advanced learning — ten additive engines behind a new `learn3:*` namespace.
 const { createLearn3Service, registerLearn3Ipc } = require('./learn/batch3');
+const { ensureAcademySchema, seedAcademyCatalog } = require('./academy');
+const { createAcademyService } = require('./academy/service');
+const { createRepoSync } = require('./academy/repo-sync');
+const { createAcademyTransfer } = require('./academy/transfer');
+const { createAcademyLinks } = require('./academy/links');
+const { createAcademyAiBridge } = require('./academy/ai-bridge');
+const { registerAcademyIpc } = require('./academy/ipc');
 const { createJournalService, registerJournalIpc } = require('./journal');
 const { exportAnnotatedPdf, readCatalog: readHandwritingCatalog } = require('./export-pdf');
 const {
@@ -92,6 +99,7 @@ const { registerExplorerIpc } = require('./explorer/ipc');
 const { openRemote, revalidate, normalizeShareUrl, probe, pdfSource, listDriveFolder, FULL_OPEN_WINDOW } = require('./stream');
 const { resolveFolder, resolveChildFolder, listLocalFolder, encodeBookmark, isReadable } = require('./folders');
 const { extractFolderBooks } = require('./folder-extract');
+const { createFolderWatcher } = require('./folder-watcher');
 const {
   createOfflineDownloader,
   revalidateAll,
@@ -266,12 +274,16 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
   // page text and OCR is created further down and arrives as a getter. Creating
   // it is additive — a failure degrades search to "not ready" but never stops a
   // PDF opening, so the whole construction is guarded.
+  let academyService = null;
+  let academyLinks = null;
   let searchService = null;
   try {
     searchService = createSearchService({
       store,
       text: () => textEngine,
       journals: () => journalService,
+      academy: () => academyService,
+      academyLinks: () => academyLinks,
       broadcast: undefined,
       emit: (channel, payload) => {
         for (const win of require('electron').BrowserWindow.getAllWindows()) {
@@ -350,6 +362,30 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     console.error('[learn3] service unavailable:', err && err.message);
   }
 
+  // Academy: curated university video courses, collections, learning paths,
+  // analytics, repo sync, cross-links, and AI study bridge.
+  let academyRepoSync = null;
+  let academyTransfer = null;
+  const broadcastAcademy = (channel, payload) => {
+    for (const win of require('electron').BrowserWindow.getAllWindows()) {
+      if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+    }
+  };
+  try {
+    const academyDb = store.getDb();
+    ensureAcademySchema(academyDb);
+    seedAcademyCatalog(academyDb);
+    const academyLog = quiet ? { warn: () => {}, log: () => {}, error: () => {} } : console;
+    academyService = createAcademyService({ db: academyDb, emit: broadcastAcademy, log: academyLog });
+    academyRepoSync = createRepoSync({ db: academyDb, emit: broadcastAcademy, log: academyLog });
+    academyTransfer = createAcademyTransfer({ db: academyDb, emit: broadcastAcademy });
+    academyLinks = createAcademyLinks({ db: academyDb, emit: broadcastAcademy, log: academyLog });
+  } catch (err) {
+    if (!quiet) console.error('[academy] service unavailable:', err && err.message);
+    academyService = null;
+    academyLinks = null;
+  }
+
   // Journals: a document type the reader owns. Files, not rows, so a save
   // while drawing never queues behind the library indexer and the document is
   // portable by copy. Created before the window opens so a first launch can
@@ -357,6 +393,7 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
   const journalsDir = path.join(userData, 'journals');
   const journalService = createJournalService({
     userData,
+    db: store && store.db ? store.db : null,
     log: quiet ? () => {} : (msg) => console.log('[journal]', msg)
   });
   const broadcastJournal = (channel, payload) => {
@@ -1123,6 +1160,26 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     return { imported, failed: errors.length, errors };
   }
 
+  const folderWatcher = createFolderWatcher({
+    store,
+    walkBooks,
+    importOne,
+    onBooksAdded: ({ collection, books }) => {
+      if (books.length) {
+        scheduleAutoOrganize('folder-watch');
+        indexBooksSoon(books);
+      }
+      broadcast('folders:collectionUpdated', { collection, books });
+    },
+    onError: (err) => {
+      if (!quiet) console.warn('[folder-watcher]', err && err.message);
+    }
+  });
+  folderWatcher.startAll().catch((err) => {
+    if (!quiet) console.warn('[folder-watcher] startAll failed:', err && err.message);
+  });
+  app.on('before-quit', () => folderWatcher.stopAll());
+
   /**
    * A file whose location the renderer could not resolve is still reported.
    *
@@ -1188,28 +1245,51 @@ function registerIpc({ quiet = false, metrics: injectedMetrics = null, scheduler
     const list = Array.isArray(paths) ? paths : [paths];
     const imported = [];
     const errors = [];
+    const collections = [];
     for (const p of list) {
       if (p == null || p === '') {
         errors.push({ path: null, message: NO_PATH_REASON });
         continue;
       }
       let candidates = [p];
+      let watchedCol = null;
       try {
         const stat = fs.statSync(p);
-        if (stat.isDirectory()) candidates = walkBooks(p, { recursive: true });
-        else if (!stat.isFile()) throw new Error('That path is not a readable book file or folder.');
+        if (stat.isDirectory()) {
+          candidates = walkBooks(p, { recursive: true });
+          watchedCol = store.ensureWatchedCollection({
+            name: path.basename(p) || 'Folder Collection',
+            path: p
+          });
+          if (watchedCol) collections.push(watchedCol);
+        } else if (!stat.isFile()) {
+          throw new Error('That path is not a readable book file or folder.');
+        }
       } catch (err) {
         errors.push({ path: typeof p === 'string' ? p : null, message: err.message || 'That path could not be read.' });
         continue;
       }
       for (const candidate of candidates) {
         const result = await importOne(candidate);
-        if (result.book) imported.push(result.book);
-        else errors.push({ path: candidate, message: result.reason });
+        if (result.book) {
+          imported.push(result.book);
+          if (watchedCol && result.book.id != null) {
+            store.addBookToFolder(result.book.id, watchedCol.id);
+          }
+        } else {
+          errors.push({ path: candidate, message: result.reason });
+        }
+      }
+      if (watchedCol) {
+        folderWatcher.watchCollection(watchedCol).catch((err) => {
+          if (!quiet) console.warn('[folder-watcher]', err && err.message);
+        });
       }
     }
     if (imported.length) { scheduleAutoOrganize('import-paths'); indexBooksSoon(imported); }
-    return importReport(imported, errors);
+    const report = importReport(imported, errors);
+    if (collections.length) report.collections = collections;
+    return report;
   });
   // Legacy path kept for callers of the old channel; it now routes through the
   // same guarded implementation as the two explicit operations below.
@@ -1450,7 +1530,14 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     if (!clean) throw new Error('Collection name is required');
     return store.renameFolder(id, clean);
   });
-  ipcMain.handle('folders:delete', (e, id) => store.deleteFolder(id));
+  ipcMain.handle('folders:delete', (e, id) => {
+    folderWatcher.unwatchCollection(id);
+    return store.deleteFolder(id);
+  });
+  ipcMain.handle('folders:syncCollection', (e, id) => {
+    const col = store.getFolder(id);
+    return col ? folderWatcher.syncCollection(col) : { added: 0 };
+  });
   ipcMain.handle('folders:assign', (e, bookId, folderId) => store.setBookFolders(bookId, folderId));
   ipcMain.handle('folders:books', (e, id, opts) => withThumbUrls(
     store.listBooks({ folderId: id, sort: opts && opts.sort, order: opts && opts.order }),
@@ -1610,6 +1697,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     }
   });
   aiServiceRef = aiService;
+  journalService.attachIntegrations({ aiService });
 
   let homeAiManager = null;
   try {
@@ -1631,6 +1719,8 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
       return await getHomeRecommendations({
         store,
         aiManager: homeAiManager,
+        academyService,
+        academyLinks,
         forceRefresh: Boolean(opts && opts.forceRefresh),
         ...(opts && opts.limit != null ? { limit: opts.limit } : {})
       });
@@ -1643,6 +1733,8 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
       return await getHomeRecommendations({
         store,
         aiManager: homeAiManager,
+        academyService,
+        academyLinks,
         forceRefresh: true,
         ...(opts && opts.limit != null ? { limit: opts.limit } : {})
       });
@@ -3964,6 +4056,35 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     }
   }
 
+  // Academy: 42 `academy:*` channels. Registered after aiService so the AI
+  // study bridge can route through Flipbook's configured AI provider.
+  let academyAiBridge = null;
+  if (academyService) {
+    try {
+      academyAiBridge = createAcademyAiBridge({
+        aiService,
+        academyService,
+        links: academyLinks,
+        store,
+        journalService,
+        booksDir,
+        logger: quiet ? () => {} : (msg) => console.log('[academy:ai]', msg)
+      });
+      registerAcademyIpc({
+        ipcMain,
+        dialog,
+        academyService,
+        repoSync: academyRepoSync,
+        transfer: academyTransfer,
+        links: academyLinks,
+        aiBridge: academyAiBridge,
+        broadcast: broadcastAcademy
+      });
+    } catch (err) {
+      if (!quiet) console.error('[academy] IPC registration failed:', err && err.message);
+    }
+  }
+
   // Batch 4 Book Intelligence. One kernel over the app's existing database
   // connection; every feature service is registered by name. Wrapped so an
   // extractor failure degrades to "unavailable" in the UI, never a crash.
@@ -4380,6 +4501,8 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     // objects, not copies: a tool call and an IPC call land on the same state.
     learn: learnService,
     learn3: learn3Service,
+    academy: academyService,
+    academyLinks,
     text: textEngine,
     settings: settingsService,
     annotations: { loadAnnotations, saveAnnotations, loadLayerState, saveLayerState },

@@ -6,10 +6,14 @@
   const { $, toast, prompt: promptDialog, confirm: confirmDialog, formatPages } = window.FB;
   const Store = window.Store;
   const isJournalWindow = new URLSearchParams(window.location.search).get('window') === 'journal';
+  const isCorsoeWindow = new URLSearchParams(window.location.search).get('window') === 'corsoe';
 
   if (isJournalWindow) {
     document.body.classList.add('journal-window');
     document.title = 'Journal — Flipbook';
+  } else if (isCorsoeWindow) {
+    document.body.classList.add('corsoe-window');
+    document.title = 'Corsoe — Athenaeum Course Library';
   }
 
   const app = $('app');
@@ -99,6 +103,12 @@
         // Learn owns its dashboard, folder tree, course lists and category
         // pages. It fetches exactly the surface the store names, so there is no
         // library slice to load here; only the sidebar needs repainting.
+        renderSidebar();
+        return;
+      }
+      if (s.view === 'corsoe' || s.view === 'academy') {
+        // Corsoe (formerly Academy) owns its catalog, collections, learning paths,
+        // drawer and player. Mounted/unmounted via Library.render wrapper below.
         renderSidebar();
         return;
       }
@@ -270,7 +280,7 @@
       return [...seen.values()];
     }
     if (s.view === 'archives' || s.view === 'finder') return window.FinderView && window.FinderView.state ? window.FinderView.state.books : [];
-    if (s.view === 'analytics' || s.view === 'explorer' || s.view === 'learn') return [];
+    if (s.view === 'analytics' || s.view === 'explorer' || s.view === 'learn' || s.view === 'academy' || s.view === 'corsoe') return [];
     return s.books || [];
   }
 
@@ -278,6 +288,44 @@
   window.Library.refresh = refresh;
   window.Library.loadView = loadView;
   window.Library.visibleBooks = visibleBooks;
+
+  let academyMounted = false;
+  const origLibraryRender = window.Library.render;
+  if (typeof origLibraryRender === 'function') {
+    window.Library.render = function patchedLibraryRender(...args) {
+      const s = Store.state;
+      if (s.view === 'corsoe' || s.view === 'academy') {
+        if (!academyMounted) {
+          academyMounted = true;
+          content.innerHTML = '';
+          if (window.AcademyView && typeof window.AcademyView.mount === 'function') {
+            window.AcademyView.mount(content, {
+              courseId: s.academyCourseId || null,
+              lessonId: s.academyLessonId || null
+            });
+          }
+        } else if (s.academyCourseId && window.AcademyView && typeof window.AcademyView.openCourse === 'function') {
+          window.AcademyView.openCourse(s.academyCourseId, s.academyLessonId || null);
+        }
+        return;
+      }
+      if (academyMounted) {
+        academyMounted = false;
+        if (window.AcademyView && typeof window.AcademyView.unmount === 'function') {
+          window.AcademyView.unmount();
+        }
+      }
+      return origLibraryRender.apply(this, args);
+    };
+  }
+
+  if (window.flipbook && window.flipbook.academy && typeof window.flipbook.academy.onChanged === 'function') {
+    window.flipbook.academy.onChanged(() => {
+      if (academyMounted && (Store.state.view === 'corsoe' || Store.state.view === 'academy') && window.AcademyView && typeof window.AcademyView.refresh === 'function') {
+        window.AcademyView.refresh();
+      }
+    });
+  }
 
   // -------------------------------- sidebar -------------------------------
 
@@ -393,7 +441,9 @@
         el.classList.toggle('is-active', s.view === 'discovery' && (el.dataset.discovery || 'search') === effectiveDiscovery);
         return;
       }
-      el.classList.toggle('is-active', s.view === view);
+      const currentView = s.view === 'academy' ? 'corsoe' : s.view;
+      const targetView = view === 'academy' ? 'corsoe' : view;
+      el.classList.toggle('is-active', currentView === targetView);
     });
 
     // Screen readers get the same active-section signal as the visual highlight.
@@ -977,6 +1027,12 @@
         if (msg) toast(msg);
       }
       reportImport(result);
+      if (result && Array.isArray(result.collections) && result.collections.length) {
+        const firstCol = result.collections[0];
+        if (firstCol && firstCol.name) {
+          toast(`Collection "${firstCol.name}" will auto-update when new books are added`);
+        }
+      }
       await refresh();
     } catch (error) {
       toast('Could not add the dropped files: ' + error.message, { kind: 'error' });
@@ -2161,10 +2217,48 @@
     refresh();
   });
 
+  if (typeof window.flipbook.onCollectionUpdated === 'function') {
+    window.flipbook.onCollectionUpdated(async ({ collection, books } = {}) => {
+      if (isJournalWindow) return;
+      await refresh();
+      if (books && books.length && collection && collection.name) {
+        toast(`Updated "${collection.name}" (+${books.length} ${books.length === 1 ? 'book' : 'books'})`);
+      }
+    });
+  }
+
   // -------------------------------- boot ---------------------------------
 
   function boot() {
     window.Icons.hydrate(document);
+    const corsoeWindowBtn = $('corsoeWindowBtn');
+    if (corsoeWindowBtn) {
+      corsoeWindowBtn.addEventListener('click', () => {
+        window.flipbook?.openCorsoeWindow?.();
+      });
+    }
+
+    if (isCorsoeWindow) {
+      const params = new URLSearchParams(window.location.search);
+      const courseId = params.get('courseId') || null;
+      const lessonRaw = params.get('lessonId');
+      const lessonId = lessonRaw != null && lessonRaw !== '' ? Number(lessonRaw) : null;
+      Store.set({
+        view: 'corsoe',
+        academyCourseId: courseId,
+        academyLessonId: Number.isFinite(lessonId) ? lessonId : null
+      });
+      content.innerHTML = '';
+      content.focus();
+      if (window.AcademyView && typeof window.AcademyView.mount === 'function') {
+        void window.AcademyView.mount(content, {
+          courseId,
+          lessonId: Number.isFinite(lessonId) ? lessonId : null
+        });
+      }
+      return;
+    }
+
     if (isJournalWindow) {
       if (windowSwitcherBtn) {
         if (windowSwitcherLabel) windowSwitcherLabel.textContent = 'Library';
@@ -2239,6 +2333,47 @@
     syncSortMenus();
     updateSearchUI();
     content.focus();
+
+    const parseCorsoeHash = (rawHash) => {
+      const hash = String(rawHash || '').trim();
+      if (!hash || hash === '#') return null;
+      const body = hash.startsWith('#') ? hash.slice(1) : hash;
+      const [prefix, queryPart = ''] = body.split('?');
+      if (prefix === '/corsoe' || prefix === 'corsoe' || prefix === '/academy' || prefix === 'academy') {
+        const params = new URLSearchParams(queryPart);
+        return {
+          courseId: params.get('course') || null,
+          lessonId: params.get('lesson') || null
+        };
+      }
+      if (/(?:^|&)course=/.test(body)) {
+        const params = new URLSearchParams(body);
+        const courseId = params.get('course') || null;
+        if (courseId) {
+          return {
+            courseId,
+            lessonId: params.get('lesson') || null
+          };
+        }
+      }
+      return null;
+    };
+
+    const applyCorsoeHash = (rawHash, { shouldRefresh = true } = {}) => {
+      const route = parseCorsoeHash(rawHash);
+      if (!route) return false;
+      Store.navigate('corsoe', {
+        academyCourseId: route.courseId,
+        academyLessonId: route.lessonId
+      });
+      if (shouldRefresh) refresh();
+      return true;
+    };
+
+    applyCorsoeHash(window.location.hash, { shouldRefresh: false });
+    window.addEventListener('hashchange', () => {
+      if (!isJournalWindow) applyCorsoeHash(window.location.hash);
+    });
 
     // Lock the Home-first policy before any lazy open path can initialize tabs.
     // Saved tabs return as metadata; selecting one mounts it through the reader.

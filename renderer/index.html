@@ -84,6 +84,7 @@
 <link rel="stylesheet" href="tag-picker.css">
 <link rel="stylesheet" href="home-recommendations.css">
 <link rel="stylesheet" href="reader/page-context-menu.css">
+<link rel="stylesheet" href="academy/academy.css">
 <link rel="stylesheet" href="leon-vasari-effects.css">
 </head>
 <body>
@@ -401,6 +402,11 @@
 
         <button class="iconbtn" id="allbooksExploreBtn" title="Visual Knowledge Explorer" aria-label="Open visual knowledge explorer" aria-expanded="false">
           <span data-icon="compass"></span>
+        </button>
+
+        <button class="btn btn--quiet btn--sm" id="corsoeWindowBtn" type="button" aria-label="Open Corsoe window" title="Open Corsoe window (⌘⇧C)">
+          <span class="btn__icon" data-icon="graduation"></span>
+          <span>Corsoe</span>
         </button>
 
         <button class="btn btn--quiet btn--sm" id="windowSwitcherBtn" type="button" aria-label="Open Journal window" title="Open Journal window (⌘⇧J)">
@@ -946,6 +952,16 @@
 <script src="journal/document.js"></script>
 <script src="journal/view-modes.js"></script>
 <script src="journal/nav.js"></script>
+<script src="journal/ai-panel.js"></script>
+<script src="journal/graph-view.js"></script>
+<script src="journal/research-view.js"></script>
+<script src="journal/organize-view.js"></script>
+<script src="journal/daily-view.js"></script>
+<script src="journal/editor-blocks.js"></script>
+<script src="journal/canvas-tools.js"></script>
+<script src="journal/multimedia.js"></script>
+<script src="journal/sidebar.js"></script>
+<script src="journal/studio.js"></script>
 <script src="journal/view.js"></script>
 <script src="journal/window-policy.js"></script>
 <script src="tabs/tab-bar.js"></script>
@@ -1099,6 +1115,14 @@
 <script src="learn/learn-view.js"></script>
 <!-- Batch 3 advanced learning: mounted by LearnView for the `batch3` surface -->
 <script src="learn/batch3/learn3.js"></script>
+<script src="academy/academy-artwork.js"></script>
+<script src="academy/academy-cards.js"></script>
+<script src="academy/academy-sidebar.js"></script>
+<script src="academy/academy-drawer.js"></script>
+<script src="academy/academy-player.js"></script>
+<script src="academy/academy-modals.js"></script>
+<script src="academy/academy-ai.js"></script>
+<script src="academy/academy-view.js"></script>
 <!-- Batch 4 Book Intelligence: shell first, then the ten feature panels. -->
 <script src="bookintel/bookintel-view.js"></script>
 <script src="bookintel/scanner.js"></script>

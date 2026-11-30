@@ -686,14 +686,66 @@
     async function openNode(node) {
       const meta = node.meta || {};
       if (node.kind === 'book' && meta.bookId != null) {
+        const pageOpt = meta.page != null ? { page: Number(meta.page) } : undefined;
         if (window.TabManager && window.TabManager.openBook) {
-          const ok = await window.TabManager.openBook(meta.bookId);
+          const ok = await window.TabManager.openBook(meta.bookId, pageOpt);
           if (ok === false) toast('That document could not be opened.', { kind: 'error' });
+          else if (pageOpt && window.Reader && window.Reader.goToPageNumber) {
+            setTimeout(() => window.Reader.goToPageNumber(pageOpt.page), 180);
+          }
           return;
         }
         if (window.Library && window.Library.openBook) {
-          window.Library.openBook({ id: meta.bookId, title: node.label });
+          window.Library.openBook({ id: meta.bookId, title: node.label, page: pageOpt && pageOpt.page });
           return;
+        }
+      }
+      if (node.kind === 'course') {
+        const courseId = meta.courseId || node.ref || String(node.id || '').replace(/^course:/, '');
+        if (courseId) {
+          if (window.Store && window.Store.navigate) {
+            window.Store.navigate('academy', { courseId });
+          }
+          if (window.AcademyView && window.AcademyView.openCourse) {
+            await window.AcademyView.openCourse(courseId);
+          }
+          return;
+        }
+      }
+      if (node.kind === 'lecture') {
+        let courseId = meta.courseId;
+        let lessonId = meta.lessonId;
+        if (!courseId && String(node.id || '').startsWith('lecture:')) {
+          const parts = String(node.id).split(':');
+          courseId = parts[1];
+          lessonId = parts[2] != null ? Number(parts[2]) : undefined;
+        }
+        if (courseId) {
+          if (window.Store && window.Store.navigate) {
+            window.Store.navigate('academy', { courseId, lessonId });
+          }
+          if (window.AcademyView && window.AcademyView.openCourse) {
+            await window.AcademyView.openCourse(courseId, lessonId);
+          }
+          return;
+        }
+      }
+      if (node.kind === 'journal' || node.kind === 'journal_page') {
+        const journalId = meta.journalId || (node.ref ? String(node.ref).split(':')[0] : String(node.id || '').replace(/^journal(?:_page)?:/, '').split(':')[0]);
+        const page = meta.page != null ? Number(meta.page) : 1;
+        if (journalId) {
+          if (window.Reader && window.Reader.openJournal) {
+            await window.Reader.openJournal(journalId, { page });
+            return;
+          }
+          if (window.TabManager && window.TabManager.openJournal) {
+            await window.TabManager.openJournal(journalId, { page });
+            return;
+          }
+          if (window.Store && window.Store.navigate) {
+            window.Store.navigate('journal', { journalId, page });
+            return;
+          }
         }
       }
       if (node.kind === 'paper' && meta.canonicalKey) {
@@ -743,7 +795,8 @@
       panel.hidden = false;
       panel.replaceChildren();
       const head = el('div', 'kg-panel__head');
-      const swatch = el('span', `kg-swatch kg-swatch--${Model.KINDS[node.kind].shape}`);
+      const kindSpec = Model.KINDS[node.kind] || Model.KINDS.concept;
+      const swatch = el('span', `kg-swatch kg-swatch--${kindSpec.shape}`);
       swatch.style.color = Model.colorOf(node.kind);
       head.appendChild(swatch);
       const titles = el('div', 'kg-panel__titles');
@@ -763,10 +816,25 @@
       const primary = el('div', 'kg-panel__actions');
       const canOpen = (node.kind === 'book' && meta.bookId != null)
         || node.kind === 'paper'
+        || node.kind === 'course'
+        || node.kind === 'lecture'
+        || node.kind === 'journal'
+        || node.kind === 'journal_page'
         || node.kind === 'collection'
         || ((node.kind === 'note' || node.kind === 'highlight') && meta.bookId != null);
       if (canOpen) {
-        primary.appendChild(button(node.kind === 'book' ? 'Open document' : node.kind === 'paper' ? 'Open paper' : 'Open', 'kg-btn--primary', () => { void openNode(node); }));
+        const openLabel = node.kind === 'book'
+          ? 'Open document'
+          : node.kind === 'paper'
+            ? 'Open paper'
+            : node.kind === 'course'
+              ? 'Open course'
+              : node.kind === 'lecture'
+                ? 'Play lecture'
+                : (node.kind === 'journal' || node.kind === 'journal_page')
+                  ? 'Open journal'
+                  : 'Open';
+        primary.appendChild(button(openLabel, 'kg-btn--primary', () => { void openNode(node); }));
       }
       primary.appendChild(button(isolating === node.id ? 'Exit focus' : 'Focus', null, () => toggleIsolate(node)));
       const pinned = Boolean(model && model.byId.get(node.id) && model.byId.get(node.id).pinned);
@@ -979,7 +1047,7 @@
               onHoverMove: (node, point) => showTip(node, point),
               onDoubleClick: (node) => {
                 void (async () => {
-                  if (node.kind === 'book' || node.kind === 'paper') await openNode(node);
+                  if (node.kind === 'book' || node.kind === 'paper' || node.kind === 'course' || node.kind === 'lecture') await openNode(node);
                   else selectNode(node, { focus: true, isolate: true });
                 })();
               },

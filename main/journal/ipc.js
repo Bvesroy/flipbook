@@ -37,6 +37,7 @@ function registerJournalIpc({ ipcMain, journal, broadcast = null } = {}) {
   };
 
   ipcMain.handle('journal:list', (_e, options) => journal.list(options || {}));
+  ipcMain.handle('journal:collections', () => journal.listCollections());
   ipcMain.handle('journal:stats', () => journal.stats());
   ipcMain.handle('journal:get', (_e, id) => journal.get(requireId(id)));
   ipcMain.handle('journal:open', (_e, id) => {
@@ -60,6 +61,32 @@ function registerJournalIpc({ ipcMain, journal, broadcast = null } = {}) {
     notify('journal:changed', { id: String(id), reason: 'page' });
     return result;
   });
+  ipcMain.handle('journal:reorderPages', (_e, id, fromIndex, toIndex) => {
+    const doc = journal.reorderPages(requireId(id), fromIndex, toIndex);
+    notify('journal:changed', { id: doc.id, reason: 'reorderPages' });
+    return doc;
+  });
+  ipcMain.handle('journal:duplicatePage', (_e, id, pageNumber) => {
+    const doc = journal.duplicatePage(requireId(id), requirePage(pageNumber));
+    notify('journal:changed', { id: doc.id, reason: 'duplicatePage' });
+    return doc;
+  });
+  ipcMain.handle('journal:insertPage', (_e, id, afterPage, pageData) => {
+    const after = afterPage == null ? null : Math.trunc(Number(afterPage));
+    const doc = journal.insertPage(requireId(id), after, pageData || {});
+    notify('journal:changed', { id: doc.id, reason: 'insertPage' });
+    return doc;
+  });
+  ipcMain.handle('journal:deletePage', (_e, id, pageNumber) => {
+    const doc = journal.deletePage(requireId(id), requirePage(pageNumber));
+    notify('journal:changed', { id: doc.id, reason: 'deletePage' });
+    return doc;
+  });
+  ipcMain.handle('journal:setCollection', (_e, id, collection) => {
+    const doc = journal.setCollection(requireId(id), collection);
+    notify('journal:changed', { id: doc.id, reason: 'collection' });
+    return doc;
+  });
   ipcMain.handle('journal:rename', (_e, id, title) => {
     const doc = journal.rename(requireId(id), String(title || '').slice(0, 200));
     notify('journal:changed', { id: doc.id, reason: 'rename' });
@@ -82,10 +109,123 @@ function registerJournalIpc({ ipcMain, journal, broadcast = null } = {}) {
   ipcMain.handle('journal:bookmark:toggle', (_e, id, page, label) => journal.toggleBookmark(requireId(id), requirePage(page), label || ''));
   ipcMain.handle('journal:search', (_e, id, query, options) => journal.search(requireId(id), query, options || {}));
   ipcMain.handle('journal:toc', (_e, id) => journal.toc(requireId(id)));
+  ipcMain.handle('journal:assets:save', (_e, journalId, payload) => journal.saveAsset(requireId(journalId), payload || {}));
+  ipcMain.handle('journal:assets:resolve', (_e, journalId, assetId) => journal.resolveAssetPath(requireId(journalId), assetId));
+  ipcMain.handle('journal:history:list', (_e, journalId) => journal.listSnapshots(requireId(journalId)));
+  ipcMain.handle('journal:history:save', (_e, journalId, docOrLabel, label) => journal.saveSnapshot(requireId(journalId), docOrLabel, label));
+  ipcMain.handle('journal:history:restore', (_e, journalId, snapshotId) => {
+    const doc = journal.restoreSnapshot(requireId(journalId), snapshotId);
+    notify('journal:changed', { id: doc.id, reason: 'restore' });
+    return doc;
+  });
+
+  // Phase 2 — AI assistant
+  ipcMain.handle('journal:ai:transform', (_e, options) => journal.aiTransform(options || {}));
+  ipcMain.handle('journal:ai:summarizeChapter', (_e, options) => journal.aiSummarizeChapter(options || {}));
+  ipcMain.handle('journal:ai:extract', (_e, options) => journal.aiExtract(options || {}));
+  ipcMain.handle('journal:ai:ask', (_e, options) => journal.aiAsk(options || {}));
+  ipcMain.handle('journal:ai:semanticSearch', (_e, options) => journal.semanticSearch(options || {}));
+  ipcMain.handle('journal:ai:autoTag', async (_e, options) => {
+    const result = await journal.autoTag(options || {});
+    if (result && result.applied && result.journalId) {
+      notify('journal:changed', { id: result.journalId, reason: 'autoTag' });
+    }
+    return result;
+  });
+  ipcMain.handle('journal:ai:detectDuplicates', (_e, options) => journal.detectDuplicates(options || {}));
+  ipcMain.handle('journal:ai:generateMindMap', (_e, options) => journal.generateMindMap(options || {}));
+
+  // Phase 2 — Knowledge graph
+  ipcMain.handle('journal:graph:build', (_e, options) => journal.buildGraph(options || {}));
+  ipcMain.handle('journal:graph:backlinks', (_e, options) => journal.getBacklinks(options || {}));
+  ipcMain.handle('journal:graph:related', (_e, options) => journal.getRelated(options || {}));
+  ipcMain.handle('journal:graph:timeline', (_e, options) => journal.getTimeline(options || {}));
+  ipcMain.handle('journal:graph:smartCollections', () => journal.getSmartCollections());
+  ipcMain.handle('journal:graph:linkSource', (_e, options) => {
+    const result = journal.linkSource(options || {});
+    if (result && result.journalId) {
+      notify('journal:changed', { id: result.journalId, reason: 'linkSource' });
+    }
+    return result;
+  });
+
+  // Phase 2 — Research & citations
+  ipcMain.handle('journal:research:addReference', (_e, options) => {
+    const opts = options || {};
+    const result = journal.addReference(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'addReference' });
+    return result;
+  });
+  ipcMain.handle('journal:research:removeReference', (_e, options) => {
+    const opts = options || {};
+    const result = journal.removeReference(opts);
+    if (result && result.removed && opts.journalId) {
+      notify('journal:changed', { id: String(opts.journalId), reason: 'removeReference' });
+    }
+    return result;
+  });
+  ipcMain.handle('journal:research:formatCitation', (_e, options) => journal.formatCitation(options || {}));
+  ipcMain.handle('journal:research:bibliography', (_e, options) => journal.generateBibliography(options || {}));
+  ipcMain.handle('journal:research:linkPdfPassage', (_e, options) => {
+    const opts = options || {};
+    const result = journal.linkPdfPassage(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'linkPdfPassage' });
+    return result;
+  });
+  ipcMain.handle('journal:research:listLibrarySources', (_e, options) => journal.listLibrarySources(options || {}));
+
+  // Phase 2 — Daily journal, tasks, goals, habits
+  ipcMain.handle('journal:daily:getEntry', (_e, options) => {
+    const opts = options || {};
+    const beforeCount = opts.journalId
+      ? ((journal.get(opts.journalId) || {}).pages || []).length
+      : (journal.list() || []).reduce((acc, s) => acc + (s.pageCount || 0), 0);
+    const payload = journal.getDailyEntry(opts);
+    const afterCount = opts.journalId
+      ? ((journal.get(opts.journalId) || {}).pages || []).length
+      : (journal.list() || []).reduce((acc, s) => acc + (s.pageCount || 0), 0);
+    if (payload && payload.journal && afterCount > beforeCount) {
+      notify('journal:changed', { id: payload.journal.id, reason: 'dailyEntry' });
+    }
+    return payload;
+  });
+  ipcMain.handle('journal:daily:calendar', (_e, options) => journal.getCalendar(options || {}));
+  ipcMain.handle('journal:daily:addTask', (_e, options) => {
+    const opts = options || {};
+    const result = journal.addTask(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'addTask' });
+    return result;
+  });
+  ipcMain.handle('journal:daily:toggleTask', (_e, options) => {
+    const opts = options || {};
+    const result = journal.toggleTask(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'toggleTask' });
+    return result;
+  });
+  ipcMain.handle('journal:daily:addGoal', (_e, options) => {
+    const opts = options || {};
+    const result = journal.addGoal(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'addGoal' });
+    return result;
+  });
+  ipcMain.handle('journal:daily:updateGoal', (_e, options) => {
+    const opts = options || {};
+    const result = journal.updateGoal(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'updateGoal' });
+    return result;
+  });
+  ipcMain.handle('journal:daily:trackHabit', (_e, options) => {
+    const opts = options || {};
+    const result = journal.trackHabit(opts);
+    if (opts.journalId) notify('journal:changed', { id: String(opts.journalId), reason: 'trackHabit' });
+    return result;
+  });
+  ipcMain.handle('journal:daily:searchHistory', (_e, options) => journal.searchHistory(options || {}));
 
   return {
     channels: [
       'journal:list',
+      'journal:collections',
       'journal:stats',
       'journal:get',
       'journal:open',
@@ -93,6 +233,11 @@ function registerJournalIpc({ ipcMain, journal, broadcast = null } = {}) {
       'journal:welcome',
       'journal:update',
       'journal:updatePage',
+      'journal:reorderPages',
+      'journal:duplicatePage',
+      'journal:insertPage',
+      'journal:deletePage',
+      'journal:setCollection',
       'journal:rename',
       'journal:duplicate',
       'journal:remove',
@@ -102,7 +247,40 @@ function registerJournalIpc({ ipcMain, journal, broadcast = null } = {}) {
       'journal:bookmark:remove',
       'journal:bookmark:toggle',
       'journal:search',
-      'journal:toc'
+      'journal:toc',
+      'journal:assets:save',
+      'journal:assets:resolve',
+      'journal:history:list',
+      'journal:history:save',
+      'journal:history:restore',
+      'journal:ai:transform',
+      'journal:ai:summarizeChapter',
+      'journal:ai:extract',
+      'journal:ai:ask',
+      'journal:ai:semanticSearch',
+      'journal:ai:autoTag',
+      'journal:ai:detectDuplicates',
+      'journal:ai:generateMindMap',
+      'journal:graph:build',
+      'journal:graph:backlinks',
+      'journal:graph:related',
+      'journal:graph:timeline',
+      'journal:graph:smartCollections',
+      'journal:graph:linkSource',
+      'journal:research:addReference',
+      'journal:research:removeReference',
+      'journal:research:formatCitation',
+      'journal:research:bibliography',
+      'journal:research:linkPdfPassage',
+      'journal:research:listLibrarySources',
+      'journal:daily:getEntry',
+      'journal:daily:calendar',
+      'journal:daily:addTask',
+      'journal:daily:toggleTask',
+      'journal:daily:addGoal',
+      'journal:daily:updateGoal',
+      'journal:daily:trackHabit',
+      'journal:daily:searchHistory'
     ]
   };
 }

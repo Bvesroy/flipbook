@@ -23,6 +23,8 @@
     double: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="6" height="11" rx="1"/><rect x="8.5" y="2.5" width="6" height="11" rx="1"/></svg>',
     book: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5c-1.8-1-4.2-1-6 0v9.5c1.8-1 4.2-1 6 0 1.8-1 4.2-1 6 0V3.5c-1.8-1-4.2-1-6 0Z"/><path d="M8 3.5v9.5"/></svg>',
     scroll: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.5" width="8" height="5" rx="1"/><rect x="4" y="8.5" width="8" height="6" rx="1"/></svg>',
+    academyNote: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 1.8 5.6 8 8.7l6.2-3.1L8 2.5Z"/><path d="M4.2 7v3.6c0 1.2 1.7 2.2 3.8 2.2s3.8-1 3.8-2.2V7"/></svg>',
+    academyLink: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 9.4a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-1.1 1.1"/><path d="M9.4 6.6a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l1.1-1.1"/></svg>',
     check: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>'
   };
 
@@ -80,6 +82,25 @@
       }
     ];
 
+    const academyItems = [
+      {
+        type: 'action',
+        id: 'academy-save-note',
+        label: 'Save to Academy Course Note',
+        icon: 'academyNote',
+        active: false,
+        role: 'menuitem'
+      },
+      {
+        type: 'action',
+        id: 'academy-link-lesson',
+        label: pageNumber ? `Link Page ${pageNumber} to Academy Lesson` : 'Link Page to Academy Lesson',
+        icon: 'academyLink',
+        active: false,
+        role: 'menuitem'
+      }
+    ];
+
     const viewModeItems = VIEW_MODES.map((mode) => ({
       type: 'view-mode',
       id: `view:${mode.id}`,
@@ -95,6 +116,7 @@
       currentViewMode,
       annotationsOpen,
       annotationItems,
+      academyItems,
       viewModeItems
     };
   }
@@ -217,6 +239,18 @@
           options.onAddNote(context);
         } else if (descriptor.id === 'highlight' && typeof options.onHighlightPage === 'function') {
           options.onHighlightPage(context);
+        } else if (descriptor.id === 'academy-save-note') {
+          if (typeof options.onSaveToAcademyNote === 'function') {
+            options.onSaveToAcademyNote(context);
+          } else if (typeof window !== 'undefined' && window.FlipbookAcademyReaderBridge && typeof window.FlipbookAcademyReaderBridge.saveToAcademyNote === 'function') {
+            window.FlipbookAcademyReaderBridge.saveToAcademyNote(context);
+          }
+        } else if (descriptor.id === 'academy-link-lesson') {
+          if (typeof options.onLinkToAcademyLesson === 'function') {
+            options.onLinkToAcademyLesson(context);
+          } else if (typeof window !== 'undefined' && window.FlipbookAcademyReaderBridge && typeof window.FlipbookAcademyReaderBridge.linkPageToAcademyLesson === 'function') {
+            window.FlipbookAcademyReaderBridge.linkPageToAcademyLesson(context);
+          }
         } else if (typeof options.onToggleAnnotations === 'function' && (descriptor.id === 'add-note' || descriptor.id === 'highlight')) {
           options.onToggleAnnotations({ ...context, intent: descriptor.id });
         }
@@ -230,6 +264,22 @@
 
     for (const item of model.annotationItems) {
       menuEl.appendChild(createMenuItemElement(item, handleActivate));
+    }
+
+    if (model.academyItems && model.academyItems.length) {
+      const acadSep = document.createElement('div');
+      acadSep.className = 'reader-page-menu__sep';
+      acadSep.setAttribute('role', 'separator');
+      menuEl.appendChild(acadSep);
+
+      const acadLabel = document.createElement('div');
+      acadLabel.className = 'reader-page-menu__section-label';
+      acadLabel.textContent = 'Academy';
+      menuEl.appendChild(acadLabel);
+
+      for (const item of model.academyItems) {
+        menuEl.appendChild(createMenuItemElement(item, handleActivate));
+      }
     }
 
     const sep = document.createElement('div');

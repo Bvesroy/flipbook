@@ -23,6 +23,10 @@ contextBridge.exposeInMainWorld('flipbook', {
   ping: () => ipcRenderer.invoke('ping'),
   getAppPath: () => ipcRenderer.invoke('getAppPath'),
   openJournalWindow: (options) => ipcRenderer.send('journal:open-window', { create: Boolean(options && options.create) }),
+  openCorsoeWindow: (options) => ipcRenderer.send('corsoe:open-window', {
+    courseId: options && options.courseId ? String(options.courseId) : null,
+    lessonId: options && options.lessonId != null ? Number(options.lessonId) : null,
+  }),
   openMainWindow: () => ipcRenderer.send('window:open-main'),
 
   // Batch 4 Book Intelligence (Features 31-40). One narrow namespace over the
@@ -243,6 +247,12 @@ contextBridge.exposeInMainWorld('flipbook', {
   deleteFolder: (id) => ipcRenderer.invoke('folders:delete', id),
   assignCollection: (bookId, folderId) => ipcRenderer.invoke('folders:assign', bookId, folderId),
   collectionBooks: (id, opts) => ipcRenderer.invoke('folders:books', id, opts || {}),
+  syncCollection: (id) => ipcRenderer.invoke('folders:syncCollection', id),
+  onCollectionUpdated: (cb) => {
+    const l = (_, payload) => cb(payload);
+    ipcRenderer.on('folders:collectionUpdated', l);
+    return () => ipcRenderer.removeListener('folders:collectionUpdated', l);
+  },
 
   // folder links: real directories that can be opened and browsed
   folders: {
@@ -924,6 +934,7 @@ contextBridge.exposeInMainWorld('flipbook', {
   // the existing document registry, pane and page-turn engine.
   journal: {
     list: (options) => ipcRenderer.invoke('journal:list', options || {}),
+    collections: () => ipcRenderer.invoke('journal:collections'),
     stats: () => ipcRenderer.invoke('journal:stats'),
     get: (id) => ipcRenderer.invoke('journal:get', id),
     open: (id) => ipcRenderer.invoke('journal:open', id),
@@ -931,6 +942,11 @@ contextBridge.exposeInMainWorld('flipbook', {
     welcome: () => ipcRenderer.invoke('journal:welcome'),
     update: (id, patch) => ipcRenderer.invoke('journal:update', id, patch || {}),
     updatePage: (id, page, patch) => ipcRenderer.invoke('journal:updatePage', id, page, patch || {}),
+    reorderPages: (id, fromIndex, toIndex) => ipcRenderer.invoke('journal:reorderPages', id, fromIndex, toIndex),
+    duplicatePage: (id, pageNumber) => ipcRenderer.invoke('journal:duplicatePage', id, pageNumber),
+    insertPage: (id, afterPage, pageData) => ipcRenderer.invoke('journal:insertPage', id, afterPage, pageData || {}),
+    deletePage: (id, pageNumber) => ipcRenderer.invoke('journal:deletePage', id, pageNumber),
+    setCollection: (id, collection) => ipcRenderer.invoke('journal:setCollection', id, collection),
     rename: (id, title) => ipcRenderer.invoke('journal:rename', id, title),
     duplicate: (id, patch) => ipcRenderer.invoke('journal:duplicate', id, patch || {}),
     remove: (id) => ipcRenderer.invoke('journal:remove', id),
@@ -941,8 +957,49 @@ contextBridge.exposeInMainWorld('flipbook', {
       remove: (id, page) => ipcRenderer.invoke('journal:bookmark:remove', id, page),
       toggle: (id, page, label) => ipcRenderer.invoke('journal:bookmark:toggle', id, page, label)
     },
+    assets: {
+      save: (journalId, payload) => ipcRenderer.invoke('journal:assets:save', journalId, payload || {}),
+      resolve: (journalId, assetId) => ipcRenderer.invoke('journal:assets:resolve', journalId, assetId)
+    },
+    history: {
+      list: (journalId) => ipcRenderer.invoke('journal:history:list', journalId),
+      save: (journalId, docOrLabel, label) => ipcRenderer.invoke('journal:history:save', journalId, docOrLabel, label),
+      restore: (journalId, snapshotId) => ipcRenderer.invoke('journal:history:restore', journalId, snapshotId)
+    },
     search: (id, query, options) => ipcRenderer.invoke('journal:search', id, query, options || {}),
     toc: (id) => ipcRenderer.invoke('journal:toc', id),
+    // Phase 2 — AI assistant
+    aiTransform: (options) => ipcRenderer.invoke('journal:ai:transform', options || {}),
+    aiSummarizeChapter: (options) => ipcRenderer.invoke('journal:ai:summarizeChapter', options || {}),
+    aiExtract: (options) => ipcRenderer.invoke('journal:ai:extract', options || {}),
+    aiAsk: (options) => ipcRenderer.invoke('journal:ai:ask', options || {}),
+    semanticSearch: (options) => ipcRenderer.invoke('journal:ai:semanticSearch', options || {}),
+    autoTag: (options) => ipcRenderer.invoke('journal:ai:autoTag', options || {}),
+    detectDuplicates: (options) => ipcRenderer.invoke('journal:ai:detectDuplicates', options || {}),
+    generateMindMap: (options) => ipcRenderer.invoke('journal:ai:generateMindMap', options || {}),
+    // Phase 2 — Knowledge graph
+    buildGraph: (options) => ipcRenderer.invoke('journal:graph:build', options || {}),
+    getBacklinks: (options) => ipcRenderer.invoke('journal:graph:backlinks', options || {}),
+    getRelated: (options) => ipcRenderer.invoke('journal:graph:related', options || {}),
+    getTimeline: (options) => ipcRenderer.invoke('journal:graph:timeline', options || {}),
+    getSmartCollections: () => ipcRenderer.invoke('journal:graph:smartCollections'),
+    linkSource: (options) => ipcRenderer.invoke('journal:graph:linkSource', options || {}),
+    // Phase 2 — Research & citations
+    addReference: (options) => ipcRenderer.invoke('journal:research:addReference', options || {}),
+    removeReference: (options) => ipcRenderer.invoke('journal:research:removeReference', options || {}),
+    formatCitation: (options) => ipcRenderer.invoke('journal:research:formatCitation', options || {}),
+    generateBibliography: (options) => ipcRenderer.invoke('journal:research:bibliography', options || {}),
+    linkPdfPassage: (options) => ipcRenderer.invoke('journal:research:linkPdfPassage', options || {}),
+    listLibrarySources: (options) => ipcRenderer.invoke('journal:research:listLibrarySources', options || {}),
+    // Phase 2 — Daily journal, tasks, goals, habits
+    getDailyEntry: (options) => ipcRenderer.invoke('journal:daily:getEntry', options || {}),
+    getCalendar: (options) => ipcRenderer.invoke('journal:daily:calendar', options || {}),
+    addTask: (options) => ipcRenderer.invoke('journal:daily:addTask', options || {}),
+    toggleTask: (options) => ipcRenderer.invoke('journal:daily:toggleTask', options || {}),
+    addGoal: (options) => ipcRenderer.invoke('journal:daily:addGoal', options || {}),
+    updateGoal: (options) => ipcRenderer.invoke('journal:daily:updateGoal', options || {}),
+    trackHabit: (options) => ipcRenderer.invoke('journal:daily:trackHabit', options || {}),
+    searchHistory: (options) => ipcRenderer.invoke('journal:daily:searchHistory', options || {}),
     onChanged: (handler) => {
       const listener = (_e, payload) => handler(payload);
       ipcRenderer.on('journal:changed', listener);
@@ -1697,6 +1754,178 @@ contextBridge.exposeInMainWorld('flipbook', {
         const listener = (_e, payload) => handler(payload);
         ipcRenderer.on('learn3:changed', listener);
         return () => ipcRenderer.removeListener('learn3:changed', listener);
+      }
+    };
+  })(),
+
+  // Academy: curated university video courses, collections, learning paths,
+  // study analytics, repo sync, cross-links, and AI study bridge.
+  academy: (() => {
+    const getSnapshot = () => ipcRenderer.invoke('academy:snapshot');
+    const listCourses = (filters) => ipcRenderer.invoke('academy:courses:list', filters || {});
+    const getCourse = (courseId) => ipcRenderer.invoke('academy:course:get', courseId);
+    const createCourse = (input) => ipcRenderer.invoke('academy:course:create', input || {});
+    const updateCourse = (courseId, patch) => ipcRenderer.invoke('academy:course:update', courseId, patch || {});
+    const deleteCourse = (courseId) => ipcRenderer.invoke('academy:course:delete', courseId);
+    const toggleBookmark = (courseId) => ipcRenderer.invoke('academy:course:bookmark', courseId);
+    const recordView = (courseId, lessonId) => ipcRenderer.invoke('academy:course:view', courseId, lessonId);
+    const saveNote = (courseId, noteText) => ipcRenderer.invoke('academy:course:note', courseId, noteText);
+    const getPreferences = () => ipcRenderer.invoke('academy:getPreferences');
+    const setPreferences = (patch) => ipcRenderer.invoke('academy:setPreferences', patch || {});
+    const toggleLessonComplete = (courseId, lessonId, completed) =>
+      ipcRenderer.invoke('academy:lesson:toggle', courseId, lessonId, completed);
+    const updateVideoPosition = (courseId, lessonId, positionSeconds, durationSeconds) =>
+      ipcRenderer.invoke('academy:lesson:position', courseId, lessonId, positionSeconds, durationSeconds);
+    const recordStudyTime = (courseId, lessonId, deltaSeconds) =>
+      ipcRenderer.invoke('academy:recordStudyTime', courseId, lessonId, deltaSeconds);
+    const saveLessonNote = (courseId, lessonId, note) =>
+      ipcRenderer.invoke('academy:saveLessonNote', courseId, lessonId, note);
+    const getLessonNotes = (courseId) => ipcRenderer.invoke('academy:getLessonNotes', courseId);
+    const getAnalytics = (weeks) => ipcRenderer.invoke('academy:analytics', weeks);
+    const setWeeklyGoal = (goal) => ipcRenderer.invoke('academy:goal:set', goal);
+    const listCollections = () => ipcRenderer.invoke('academy:collections:list');
+    const createCollection = (input) => ipcRenderer.invoke('academy:collections:create', input || {});
+    const updateCollection = (id, patch) => ipcRenderer.invoke('academy:collections:update', id, patch || {});
+    const deleteCollection = (id) => ipcRenderer.invoke('academy:collections:delete', id);
+    const toggleCourseInCollection = (collectionId, courseId) =>
+      ipcRenderer.invoke('academy:collections:toggleCourse', collectionId, courseId);
+    const listLearningPaths = () => ipcRenderer.invoke('academy:paths:list');
+    const syncRepositories = () => ipcRenderer.invoke('academy:sync');
+    const exportCollections = (options) => ipcRenderer.invoke('academy:export', options || {});
+    const exportFile = (options) => ipcRenderer.invoke('academy:exportFile', options || {});
+    const importCollections = (rawInput, mode) => ipcRenderer.invoke('academy:import', rawInput, mode);
+    const validateImport = (rawInput) => ipcRenderer.invoke('academy:validateImport', rawInput);
+    const migrateLocalStorage = (payload) => ipcRenderer.invoke('academy:migrateLocalStorage', payload || {});
+    const exportFullBackup = (options) => ipcRenderer.invoke('academy:exportFullBackup', options || {});
+    const importFullBackup = (rawInput, mode) => ipcRenderer.invoke('academy:importFullBackup', rawInput, mode);
+    const listLinks = (filter) => ipcRenderer.invoke('academy:links:list', filter || {});
+    const createLink = (input) => ipcRenderer.invoke('academy:links:create', input || {});
+    const updateLink = (id, patch) => ipcRenderer.invoke('academy:links:update', id, patch || {});
+    const deleteLink = (id) => ipcRenderer.invoke('academy:links:delete', id);
+    const linksForCourse = (courseId, lessonId) => ipcRenderer.invoke('academy:links:forCourse', courseId, lessonId);
+    const linksForTarget = (targetType, targetId) => ipcRenderer.invoke('academy:links:forTarget', targetType, targetId);
+    const aiStatus = () => ipcRenderer.invoke('academy:ai:status');
+    const explainCourse = (courseId, question) => ipcRenderer.invoke('academy:ai:explainCourse', courseId, question);
+    const summarizeLecture = (courseId, lessonId) => ipcRenderer.invoke('academy:ai:summarizeLecture', courseId, lessonId);
+    const simplifyConcept = (courseId, concept) => ipcRenderer.invoke('academy:ai:simplifyConcept', courseId, concept);
+    const generateQuestions = (courseId, lessonId, count) =>
+      ipcRenderer.invoke('academy:ai:generateQuestions', courseId, lessonId, count);
+    const generateFlashcards = (courseId, lessonId, count) =>
+      ipcRenderer.invoke('academy:ai:generateFlashcards', courseId, lessonId, count);
+    const generateRevisionNotes = (courseId, lessonId) =>
+      ipcRenderer.invoke('academy:ai:generateRevisionNotes', courseId, lessonId);
+    const recommendPrerequisites = (courseId) => ipcRenderer.invoke('academy:ai:recommendPrerequisites', courseId);
+    const crossReferencePdfs = (courseId, lessonId) =>
+      ipcRenderer.invoke('academy:ai:crossReferencePdfs', courseId, lessonId);
+    const generateStudyPlan = (courseId, hoursPerWeek) =>
+      ipcRenderer.invoke('academy:ai:generateStudyPlan', courseId, hoursPerWeek);
+    const identifyLearningGaps = (courseId) => ipcRenderer.invoke('academy:ai:identifyLearningGaps', courseId);
+
+    return {
+      snapshot: getSnapshot,
+      getSnapshot,
+      getStateSnapshot: getSnapshot,
+      listCourses,
+      getCourse,
+      createCourse,
+      updateCourse,
+      deleteCourse,
+      toggleBookmark,
+      recordView,
+      saveNote,
+      getPreferences,
+      setPreferences,
+      toggleLessonComplete,
+      updateVideoPosition,
+      recordStudyTime,
+      saveLessonNote,
+      getLessonNotes,
+      getAnalytics,
+      setWeeklyGoal,
+      listCollections,
+      createCollection,
+      updateCollection,
+      deleteCollection,
+      toggleCourseInCollection,
+      listLearningPaths,
+      sync: syncRepositories,
+      syncRepositories,
+      exportCollections,
+      exportFile,
+      importCollections,
+      validateImport,
+      migrateLocalStorage,
+      exportFullBackup,
+      importFullBackup,
+      listLinks,
+      createLink,
+      addLink: createLink,
+      updateLink,
+      deleteLink,
+      getLinks: linksForCourse,
+      getLinksForCourse: linksForCourse,
+      linksForCourse,
+      linksForTarget,
+      getCoursesForTarget: linksForTarget,
+      aiStatus,
+      explainCourse,
+      summarizeLecture,
+      simplifyConcept,
+      generateQuestions,
+      generateFlashcards,
+      generateRevisionNotes,
+      recommendPrerequisites,
+      crossReferencePdfs,
+      generateStudyPlan,
+      identifyLearningGaps,
+      courses: {
+        list: listCourses,
+        get: getCourse,
+        create: createCourse,
+        update: updateCourse,
+        delete: deleteCourse,
+        bookmark: toggleBookmark,
+        view: recordView,
+        note: saveNote,
+        saveNote
+      },
+      course: {
+        get: getCourse,
+        saveNote
+      },
+      collections: {
+        list: listCollections,
+        create: createCollection,
+        update: updateCollection,
+        delete: deleteCollection,
+        toggleCourse: toggleCourseInCollection
+      },
+      links: {
+        list: listLinks,
+        create: createLink,
+        update: updateLink,
+        delete: deleteLink,
+        forCourse: linksForCourse,
+        forTarget: linksForTarget
+      },
+      ai: {
+        status: aiStatus,
+        explainCourse,
+        summarizeLecture,
+        simplifyConcept,
+        generateQuestions,
+        generateFlashcards,
+        generateRevisionNotes,
+        recommendPrerequisites,
+        crossReferencePdfs,
+        generateStudyPlan,
+        identifyLearningGaps
+      },
+      onChanged: (cb) => {
+        if (typeof cb !== 'function') return () => {};
+        const listener = (_e, payload) => cb(payload);
+        ipcRenderer.on('academy:changed', listener);
+        return () => ipcRenderer.removeListener('academy:changed', listener);
       }
     };
   })(),

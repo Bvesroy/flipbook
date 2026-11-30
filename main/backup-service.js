@@ -14,6 +14,416 @@ const {
   validateManifest
 } = require('./backup-format');
 
+function resolveStoreDb(store) {
+  if (!store) return null;
+  if (typeof store.getDb === 'function') return store.getDb();
+  if (store._db) return store._db;
+  if (store.db) return store.db;
+  return null;
+}
+
+const ACADEMY_TABLES = [
+  'academy_meta',
+  'academy_courses',
+  'academy_collections',
+  'academy_learning_paths',
+  'academy_lesson_progress',
+  'academy_course_links'
+];
+
+function academyTableExists(db, name) {
+  return Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)
+  );
+}
+
+function academyTableColumns(db, name) {
+  if (!academyTableExists(db, name)) return new Set();
+  return new Set(db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name));
+}
+
+function pickLaterIso(a, b) {
+  if (!a) return b || null;
+  if (!b) return a || null;
+  return String(a) >= String(b) ? a : b;
+}
+
+function safeParseJsonArray(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * Export all 6 Academy tables from `db`. Gracefully returns empty arrays
+ * for any table that does not exist yet.
+ */
+function exportAcademyTables(db, { bookIds = null, filterLinksByBookIds = false } = {}) {
+  const out = {
+    academy_meta: [],
+    academy_courses: [],
+    academy_collections: [],
+    academy_learning_paths: [],
+    academy_lesson_progress: [],
+    academy_course_links: []
+  };
+  if (!db) return out;
+
+  const readOrdered = (table, orderSql) => {
+    if (!academyTableExists(db, table)) return [];
+    return db.prepare(`SELECT * FROM ${table} ${orderSql}`).all();
+  };
+
+  out.academy_meta = readOrdered('academy_meta', 'ORDER BY key ASC');
+  out.academy_courses = readOrdered('academy_courses', 'ORDER BY repo_order ASC, id ASC');
+  out.academy_collections = readOrdered('academy_collections', 'ORDER BY sort_order ASC, id ASC');
+  out.academy_learning_paths = readOrdered('academy_learning_paths', 'ORDER BY sort_order ASC, id ASC');
+  out.academy_lesson_progress = readOrdered('academy_lesson_progress', 'ORDER BY course_id ASC, lesson_id ASC');
+
+  let links = readOrdered('academy_course_links', 'ORDER BY id ASC');
+  if (filterLinksByBookIds && Array.isArray(bookIds)) {
+    const bookIdSet = new Set(bookIds.map(Number));
+    links = links.filter((row) => {
+      if (row && row.target_type === 'book' && row.target_id != null) {
+        return bookIdSet.has(Number(row.target_id));
+      }
+      return true;
+    });
+  }
+  out.academy_course_links = links;
+
+  return out;
+}
+
+function validateAcademyPayload(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  for (const table of ACADEMY_TABLES) {
+    if (payload[table] === undefined) continue;
+    if (!Array.isArray(payload[table])) {
+      throw new Error(`Invalid ${table} payload: expected array`);
+    }
+    for (let i = 0; i < payload[table].length; i++) {
+      const row = payload[table][i];
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error(`Invalid row at ${table}[${i}]: expected object`);
+      }
+      if (table === 'academy_meta') {
+        if (typeof row.key !== 'string' || !row.key.length || row.value === undefined || row.value === null) {
+          throw new Error(`Invalid row at academy_meta[${i}]: missing key or value`);
+        }
+      } else if (table === 'academy_courses') {
+        if (typeof row.id !== 'string' || !row.id.length || typeof row.code !== 'string' || typeof row.title !== 'string') {
+          throw new Error(`Invalid row at academy_courses[${i}]: missing id, code, or title`);
+        }
+      } else if (table === 'academy_collections') {
+        if (typeof row.id !== 'string' || !row.id.length || typeof row.name !== 'string') {
+          throw new Error(`Invalid row at academy_collections[${i}]: missing id or name`);
+        }
+      } else if (table === 'academy_learning_paths') {
+        if (typeof row.id !== 'string' || !row.id.length || typeof row.title !== 'string') {
+          throw new Error(`Invalid row at academy_learning_paths[${i}]: missing id or title`);
+        }
+      } else if (table === 'academy_lesson_progress') {
+        if (typeof row.course_id !== 'string' || !row.course_id.length || !Number.isFinite(Number(row.lesson_id))) {
+          throw new Error(`Invalid row at academy_lesson_progress[${i}]: missing course_id or lesson_id`);
+        }
+      } else if (table === 'academy_course_links') {
+        if (
+          typeof row.course_id !== 'string' || !row.course_id.length ||
+          typeof row.target_type !== 'string' || !row.target_type.length ||
+          row.target_id === undefined || row.target_id === null || !String(row.target_id).length
+        ) {
+          throw new Error(`Invalid row at academy_course_links[${i}]: missing course_id, target_type, or target_id`);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Validate and atomically import all 6 Academy tables inside a transaction.
+ * - 'replace' mode clears existing academy_* rows before inserting restored rows.
+ * - 'merge' mode upserts safely without destroying existing user data.
+ */
+function importAcademyTables(db, payload, { bookIdMap = null, strategy = 'merge' } = {}) {
+  const stats = { tables: {}, total: 0 };
+  if (!db || !payload || typeof payload !== 'object') return stats;
+
+  validateAcademyPayload(payload);
+
+  const hasAnyRows = ACADEMY_TABLES.some((t) => Array.isArray(payload[t]) && payload[t].length > 0);
+  const allExist = ACADEMY_TABLES.every((t) => academyTableExists(db, t));
+  if (hasAnyRows && !allExist) {
+    const { ensureAcademySchema } = require('./academy/schema');
+    ensureAcademySchema(db);
+  }
+
+  const isReplace = strategy === 'replace';
+  const conflictMode = isReplace ? 'REPLACE' : 'IGNORE';
+
+  const insertRow = (table, cols, row, mode = conflictMode) => {
+    const usable = cols.filter((c) => Object.prototype.hasOwnProperty.call(row, c) && row[c] !== undefined);
+    if (!usable.length) return { changes: 0, lastInsertRowid: 0 };
+    const sql = `INSERT OR ${mode} INTO ${table} (${usable.join(', ')}) VALUES (${usable.map((c) => `@${c}`).join(', ')})`;
+    const params = {};
+    for (const c of usable) params[c] = row[c];
+    const info = db.prepare(sql).run(params);
+    return { changes: info.changes, lastInsertRowid: Number(info.lastInsertRowid) };
+  };
+
+  const resolveBookTargetId = (rawTargetId) => {
+    if (rawTargetId == null || !(bookIdMap instanceof Map)) return String(rawTargetId);
+    if (bookIdMap.has(String(rawTargetId))) return String(bookIdMap.get(String(rawTargetId)));
+    if (!Number.isNaN(Number(rawTargetId)) && bookIdMap.has(Number(rawTargetId))) {
+      return String(bookIdMap.get(Number(rawTargetId)));
+    }
+    return String(rawTargetId);
+  };
+
+  const run = db.transaction(() => {
+    if (isReplace) {
+      for (const t of [
+        'academy_course_links',
+        'academy_lesson_progress',
+        'academy_learning_paths',
+        'academy_collections',
+        'academy_courses',
+        'academy_meta'
+      ]) {
+        if (academyTableExists(db, t)) db.prepare(`DELETE FROM ${t}`).run();
+      }
+    }
+
+    // 1. academy_meta
+    if (Array.isArray(payload.academy_meta) && academyTableExists(db, 'academy_meta')) {
+      const cols = [...academyTableColumns(db, 'academy_meta')];
+      let n = 0;
+      for (const row of payload.academy_meta) {
+        n += insertRow('academy_meta', cols, row, conflictMode).changes;
+      }
+      stats.tables.academy_meta = n;
+      stats.total += n;
+    }
+
+    // 2. academy_courses
+    if (Array.isArray(payload.academy_courses) && academyTableExists(db, 'academy_courses')) {
+      const cols = [...academyTableColumns(db, 'academy_courses')];
+      let n = 0;
+      for (const row of payload.academy_courses) {
+        if (isReplace) {
+          n += insertRow('academy_courses', cols, row, 'REPLACE').changes;
+        } else {
+          const existing = db.prepare('SELECT * FROM academy_courses WHERE id = ?').get(row.id);
+          if (!existing) {
+            n += insertRow('academy_courses', cols, row, 'IGNORE').changes;
+          } else {
+            const isBookmarked = (existing.is_bookmarked || row.is_bookmarked) ? 1 : 0;
+            const bookmarkedAt = existing.is_bookmarked
+              ? (existing.bookmarked_at || row.bookmarked_at || null)
+              : (row.bookmarked_at || null);
+            const lastViewedAt = pickLaterIso(existing.last_viewed_at, row.last_viewed_at);
+
+            let note = existing.note || '';
+            let noteUpdatedAt = existing.note_updated_at || null;
+            const incomingNote = row.note || '';
+            if (!note && incomingNote) {
+              note = incomingNote;
+              noteUpdatedAt = row.note_updated_at || null;
+            } else if (note && incomingNote && row.note_updated_at && (!noteUpdatedAt || String(row.note_updated_at) > String(noteUpdatedAt))) {
+              note = incomingNote;
+              noteUpdatedAt = row.note_updated_at;
+            }
+
+            const isCustom = (existing.is_custom || row.is_custom) ? 1 : 0;
+            const isSynced = (existing.is_synced || row.is_synced) ? 1 : 0;
+            const updatedAt = pickLaterIso(existing.updated_at, row.updated_at) || existing.updated_at;
+
+            const shouldUpdateCatalog = !existing.is_custom && row.updated_at &&
+              (!existing.updated_at || String(row.updated_at) > String(existing.updated_at));
+
+            const merged = shouldUpdateCatalog
+              ? {
+                  ...existing,
+                  ...row,
+                  is_custom: isCustom,
+                  is_synced: isSynced,
+                  is_bookmarked: isBookmarked,
+                  bookmarked_at: bookmarkedAt,
+                  last_viewed_at: lastViewedAt,
+                  note,
+                  note_updated_at: noteUpdatedAt,
+                  updated_at: updatedAt
+                }
+              : {
+                  ...existing,
+                  is_custom: isCustom,
+                  is_synced: isSynced,
+                  is_bookmarked: isBookmarked,
+                  bookmarked_at: bookmarkedAt,
+                  last_viewed_at: lastViewedAt,
+                  note,
+                  note_updated_at: noteUpdatedAt,
+                  updated_at: updatedAt
+                };
+
+            const updateCols = cols.filter((c) => c !== 'id');
+            const setSql = updateCols.map((c) => `${c} = @${c}`).join(', ');
+            const params = { id: existing.id };
+            for (const c of updateCols) params[c] = merged[c];
+            n += db.prepare(`UPDATE academy_courses SET ${setSql} WHERE id = @id`).run(params).changes;
+          }
+        }
+      }
+      stats.tables.academy_courses = n;
+      stats.total += n;
+    }
+
+    // 3. academy_collections
+    if (Array.isArray(payload.academy_collections) && academyTableExists(db, 'academy_collections')) {
+      const cols = [...academyTableColumns(db, 'academy_collections')];
+      let n = 0;
+      for (const row of payload.academy_collections) {
+        if (isReplace) {
+          n += insertRow('academy_collections', cols, row, 'REPLACE').changes;
+        } else {
+          const existing = db.prepare('SELECT * FROM academy_collections WHERE id = ?').get(row.id);
+          if (!existing) {
+            n += insertRow('academy_collections', cols, row, 'IGNORE').changes;
+          } else {
+            const existingIds = safeParseJsonArray(existing.course_ids_json);
+            const incomingIds = safeParseJsonArray(row.course_ids_json);
+            const mergedSet = new Set(existingIds);
+            for (const cid of incomingIds) mergedSet.add(cid);
+            const mergedJson = JSON.stringify([...mergedSet]);
+            const updatedAt = pickLaterIso(existing.updated_at, row.updated_at) || existing.updated_at;
+            if (mergedJson !== existing.course_ids_json) {
+              n += db.prepare(
+                'UPDATE academy_collections SET course_ids_json = ?, updated_at = ? WHERE id = ?'
+              ).run(mergedJson, updatedAt, existing.id).changes;
+            }
+          }
+        }
+      }
+      stats.tables.academy_collections = n;
+      stats.total += n;
+    }
+
+    // 4. academy_learning_paths
+    if (Array.isArray(payload.academy_learning_paths) && academyTableExists(db, 'academy_learning_paths')) {
+      const cols = [...academyTableColumns(db, 'academy_learning_paths')];
+      let n = 0;
+      for (const row of payload.academy_learning_paths) {
+        n += insertRow('academy_learning_paths', cols, row, conflictMode).changes;
+      }
+      stats.tables.academy_learning_paths = n;
+      stats.total += n;
+    }
+
+    // Helper to verify foreign key course_id exists
+    const courseExistsStmt = academyTableExists(db, 'academy_courses')
+      ? db.prepare('SELECT 1 FROM academy_courses WHERE id = ?')
+      : null;
+    const hasCourse = (courseId) => Boolean(courseExistsStmt && courseExistsStmt.get(courseId));
+
+    // 5. academy_lesson_progress
+    if (Array.isArray(payload.academy_lesson_progress) && academyTableExists(db, 'academy_lesson_progress')) {
+      const cols = [...academyTableColumns(db, 'academy_lesson_progress')];
+      let n = 0;
+      for (const row of payload.academy_lesson_progress) {
+        if (!hasCourse(row.course_id)) continue;
+        const lessonId = Number(row.lesson_id);
+        if (isReplace) {
+          n += insertRow('academy_lesson_progress', cols, { ...row, lesson_id: lessonId }, 'REPLACE').changes;
+        } else {
+          const existing = db.prepare(
+            'SELECT * FROM academy_lesson_progress WHERE course_id = ? AND lesson_id = ?'
+          ).get(row.course_id, lessonId);
+          if (!existing) {
+            n += insertRow('academy_lesson_progress', cols, { ...row, lesson_id: lessonId }, 'IGNORE').changes;
+          } else {
+            const completed = (existing.completed || row.completed) ? 1 : 0;
+            const completedAt = existing.completed_at || row.completed_at || null;
+            const incomingIsNewer = row.last_watched_at &&
+              (!existing.last_watched_at || String(row.last_watched_at) > String(existing.last_watched_at));
+            const videoPositionSec = incomingIsNewer
+              ? (Number(row.video_position_sec) || 0)
+              : Math.max(Number(existing.video_position_sec) || 0, Number(row.video_position_sec) || 0);
+            const videoDurationSec = Math.max(
+              Number(existing.video_duration_sec) || 0,
+              Number(row.video_duration_sec) || 0
+            );
+            const lastWatchedAt = pickLaterIso(existing.last_watched_at, row.last_watched_at);
+            const updatedAt = pickLaterIso(existing.updated_at, row.updated_at) || existing.updated_at;
+            n += db.prepare(`
+              UPDATE academy_lesson_progress
+              SET completed = ?, completed_at = ?, video_position_sec = ?,
+                  video_duration_sec = ?, last_watched_at = ?, updated_at = ?
+              WHERE course_id = ? AND lesson_id = ?
+            `).run(
+              completed,
+              completedAt,
+              videoPositionSec,
+              videoDurationSec,
+              lastWatchedAt,
+              updatedAt,
+              row.course_id,
+              lessonId
+            ).changes;
+          }
+        }
+      }
+      stats.tables.academy_lesson_progress = n;
+      stats.total += n;
+    }
+
+    // 6. academy_course_links
+    if (Array.isArray(payload.academy_course_links) && academyTableExists(db, 'academy_course_links')) {
+      const cols = [...academyTableColumns(db, 'academy_course_links')].filter((c) => isReplace || c !== 'id');
+      let n = 0;
+      const findExistingLink = db.prepare(`
+        SELECT id FROM academy_course_links
+        WHERE course_id = ?
+          AND COALESCE(lesson_id, -1) = COALESCE(?, -1)
+          AND target_type = ?
+          AND target_id = ?
+          AND COALESCE(highlight_id, '') = COALESCE(?, '')
+          AND relation = ?
+      `);
+      for (const row of payload.academy_course_links) {
+        if (!hasCourse(row.course_id)) continue;
+        const next = { ...row };
+        if (next.target_type === 'book' && next.target_id != null) {
+          next.target_id = resolveBookTargetId(next.target_id);
+        }
+        if (isReplace) {
+          n += insertRow('academy_course_links', cols, next, 'REPLACE').changes;
+        } else {
+          const dup = findExistingLink.get(
+            next.course_id,
+            next.lesson_id ?? null,
+            next.target_type,
+            String(next.target_id),
+            next.highlight_id ?? '',
+            next.relation || 'related'
+          );
+          if (!dup) {
+            n += insertRow('academy_course_links', cols, next, 'IGNORE').changes;
+          }
+        }
+      }
+      stats.tables.academy_course_links = n;
+      stats.total += n;
+    }
+  });
+
+  run();
+  return stats;
+}
+
 function resolveBookIntelBackup(bookintel) {
   if (!bookintel) return null;
   if (typeof bookintel.exportData === 'function' && typeof bookintel.importData === 'function') {
@@ -378,6 +788,7 @@ async function createBackup({
     includeAnnotations: options.includeAnnotations !== false,
     includePapers: options.includePapers !== false,
     includeLearn: options.includeLearn !== false,
+    includeAcademy: options.includeAcademy !== false,
     includePaginated: options.includePaginated !== false,
     includeWorkspace: options.includeWorkspace !== false,
     includeBookIntel: options.includeBookIntel !== false,
@@ -927,27 +1338,46 @@ async function createBackup({
   }
 
   // Extended core & subsystem tables (categories, book_assets, paper_meta,
-  // publication_meta, book_page_texts, b5_*, reading_*, cloud_*, ki_*)
+  // publication_meta, book_page_texts, b5_*, reading_*, cloud_*, ki_*, academy_*)
   let extendedTablesCount = 0;
-  if (typeof store.exportExtendedTables === 'function') {
-    try {
-      const extPayload = store.exportExtendedTables({
+  let academyCounts = { courses: 0, collections: 0, learningPaths: 0, lessonProgress: 0, courseLinks: 0 };
+  try {
+    let extPayload = null;
+    if (typeof store.exportExtendedTables === 'function') {
+      extPayload = store.exportExtendedTables({
         bookIds: selectedBooks.map((b) => b.id),
         includeSubsystems: opts.includeSubsystems,
         includeCloudLinks: opts.includeCloudLinks
       });
-      if (extPayload && typeof extPayload === 'object') {
-        const extBuf = Buffer.from(JSON.stringify(extPayload, null, 2), 'utf8');
-        zip.addFile('data/extended-tables.json', extBuf);
-        checksums['data/extended-tables.json'] = computeBufferSha256(extBuf);
-        extendedTablesCount = Object.values(extPayload).reduce(
-          (acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0),
-          0
-        );
-      }
-    } catch (err) {
-      warnings.push('Extended tables could not be packaged: ' + err.message);
     }
+    if (opts.includeSubsystems && opts.includeAcademy) {
+      const storeDb = resolveStoreDb(store);
+      if (storeDb) {
+        const academyPayload = exportAcademyTables(storeDb, {
+          bookIds: selectedBooks.map((b) => b.id),
+          filterLinksByBookIds: Boolean(opts.bookIds || opts.folderIds || opts.collectionIds)
+        });
+        extPayload = { ...(extPayload || {}), ...academyPayload };
+        academyCounts = {
+          courses: academyPayload.academy_courses.length,
+          collections: academyPayload.academy_collections.length,
+          learningPaths: academyPayload.academy_learning_paths.length,
+          lessonProgress: academyPayload.academy_lesson_progress.length,
+          courseLinks: academyPayload.academy_course_links.length
+        };
+      }
+    }
+    if (extPayload && typeof extPayload === 'object') {
+      const extBuf = Buffer.from(JSON.stringify(extPayload, null, 2), 'utf8');
+      zip.addFile('data/extended-tables.json', extBuf);
+      checksums['data/extended-tables.json'] = computeBufferSha256(extBuf);
+      extendedTablesCount = Object.values(extPayload).reduce(
+        (acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0),
+        0
+      );
+    }
+  } catch (err) {
+    warnings.push('Extended tables could not be packaged: ' + err.message);
   }
 
   // Live workspace session (workspace.json and workspace.prev.json)
@@ -1058,7 +1488,12 @@ async function createBackup({
       learnCategories: learnCounts.categories,
       learnFolders: learnCounts.folders,
       learnCourses: learnCounts.courses,
-      learnCourseBooks: learnCounts.courseBooks
+      learnCourseBooks: learnCounts.courseBooks,
+      academyCourses: academyCounts.courses,
+      academyCollections: academyCounts.collections,
+      academyLearningPaths: academyCounts.learningPaths,
+      academyLessonProgress: academyCounts.lessonProgress,
+      academyCourseLinks: academyCounts.courseLinks
     },
     files: manifestFiles,
     journals: journalEntries.length,
@@ -1312,6 +1747,7 @@ async function restoreBackup({
   const restoreReadingHistory = options.includeReadingHistory !== false;
   const restoreCloudLinks = options.includeCloudLinks !== false;
   const restoreSubsystems = options.includeSubsystems !== false;
+  const restoreAcademy = options.includeAcademy !== false && restoreSubsystems;
   const restoreJournals = options.includeJournals !== false;
   const restoreTabs = options.restoreSession !== false && options.includeTabs !== false;
 
@@ -1398,7 +1834,8 @@ async function restoreBackup({
     paperAppearances: 0,
     sessionFiles: 0,
     workspaceTables: null,
-    bookIntel: null
+    bookIntel: null,
+    academy: null
   };
 
   // The books table assigns new ids, so papers, workspace rows, and bookintel
@@ -1867,17 +2304,37 @@ async function restoreBackup({
       }
     }
 
-    // 16b. Restore Extended core & subsystem tables
+    // 16b. Restore Extended core & subsystem tables (including Academy tables)
     const extEntry = zip.getEntry('data/extended-tables.json');
-    if (extEntry && typeof store.importExtendedTables === 'function') {
+    if (extEntry) {
       try {
         const rawExt = JSON.parse(extEntry.getData().toString('utf8'));
-        restoredCounts.extendedTables = store.importExtendedTables(rawExt, {
-          bookIdMap: oldToNewBookIdMap,
-          strategy: conflictStrategy === 'replace' ? 'replace' : 'merge',
-          includeCloudLinks: restoreCloudLinks,
-          includeSubsystems: restoreSubsystems
-        });
+        if (typeof store.importExtendedTables === 'function') {
+          restoredCounts.extendedTables = store.importExtendedTables(rawExt, {
+            bookIdMap: oldToNewBookIdMap,
+            strategy: conflictStrategy === 'replace' ? 'replace' : 'merge',
+            includeCloudLinks: restoreCloudLinks,
+            includeSubsystems: restoreSubsystems
+          });
+        }
+        if (restoreAcademy) {
+          const storeDb = resolveStoreDb(store);
+          if (storeDb) {
+            const academyStats = importAcademyTables(storeDb, rawExt, {
+              bookIdMap: oldToNewBookIdMap,
+              strategy: conflictStrategy === 'replace' ? 'replace' : 'merge'
+            });
+            restoredCounts.academy = academyStats;
+            if (restoredCounts.extendedTables && typeof restoredCounts.extendedTables === 'object') {
+              restoredCounts.extendedTables = {
+                tables: { ...(restoredCounts.extendedTables.tables || {}), ...academyStats.tables },
+                total: (Number(restoredCounts.extendedTables.total) || 0) + academyStats.total
+              };
+            } else {
+              restoredCounts.extendedTables = academyStats;
+            }
+          }
+        }
       } catch (err) {
         warnings.push('Extended tables could not be restored: ' + err.message);
       }
@@ -2098,5 +2555,7 @@ module.exports = {
   restoreBackup,
   listBackups,
   verifyBackup,
-  deleteBackup
+  deleteBackup,
+  exportAcademyTables,
+  importAcademyTables
 };

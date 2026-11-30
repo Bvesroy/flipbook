@@ -24,7 +24,7 @@ const ranking = require('./ranking');
 const graph = require('./graph');
 const semantic = require('./semantic');
 const graphRetrieval = require('./graph/retrieval');
-const { createRecommendationEngine } = require('./recommendations');
+const { createRecommendationEngine, matchAcademyCourses } = require('./recommendations');
 const { createImportService } = require('./import');
 const { createCircuitBreaker, recoverPartial } = require('./resilience');
 const { assertExternalUrl } = require('./security');
@@ -282,7 +282,36 @@ function createUnifiedDiscovery(deps) {
             excludeIds: params.excludeIds || []
           } : undefined
         );
-        return { ok: true, channel: ipcContract.CHANNELS.recommendations, data: result };
+        let data = result;
+        if (params && (params.query || params.keywords || params.subject || params.paper)) {
+          const academyMatches = matchAcademyCourses({
+            db: options.db || null,
+            query: params.query || '',
+            keywords: params.keywords || [],
+            subject: params.subject || '',
+            paper: params.paper || null,
+            limit: params.academyLimit || params.limit || 6
+          });
+          data = Object.assign({}, result, { academyMatches });
+        }
+        return { ok: true, channel: ipcContract.CHANNELS.recommendations, data };
+      } catch (err) {
+        return { ok: false, channel: ipcContract.CHANNELS.recommendations, error: { code: 'internal', message: asError(err).message }, warnings: [] };
+      }
+    },
+
+    academyCourses(params) {
+      try {
+        const p = params || {};
+        const matches = matchAcademyCourses({
+          db: options.db || null,
+          query: p.query || '',
+          keywords: p.keywords || [],
+          subject: p.subject || '',
+          paper: p.paper || null,
+          limit: p.limit || 6
+        });
+        return { ok: true, channel: ipcContract.CHANNELS.recommendations, data: matches };
       } catch (err) {
         return { ok: false, channel: ipcContract.CHANNELS.recommendations, error: { code: 'internal', message: asError(err).message }, warnings: [] };
       }

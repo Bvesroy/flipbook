@@ -6514,3 +6514,75 @@ body.journal-window #readerStart .start__label,
 body.journal-window #readerStart .start__recent {
   display: none;
 }
+
+/* Dedicated Corsoe window: full-bleed independent application surface */
+body.corsoe-window #sidebar,
+body.corsoe-window #navBar,
+body.corsoe-window #inspector,
+body.corsoe-window .toolbar {
+  display: none !important;
+}
+
+body.corsoe-window #app,
+body.corsoe-window #main,
+body.corsoe-window #content {
+  width: 100%;
+  height: 100vh;
+  min-width: 0;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+body.corsoe-window .acad-sidebar__head {
+  height: auto !important;
+  min-height: 86px;
+  padding: 42px var(--space-3, 12px) 10px var(--space-3, 12px);
+  -webkit-app-region: drag;
+}
+
+body.corsoe-window .acad-sidebar.is-collapsed {
+  width: 82px;
+  flex-basis: 82px;
+}
+
+body.corsoe-window .acad-sidebar__head button {
+  -webkit-app-region: no-drag;
+}
+
+/* Highlighted Corsoe launcher button in Flipbook top bar */
+#corsoeWindowBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--accent-fg, #2563eb);
+  background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #2563eb) 38%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+#corsoeWindowBtn:hover {
+  background: color-mix(in srgb, var(--accent, #2563eb) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 58%, transparent);
+  transform: translateY(-0.5px);
+}
+
+#corsoeWindowBtn .btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-fg, #2563eb);
+}
+
+body.corsoe-window .acad-header {
+  -webkit-app-region: drag;
+}
+
+body.corsoe-window .acad-header button,
+body.corsoe-window .acad-header input,
+body.corsoe-window .acad-header select {
+  -webkit-app-region: no-drag;
+}
