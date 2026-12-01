@@ -44,16 +44,22 @@ if (!inElectron) {
 
   let win = null;
   let booted = null;
+  let journalWin = null;
+  let bootedJournal = null;
+  let ipcRegistered = false;
 
-  async function boot() {
-    // One window, one IPC registration: ipcMain.handle refuses a second handler
-    // for the same channel, and the tests are meant to share one reader the way
-    // a person does across a session.
-    if (booted) return booted;
+  async function ensureIpc() {
     if (!app.isReady()) await app.whenReady();
-    const { registerIpc } = require(path.join(ROOT, 'main', 'ipc.js'));
-    registerIpc({ quiet: true });
-    win = new BrowserWindow({
+    if (!ipcRegistered) {
+      const { registerIpc } = require(path.join(ROOT, 'main', 'ipc.js'));
+      registerIpc({ quiet: true });
+      ipcRegistered = true;
+    }
+  }
+
+  async function openTestWindow(loadOptions) {
+    await ensureIpc();
+    const bw = new BrowserWindow({
       width: 1440,
       height: 900,
       show: false,
@@ -64,24 +70,47 @@ if (!inElectron) {
       }
     });
     const errors = [];
-    win.webContents.on('console-message', (_event, level, message) => {
+    bw.webContents.on('console-message', (_event, level, message) => {
       if (level >= 2) errors.push(message);
     });
-    await win.loadFile(path.join(ROOT, 'renderer', 'index.html'));
+    await bw.loadFile(path.join(ROOT, 'renderer', 'index.html'), loadOptions);
     await wait(1600);
     const js = async (code) => {
       try {
-        return await win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+        return await bw.webContents.executeJavaScript(`(async () => { ${code} })()`);
       } catch (err) {
         err.message += `\n--- renderer console ---\n${errors.join('\n')}`;
         throw err;
       }
     };
+    return { bw, js, errors };
+  }
+
+  async function boot() {
+    // One window, one IPC registration: ipcMain.handle refuses a second handler
+    // for the same channel, and the tests are meant to share one reader the way
+    // a person does across a session.
+    if (booted) return booted;
+    const { bw, js, errors } = await openTestWindow();
+    win = bw;
     booted = { js, errors };
     return booted;
   }
 
+  async function bootJournalWindow() {
+    // The journal shelf, editor, and delete flow live in the isolated
+    // ?window=journal surface; navigating to 'journal' in the main window
+    // redirects to openJournalWindow() (renderer/library.js).
+    if (bootedJournal) return bootedJournal;
+    const { bw, js, errors } = await openTestWindow({ query: { window: 'journal' } });
+    journalWin = bw;
+    bootedJournal = { js, errors };
+    return bootedJournal;
+  }
+
   test.after(() => {
+    if (journalWin && !journalWin.isDestroyed()) journalWin.destroy();
+    if (win && !win.isDestroyed()) win.destroy();
     app.quit();
   });
 
@@ -417,7 +446,7 @@ if (!inElectron) {
   });
 
   test('journal: the shelf lists journals and opens one as a tab', async () => {
-    const { js, errors } = await boot();
+    const { js, errors } = await bootJournalWindow();
 
     const shelf = await js(`
       await window.TabManager.closeAllTabs();
@@ -457,7 +486,7 @@ if (!inElectron) {
   });
 
   test('journal: text typed in the editor is what the page then reads', async () => {
-    const { js, errors } = await boot();
+    const { js, errors } = await bootJournalWindow();
 
     const edited = await js(`
       await window.TabManager.closeAllTabs();
@@ -502,7 +531,7 @@ if (!inElectron) {
   });
 
   test('journal: deleting a journal asks for the word and honours the answer', async () => {
-    const { js, errors } = await boot();
+    const { js, errors } = await bootJournalWindow();
 
     const result = await js(`
       await window.TabManager.closeAllTabs();

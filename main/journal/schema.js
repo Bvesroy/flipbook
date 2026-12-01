@@ -40,12 +40,38 @@ const PAPER_TYPES = Object.freeze([
   'blueprint',
   'scientific'
 ]);
-const DECORATION_TYPES = Object.freeze(['header', 'footer', 'pageNumber', 'margin', 'stamp', 'sticker', 'washitape', 'divider']);
+const DECORATION_TYPES = Object.freeze([
+  'header',
+  'footer',
+  'pageNumber',
+  'margin',
+  'stamp',
+  'postage',
+  'sticker',
+  'washitape',
+  'divider',
+  'polaroid',
+  'photoborder',
+  'paperclip',
+  'bookmark',
+  'label',
+  'arrow',
+  'illustration',
+  'botanical',
+  'star',
+  'geometric',
+  'handwritten',
+  'custom'
+]);
+// Photo frames are a presentation property, never a destructive crop: the
+// original asset is untouched and the frame only decides what is painted.
+const EMBED_BORDERS = Object.freeze(['none', 'polaroid', 'photo', 'tape', 'stamp']);
+const LINK_ORIGINS = Object.freeze(['user', 'ai', 'ai-accepted', 'import']);
 const STROKE_TOOLS = Object.freeze(['pen', 'pencil', 'marker', 'brush']);
 // Reading direction. Additive: a journal written before this field existed is a
 // left-to-right journal, which is what every page it contains already assumes.
 const DIRECTIONS = Object.freeze(['ltr', 'rtl']);
-const THEMES = Object.freeze(['auto', 'light', 'dark']);
+const THEMES = Object.freeze(['auto', 'light', 'dark', 'scientific']);
 
 // How the document was last read. This lives on the document rather than only in
 // a tab because a journal outlives any one session: reopening it should put the
@@ -87,6 +113,8 @@ const LIST_KINDS = Object.freeze(['bullet', 'numbered', 'check']);
 const TABLE_STYLES = Object.freeze(['default', 'minimal', 'striped', 'bordered', 'scientific']);
 const SHAPE_KINDS = Object.freeze(['arrow', 'circle', 'rect', 'line', 'sketch']);
 const EMBED_KINDS = Object.freeze(['image', 'gif', 'video', 'audio', 'pdf', 'document', 'math', 'diagram', 'link']);
+const RESEARCH_ITEM_STATUS = Object.freeze(['open', 'resolved', 'archived']);
+const ANNOTATION_KINDS = Object.freeze(['note', 'margin', 'comment', 'callout', 'bookmark']);
 const PAGE_FORMATS = Object.freeze({
   a4: { width: 595, height: 842 },
   a5: { width: 420, height: 595 },
@@ -95,7 +123,7 @@ const PAGE_FORMATS = Object.freeze({
   wide: { width: 900, height: 600 }
 });
 
-const MAX_PAGES = 2000;
+const MAX_PAGES = 100000;
 const MAX_TITLE = 200;
 const MAX_COLLECTION = 80;
 const MAX_COLLECTIONS = 24;
@@ -113,8 +141,16 @@ const MAX_TABLES = 50;
 const MAX_TABLE_ROWS = 100;
 const MAX_TABLE_COLS = 30;
 const MAX_STICKY_NOTES = 100;
+const MAX_HIGHLIGHTS = 200;
+const MAX_ANNOTATIONS = 200;
 const MAX_SHAPES = 500;
 const MAX_EMBEDS = 100;
+const MAX_PAPER_LAYERS = 24;
+const MAX_HOTSPOTS = 32;
+const MAX_RESEARCH_PROJECTS = 40;
+const MAX_RESEARCH_QUESTIONS = 200;
+const MAX_RESEARCH_DISCOVERIES = 200;
+const MAX_HOTSPOT_TARGET = 100000;
 
 const clamp = (value, min, max, fallback) => {
   const n = Number(value);
@@ -235,6 +271,8 @@ function normalizeReferences(input, now) {
         highlightId: entry.highlightId ? asString(entry.highlightId, 120) : null,
         quote: asString(entry.quote, 4000),
         bibtex: asString(entry.bibtex, 8000),
+        notes: asString(entry.notes, 2000),
+        important: Boolean(entry.important),
         createdAt: asIsoString(entry.createdAt, now)
       };
     })
@@ -254,6 +292,11 @@ function normalizeLinks(input, now, options = {}) {
         page: asNullablePage(entry.page),
         label: asString(entry.label, 200),
         relation: asString(entry.relation, 80),
+        // How the relationship came to exist. AI suggestions are never written
+        // here until accepted; an accepted one stays marked so a reader can
+        // tell it apart from a hand-authored link.
+        origin: LINK_ORIGINS.includes(entry.origin) ? entry.origin : 'user',
+        confidence: entry.confidence == null ? null : clamp(entry.confidence, 0, 1, 0.5),
         createdAt: asIsoString(entry.createdAt, now)
       };
       if (includePageFields) {
@@ -374,9 +417,14 @@ function normalizeAiHistory(input, now) {
 
 // --------------------------------- paper ------------------------------------
 
+function normalizePaperType(value, fallback = 'ruled') {
+  if (value === 'lined') return 'ruled';
+  return PAPER_TYPES.includes(value) ? value : fallback;
+}
+
 function normalizePaper(input) {
   const source = input && typeof input === 'object' ? input : {};
-  const type = PAPER_TYPES.includes(source.type) ? source.type : 'ruled';
+  const type = normalizePaperType(source.type, 'ruled');
   const defaultInk = type === 'black' ? '#ece8df' : type === 'blueprint' ? '#e8f1ff' : '#23201c';
   const defaultAccent =
     type === 'blueprint'
@@ -411,6 +459,123 @@ function normalizeDecorations(input) {
     margin: source.margin !== false,
     corner: asString(source.corner, 8),
     showDate: Boolean(source.showDate)
+  };
+}
+
+// ------------------------ scrapbook shared fields ---------------------------
+// Groups and locks are identity, not geometry: they may be absent, but when
+// present they must be a plain id/bool so two releases agree on what is locked.
+function normalizeGroupId(value) {
+  const id = asString(value, 64).trim();
+  return id || null;
+}
+
+function normalizeUnit(value, fallback = 0) {
+  return clamp(value, 0, 1, fallback);
+}
+
+function normalizeCrop(input) {
+  if (!input || typeof input !== 'object') return null;
+  return {
+    x: normalizeUnit(input.x, 0),
+    y: normalizeUnit(input.y, 0),
+    w: clamp(input.w, 0.02, 1, 1),
+    h: clamp(input.h, 0.02, 1, 1)
+  };
+}
+
+function normalizeHotspot(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  const targetPage = input.targetPage == null ? null : Math.round(clamp(input.targetPage, 1, MAX_HOTSPOT_TARGET, 1));
+  const url = asString(input.url, 2048).trim();
+  if (targetPage == null && !url && !asString(input.label, 120)) return null;
+  return {
+    id: input.id ? asString(input.id, 64) : `hot_${index}`,
+    x: normalizeUnit(input.x, 0.1),
+    y: normalizeUnit(input.y, 0.1),
+    w: clamp(input.w, 0.01, 1, 0.3),
+    h: clamp(input.h, 0.01, 1, 0.2),
+    label: asString(input.label, 120),
+    targetPage,
+    url: url || null
+  };
+}
+
+function normalizeHotspots(input) {
+  return asArray(input)
+    .slice(0, MAX_HOTSPOTS)
+    .map(normalizeHotspot)
+    .filter(Boolean);
+}
+
+function normalizePaperLayer(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  return {
+    id: input.id ? asString(input.id, 64) : `layer_${index}`,
+    paper: normalizePaperType(input.paper, 'cream'),
+    x: normalizeUnit(input.x, 0.04),
+    y: normalizeUnit(input.y, 0.04),
+    w: clamp(input.w, 0.1, 1, 0.92),
+    h: clamp(input.h, 0.1, 1, 0.9),
+    rotation: clamp(input.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(input.zIndex, 0, 1000, 1)),
+    opacity: clamp(input.opacity, 0.05, 1, 1),
+    torn: Boolean(input.torn),
+    tornSeed: Math.round(clamp(input.tornSeed, 0, 100000, 0)),
+    shadow: input.shadow === false ? false : true,
+    locked: Boolean(input.locked)
+  };
+}
+
+function normalizePaperLayers(input) {
+  return asArray(input)
+    .slice(0, MAX_PAPER_LAYERS)
+    .map(normalizePaperLayer)
+    .filter(Boolean);
+}
+
+function normalizeSnap(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  return {
+    enabled: source.enabled !== false,
+    size: clamp(source.size, 0.002, 0.25, 0.02),
+    guides: source.guides !== false
+  };
+}
+
+function normalizeResearchItem(input, index, kind, now) {
+  if (!input || typeof input !== 'object') return null;
+  const title = asTitle(input.title || input.text, MAX_TITLE);
+  if (!title) return null;
+  return {
+    id: input.id ? asString(input.id, 64) : `${kind}_${index}`,
+    kind,
+    title,
+    detail: asString(input.detail, 4000),
+    status: RESEARCH_ITEM_STATUS.includes(input.status) ? input.status : 'open',
+    // Provenance is explicit: an AI suggestion can never masquerade as a
+    // finding the researcher recorded.
+    origin: LINK_ORIGINS.includes(input.origin) ? input.origin : 'user',
+    confidence: input.confidence == null ? null : clamp(input.confidence, 0, 1, 0.5),
+    page: asNullablePage(input.page),
+    targetType: LINK_TARGET_TYPES.includes(input.targetType) ? input.targetType : null,
+    targetId: input.targetId ? asString(input.targetId, 120) : null,
+    createdAt: asIsoString(input.createdAt, now),
+    updatedAt: asIsoString(input.updatedAt, now)
+  };
+}
+
+function normalizeResearch(input, now) {
+  const source = input && typeof input === 'object' ? input : {};
+  const mapItems = (value, kind, max) =>
+    asArray(value)
+      .slice(0, max)
+      .map((item, i) => normalizeResearchItem(item, i, kind, now))
+      .filter(Boolean);
+  return {
+    projects: mapItems(source.projects, 'project', MAX_RESEARCH_PROJECTS),
+    questions: mapItems(source.questions, 'question', MAX_RESEARCH_QUESTIONS),
+    discoveries: mapItems(source.discoveries, 'discovery', MAX_RESEARCH_DISCOVERIES)
   };
 }
 
@@ -473,6 +638,9 @@ function normalizeTextBlock(input, index) {
     color: asColor(source.color, null),
     rotation: clamp(source.rotation, -180, 180, 0),
     zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
+    groupId: normalizeGroupId(source.groupId),
+    locked: Boolean(source.locked),
+    opacity: clamp(source.opacity, 0.05, 1, 1),
     calloutTone: CALLOUT_TONES.includes(source.calloutTone) ? source.calloutTone : 'note',
     listKind: LIST_KINDS.includes(source.listKind) ? source.listKind : null,
     checked: Boolean(source.checked),
@@ -507,6 +675,9 @@ function normalizeTable(input, index) {
     headerRow: Boolean(source.headerRow),
     rotation: clamp(source.rotation, -180, 180, 0),
     zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
+    groupId: normalizeGroupId(source.groupId),
+    locked: Boolean(source.locked),
+    opacity: clamp(source.opacity, 0.05, 1, 1),
     style: TABLE_STYLES.includes(source.style) ? source.style : 'default'
   };
 }
@@ -532,7 +703,10 @@ function normalizeStickyNote(input, index) {
     w: clamp(source.w, 0.05, 1, 0.28),
     h: clamp(source.h, 0.05, 1, 0.24),
     rotation: clamp(source.rotation, -180, 180, 0),
-    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 20))
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 20)),
+    groupId: normalizeGroupId(source.groupId),
+    locked: Boolean(source.locked),
+    opacity: clamp(source.opacity, 0.05, 1, 1)
   };
 }
 
@@ -540,6 +714,72 @@ function normalizeStickyNotes(input) {
   return asArray(input)
     .slice(0, MAX_STICKY_NOTES)
     .map(normalizeStickyNote)
+    .filter(Boolean);
+}
+
+// ------------------------------- highlights --------------------------------
+
+function normalizeHighlight(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  const source = input;
+  const rects = asArray(source.rects)
+    .filter((r) => r && typeof r === 'object')
+    .slice(0, 50)
+    .map((r) => ({
+      x: clamp(r.x, 0, 1, 0),
+      y: clamp(r.y, 0, 1, 0),
+      w: clamp(r.w, 0.005, 1, 0.1),
+      h: clamp(r.h, 0.005, 1, 0.03)
+    }));
+  return {
+    id: source.id ? asString(source.id, 64) : `hl_${index}`,
+    x: clamp(source.x, 0, 1, 0.1),
+    y: clamp(source.y, 0, 1, 0.1),
+    w: clamp(source.w, 0.01, 1, 0.3),
+    h: clamp(source.h, 0.01, 1, 0.04),
+    color: asColor(source.color, '#ffe066'),
+    opacity: clamp(source.opacity, 0.05, 1, 0.38),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 5)),
+    text: asString(source.text, 2000),
+    note: asString(source.note, 2000),
+    blockId: source.blockId ? asString(source.blockId, 64) : null,
+    rects
+  };
+}
+
+function normalizeHighlights(input) {
+  return asArray(input)
+    .slice(0, MAX_HIGHLIGHTS)
+    .map(normalizeHighlight)
+    .filter(Boolean);
+}
+
+// ------------------------------- annotations -------------------------------
+
+function normalizeAnnotation(input, index) {
+  if (!input || typeof input !== 'object') return null;
+  const source = input;
+  return {
+    id: source.id ? asString(source.id, 64) : `ann_${index}`,
+    kind: ANNOTATION_KINDS.includes(source.kind) ? source.kind : 'note',
+    text: asString(source.text, 4000),
+    x: clamp(source.x, 0, 1, 0.72),
+    y: clamp(source.y, 0, 1, 0.15),
+    w: clamp(source.w, 0.04, 1, 0.22),
+    h: clamp(source.h, 0.03, 1, 0.12),
+    color: asColor(source.color, '#e8eef7'),
+    rotation: clamp(source.rotation, -180, 180, 0),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 15)),
+    targetId: source.targetId ? asString(source.targetId, 64) : null,
+    createdAt: asIsoString(source.createdAt, null)
+  };
+}
+
+function normalizeAnnotations(input) {
+  return asArray(input)
+    .slice(0, MAX_ANNOTATIONS)
+    .map(normalizeAnnotation)
     .filter(Boolean);
 }
 
@@ -563,7 +803,9 @@ function normalizeShape(input, index) {
     strokeWidth: clamp(source.strokeWidth, 0.5, 24, 2),
     opacity: clamp(source.opacity, 0.05, 1, 1),
     rotation: clamp(source.rotation, -180, 180, 0),
-    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10))
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
+    groupId: normalizeGroupId(source.groupId),
+    locked: Boolean(source.locked)
   };
 }
 
@@ -596,7 +838,13 @@ function normalizeEmbed(input, index) {
     h: clamp(source.h, 0.04, 1, 0.35),
     rotation: clamp(source.rotation, -180, 180, 0),
     zIndex: Math.round(clamp(source.zIndex, 0, 1000, 10)),
-    opacity: clamp(source.opacity, 0.05, 1, 1)
+    opacity: clamp(source.opacity, 0.05, 1, 1),
+    groupId: normalizeGroupId(source.groupId),
+    locked: Boolean(source.locked),
+    border: EMBED_BORDERS.includes(source.border) ? source.border : 'none',
+    crop: normalizeCrop(source.crop),
+    hotspots: normalizeHotspots(source.hotspots),
+    linkPage: source.linkPage == null ? null : Math.round(clamp(source.linkPage, 1, MAX_PAGES, 1))
   };
 }
 
@@ -618,9 +866,20 @@ function normalizeSticker(input, index) {
     x: clamp(source.x, 0, 1, 0.5),
     y: clamp(source.y, 0, 1, 0.5),
     size: clamp(source.size, 0.02, 1, 0.12),
+    w: source.w == null ? null : clamp(source.w, 0.01, 1, 0.2),
+    h: source.h == null ? null : clamp(source.h, 0.01, 1, 0.14),
     rotation: clamp(source.rotation, -180, 180, 0),
     color: asColor(source.color, null),
-    text: asString(source.text, 120)
+    text: asString(source.text, 120),
+    variant: asString(source.variant, 40) || null,
+    assetId: asString(source.assetId, 128) || null,
+    opacity: clamp(source.opacity, 0.05, 1, 0.95),
+    zIndex: Math.round(clamp(source.zIndex, 0, 1000, 30)),
+    groupId: normalizeGroupId(source.groupId),
+    locked: Boolean(source.locked),
+    targetPage: source.targetPage == null ? null : Math.round(clamp(source.targetPage, 1, MAX_PAGES, 1)),
+    href: asString(source.href, 2048) || null,
+    caption: asString(source.caption, 300)
   };
 }
 
@@ -631,7 +890,7 @@ function normalizePage(input, index, format) {
   const paper = normalizePaper(source.paper);
   // A page may override the document paper: that is how a printed insert or a
   // photograph page sits inside an otherwise ruled journal.
-  const background = PAPER_TYPES.includes(source.background) ? source.background : paper.type;
+  const background = normalizePaperType(source.background, paper.type);
   const now = new Date().toISOString();
   return {
     id: source.id ? asString(source.id, 64) : `pg_${index + 1}`,
@@ -644,8 +903,13 @@ function normalizePage(input, index, format) {
     strokes: normalizeStrokes(source.strokes),
     tables: normalizeTables(source.tables),
     stickyNotes: normalizeStickyNotes(source.stickyNotes),
+    highlights: normalizeHighlights(source.highlights),
+    annotations: normalizeAnnotations(source.annotations),
     shapes: normalizeShapes(source.shapes),
     embeds: normalizeEmbeds(source.embeds),
+    // Scrapbook paper stack: independent sheets under the page's own paper.
+    layers: normalizePaperLayers(source.layers),
+    snap: normalizeSnap(source.snap),
     // Page-level layout provenance: 'hand' means the strokes came from a pen,
     // 'type' means text, 'mixed' means both. The renderer only uses it to pick
     // a default ink colour for new strokes.
@@ -715,6 +979,20 @@ function normalizeRecentPages(input, pageCount) {
   return list.slice(0, 24);
 }
 
+function normalizePreferences(input, fallbackTheme = 'auto') {
+  const source = input && typeof input === 'object' ? input : {};
+  const theme = THEMES.includes(source.theme)
+    ? source.theme
+    : THEMES.includes(fallbackTheme)
+      ? fallbackTheme
+      : 'auto';
+  return {
+    theme,
+    zoom: clamp(source.zoom, 0.25, 4, 1),
+    sidebar: typeof source.sidebar === 'boolean' ? source.sidebar : true
+  };
+}
+
 /**
  * Coerce anything that came off disk into a journal the reader can open.
  * A corrupt file degrades to an empty one-page journal rather than throwing,
@@ -728,6 +1006,13 @@ function normalizeJournal(input, options = {}) {
   if (!pages.length) pages.push(normalizePage({}, 0, format));
   const pageCount = pages.length;
   const paper = normalizePaper(source.paper || pages[0].paper);
+  const rawPrefs = source.preferences && typeof source.preferences === 'object' ? source.preferences : {};
+  const theme = THEMES.includes(source.theme)
+    ? source.theme
+    : THEMES.includes(rawPrefs.theme)
+      ? rawPrefs.theme
+      : 'auto';
+  const preferences = normalizePreferences(rawPrefs, theme);
 
   const now = new Date().toISOString();
   return {
@@ -738,8 +1023,8 @@ function normalizeJournal(input, options = {}) {
     subtitle: asTitle(source.subtitle, MAX_TITLE),
     author: asTitle(source.author, 120),
     collection: asTitle(source.collection, MAX_COLLECTION) || 'General',
-    tags: normalizeTags(source.tags),
-    theme: THEMES.includes(source.theme) ? source.theme : 'auto',
+    theme,
+    preferences,
     direction: DIRECTIONS.includes(source.direction) ? source.direction : 'ltr',
     viewMode: VIEW_MODES.includes(source.viewMode) ? source.viewMode : 'book',
     flipSpeed: FLIP_SPEEDS.includes(source.flipSpeed) ? source.flipSpeed : 'normal',
@@ -757,6 +1042,7 @@ function normalizeJournal(input, options = {}) {
     collections: normalizeCollections(source.collections),
     references: normalizeReferences(source.references, now),
     links: normalizeLinks(source.links, now),
+    research: normalizeResearch(source.research, now),
     createdAt: asString(source.createdAt, 40) || now,
     updatedAt: asString(source.updatedAt, 40) || now,
     lastOpenedAt: asString(source.lastOpenedAt, 40) || null,
@@ -778,6 +1064,7 @@ function toBookRecord(journal) {
     collection: doc.collection,
     tags: doc.tags,
     theme: doc.theme,
+    preferences: doc.preferences,
     pageCount: doc.pageCount,
     lastPage: doc.lastPage,
     source: 'journal',
@@ -863,6 +1150,10 @@ module.exports = {
   TABLE_STYLES,
   SHAPE_KINDS,
   EMBED_KINDS,
+  EMBED_BORDERS,
+  ANNOTATION_KINDS,
+  LINK_ORIGINS,
+  RESEARCH_ITEM_STATUS,
   THEMES,
   DIRECTIONS,
   VIEW_MODES,
@@ -877,8 +1168,14 @@ module.exports = {
   normalizeText,
   normalizeTables,
   normalizeStickyNotes,
+  normalizeHighlights,
+  normalizeAnnotations,
   normalizeShapes,
   normalizeEmbeds,
+  normalizePaperLayers,
+  normalizeHotspots,
+  normalizeResearch,
+  normalizePreferences,
   normalizeTags,
   normalizeFormat,
   normalizeToc,

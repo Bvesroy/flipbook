@@ -227,6 +227,11 @@ function createJournalService({
     }
   }
 
+  function duplicate(id, patch = {}) {
+    const journal = journals.duplicate(id, patch);
+    return { book: schema.toBookRecord(journal), journal };
+  }
+
   function remove(id) {
     const ok = journals.remove(id);
     if (ok) {
@@ -271,7 +276,7 @@ function createJournalService({
     duplicatePage: (id, pageNumber) => journals.duplicatePage(id, pageNumber),
     insertPage: (id, afterPage, pageData) => journals.insertPage(id, afterPage, pageData),
     deletePage: (id, pageNumber) => journals.deletePage(id, pageNumber),
-    duplicate: (id, patch) => journals.duplicate(id, patch),
+    duplicate,
     remove,
     rename: (id, title) => journals.update(id, { title }),
     markOpened: (id, page) => journals.markOpened(id, page),
@@ -281,6 +286,8 @@ function createJournalService({
     toggleBookmark: (id, page, label) => journals.toggleBookmark(id, page, label),
     saveAsset: (journalId, payload) => assetStore.saveAsset(journalId, payload),
     resolveAssetPath: (journalId, assetId) => assetStore.resolveAssetPath(journalId, assetId),
+    listAssets: (journalId) => assetStore.listAssets(journalId),
+    deleteAsset: (journalId, assetId) => assetStore.deleteAsset(journalId, assetId),
     listSnapshots: (journalId) => historyStore.listSnapshots(journalId),
     saveSnapshot,
     restoreSnapshot,

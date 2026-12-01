@@ -316,6 +316,7 @@
       cancel();
       if (inFlight) {
         await inFlight;
+        cancel();
         if (!dirty) return { ok: status !== 'error', status, error: lastError };
       }
       if (!dirty) {
@@ -412,24 +413,24 @@
   }
 
   const SLASH_COMMANDS = Object.freeze([
-    { id: 'title', label: 'Title', hint: '# Large title', action: 'block', patch: { style: 'title', fontFamily: 'serif', size: 28 } },
-    { id: 'heading', label: 'Heading', hint: '## Section heading', action: 'block', patch: { style: 'heading', fontFamily: 'serif', size: 21 } },
-    { id: 'subtitle', label: 'Subtitle', hint: '### Secondary heading', action: 'block', patch: { style: 'subtitle', fontFamily: 'serif', size: 18 } },
-    { id: 'body', label: 'Body Text', hint: 'Standard paragraph', action: 'block', patch: { style: 'body', fontFamily: 'serif', size: 14 } },
-    { id: 'list-bullet', label: 'Bulleted List', hint: '- Bullet item', action: 'block', patch: { style: 'list', listKind: 'bullet', size: 14 } },
-    { id: 'list-numbered', label: 'Numbered List', hint: '1. Ordered item', action: 'block', patch: { style: 'list', listKind: 'numbered', size: 14 } },
-    { id: 'list-check', label: 'Checklist', hint: '[] Toggleable task', action: 'block', patch: { style: 'list', listKind: 'check', checked: false, size: 14 } },
-    { id: 'quote', label: 'Quote', hint: '> Blockquote', action: 'block', patch: { style: 'quote', fontFamily: 'serif', size: 15 } },
-    { id: 'callout-note', label: 'Callout (Note)', hint: 'Info callout box', action: 'block', patch: { style: 'callout', calloutTone: 'note', fontFamily: 'sans', size: 13.5 } },
-    { id: 'callout-tip', label: 'Callout (Tip)', hint: 'Helpful tip box', action: 'block', patch: { style: 'callout', calloutTone: 'tip', fontFamily: 'sans', size: 13.5 } },
-    { id: 'callout-warn', label: 'Callout (Warning)', hint: 'Caution box', action: 'block', patch: { style: 'callout', calloutTone: 'warn', fontFamily: 'sans', size: 13.5 } },
-    { id: 'callout-important', label: 'Callout (Important)', hint: 'Critical callout', action: 'block', patch: { style: 'callout', calloutTone: 'important', fontFamily: 'sans', size: 13.5 } },
-    { id: 'code', label: 'Code Block', hint: '``` Monospace code', action: 'block', patch: { style: 'code', fontFamily: 'mono', size: 12.5 } },
-    { id: 'math', label: 'Math Block', hint: 'Equation / formula', action: 'block', patch: { style: 'math', fontFamily: 'mono', size: 15 } },
-    { id: 'handwriting', label: 'Handwriting', hint: 'Cursive script block', action: 'block', patch: { style: 'handwriting', fontFamily: 'handwriting-caveat', size: 18 } },
-    { id: 'date', label: 'Date Stamp', hint: 'Formatted date', action: 'block', patch: { style: 'date', fontFamily: 'sans', size: 11.5 } },
-    { id: 'caption', label: 'Caption', hint: 'Small note or label', action: 'block', patch: { style: 'caption', fontFamily: 'sans', size: 11.5 } },
-    { id: 'table', label: 'Table (3×3)', hint: 'Editable data grid', action: 'table', rows: 3, cols: 3 }
+    { id: 'title', label: 'Title', hint: '# Large title (H1)', keywords: ['h1', 'header'], action: 'block', patch: { style: 'title', fontFamily: 'serif', size: 28 } },
+    { id: 'heading', label: 'Heading', hint: '## Section heading (H2)', keywords: ['h2', 'header'], action: 'block', patch: { style: 'heading', fontFamily: 'serif', size: 21 } },
+    { id: 'subtitle', label: 'Subtitle', hint: '### Secondary heading (H3)', keywords: ['h3', 'subheading'], action: 'block', patch: { style: 'subtitle', fontFamily: 'serif', size: 18 } },
+    { id: 'body', label: 'Body Text', hint: 'Standard paragraph', keywords: ['p', 'paragraph', 'text'], action: 'block', patch: { style: 'body', fontFamily: 'serif', size: 14 } },
+    { id: 'list-bullet', label: 'Bulleted List', hint: '- Bullet item', keywords: ['ul', 'bullets'], action: 'block', patch: { style: 'list', listKind: 'bullet', size: 14 } },
+    { id: 'list-numbered', label: 'Numbered List', hint: '1. Ordered item', keywords: ['ol', 'ordered'], action: 'block', patch: { style: 'list', listKind: 'numbered', size: 14 } },
+    { id: 'list-check', label: 'Checklist', hint: '[] Toggleable task', keywords: ['todo', 'task', 'checkbox'], action: 'block', patch: { style: 'list', listKind: 'check', checked: false, size: 14 } },
+    { id: 'quote', label: 'Quote', hint: '> Blockquote', keywords: ['blockquote', 'cite'], action: 'block', patch: { style: 'quote', fontFamily: 'serif', size: 15 } },
+    { id: 'callout-note', label: 'Callout (Note)', hint: 'Info callout box', keywords: ['info', 'callout'], action: 'block', patch: { style: 'callout', calloutTone: 'note', fontFamily: 'sans', size: 13.5 } },
+    { id: 'callout-tip', label: 'Callout (Tip)', hint: 'Helpful tip box', keywords: ['tip', 'callout'], action: 'block', patch: { style: 'callout', calloutTone: 'tip', fontFamily: 'sans', size: 13.5 } },
+    { id: 'callout-warn', label: 'Callout (Warning)', hint: 'Caution box', keywords: ['warning', 'callout'], action: 'block', patch: { style: 'callout', calloutTone: 'warn', fontFamily: 'sans', size: 13.5 } },
+    { id: 'callout-important', label: 'Callout (Important)', hint: 'Critical callout', keywords: ['alert', 'important', 'callout'], action: 'block', patch: { style: 'callout', calloutTone: 'important', fontFamily: 'sans', size: 13.5 } },
+    { id: 'code', label: 'Code Block', hint: '``` Monospace code', keywords: ['pre', 'snippet'], action: 'block', patch: { style: 'code', fontFamily: 'mono', size: 12.5 } },
+    { id: 'math', label: 'Math Block', hint: 'Equation / formula', keywords: ['latex', 'equation'], action: 'block', patch: { style: 'math', fontFamily: 'mono', size: 15 } },
+    { id: 'handwriting', label: 'Handwriting', hint: 'Cursive script block', keywords: ['cursive', 'script', 'caveat', 'kalam', 'patrick'], action: 'block', patch: { style: 'handwriting', fontFamily: 'handwriting-caveat', size: 18 } },
+    { id: 'date', label: 'Date Stamp', hint: 'Formatted date', keywords: ['today', 'time'], action: 'block', patch: { style: 'date', fontFamily: 'sans', size: 11.5 } },
+    { id: 'caption', label: 'Caption', hint: 'Small note or label', keywords: ['footnote', 'label'], action: 'block', patch: { style: 'caption', fontFamily: 'sans', size: 11.5 } },
+    { id: 'table', label: 'Table (3×3)', hint: 'Editable data grid', keywords: ['grid', 'spreadsheet'], action: 'table', rows: 3, cols: 3 }
   ]);
 
   function filterSlashCommands(query) {
@@ -438,7 +439,8 @@
     return SLASH_COMMANDS.filter((item) =>
       item.id.includes(q) ||
       item.label.toLowerCase().includes(q) ||
-      item.hint.toLowerCase().includes(q)
+      item.hint.toLowerCase().includes(q) ||
+      (Array.isArray(item.keywords) && item.keywords.some((kw) => kw.includes(q)))
     );
   }
 
@@ -1425,6 +1427,27 @@
         if (tbl.headerRow) hdr.classList.add('is-active');
         hdr.addEventListener('click', () => toggleTableHeader(tbl.id));
         bar.appendChild(hdr);
+
+        const tblStyleSel = document.createElement('select');
+        tblStyleSel.title = 'Table style';
+        TABLE_STYLES.forEach((st) => {
+          const opt = document.createElement('option');
+          opt.value = st;
+          opt.textContent = st[0].toUpperCase() + st.slice(1);
+          if (st === tbl.style) opt.selected = true;
+          tblStyleSel.appendChild(opt);
+        });
+        tblStyleSel.addEventListener('change', () => updateTable(tbl.id, { style: tblStyleSel.value }));
+        bar.appendChild(tblStyleSel);
+
+        const tblRotInput = document.createElement('input');
+        tblRotInput.type = 'number';
+        tblRotInput.min = '-180';
+        tblRotInput.max = '180';
+        tblRotInput.value = String(Math.round(tbl.rotation || 0));
+        tblRotInput.title = 'Rotation (deg)';
+        tblRotInput.addEventListener('change', () => rotateItem(tbl.id, Number(tblRotInput.value)));
+        bar.appendChild(tblRotInput);
       }
 
       const fwd = document.createElement('button');
@@ -1478,6 +1501,7 @@
         hintSpan.textContent = cmd.hint;
         btn.appendChild(labelSpan);
         btn.appendChild(hintSpan);
+        btn.addEventListener('pointerdown', (e) => e.preventDefault());
         btn.addEventListener('click', () => applySlashCommand(blk.id, cmd.id));
         menu.appendChild(btn);
       });
@@ -1547,6 +1571,16 @@
         badge.className = 'jeb-callout-badge';
         badge.style.background = tone.accent;
         badge.textContent = tone.icon;
+        if (!readOnly) {
+          badge.style.cursor = 'pointer';
+          badge.title = 'Click to switch callout tone';
+          badge.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const toneKeys = Object.keys(CALLOUT_TONES);
+            const nextTone = toneKeys[(toneKeys.indexOf(tone.id) + 1) % toneKeys.length];
+            updateBlock(blk.id, { calloutTone: nextTone });
+          });
+        }
         inner.appendChild(badge);
       }
 
@@ -1679,12 +1713,15 @@
           const inp = document.createElement('input');
           inp.type = 'text';
           inp.className = 'jeb-cell-input';
+          inp.dataset.row = String(rIdx);
+          inp.dataset.col = String(cIdx);
           inp.value = cellVal;
           inp.readOnly = readOnly;
           inp.addEventListener('focus', () => {
             if (selectedId !== tbl.id) {
               selectedId = tbl.id;
               selectedKind = 'table';
+              render();
             }
           });
           inp.addEventListener('input', () => {
@@ -1701,8 +1738,57 @@
       return frame;
     }
 
+    function captureFocusState() {
+      if (typeof document === 'undefined' || !surfaceEl || !document.activeElement) return null;
+      const active = document.activeElement;
+      if (!surfaceEl.contains(active)) return null;
+      const frame = active.closest ? active.closest('[data-jeb-id]') : null;
+      if (!frame) return null;
+      const id = frame.dataset.jebId;
+      if (active.classList.contains('jeb-textarea')) {
+        return {
+          kind: 'text',
+          id,
+          selStart: active.selectionStart,
+          selEnd: active.selectionEnd
+        };
+      }
+      if (active.classList.contains('jeb-cell-input')) {
+        return {
+          kind: 'cell',
+          id,
+          row: active.dataset.row,
+          col: active.dataset.col,
+          selStart: active.selectionStart,
+          selEnd: active.selectionEnd
+        };
+      }
+      return null;
+    }
+
+    function restoreFocusState(focusInfo) {
+      if (!focusInfo || !surfaceEl) return;
+      let target = null;
+      if (focusInfo.kind === 'text') {
+        target = surfaceEl.querySelector(`[data-jeb-id="${focusInfo.id}"] textarea.jeb-textarea`);
+      } else if (focusInfo.kind === 'cell') {
+        target = surfaceEl.querySelector(
+          `[data-jeb-id="${focusInfo.id}"] input.jeb-cell-input[data-row="${focusInfo.row}"][data-col="${focusInfo.col}"]`
+        );
+      }
+      if (!target) return;
+      target.focus();
+      if (typeof focusInfo.selStart === 'number' && typeof focusInfo.selEnd === 'number' && typeof target.setSelectionRange === 'function') {
+        try {
+          const len = target.value.length;
+          target.setSelectionRange(Math.min(focusInfo.selStart, len), Math.min(focusInfo.selEnd, len));
+        } catch (_) { /* ignore non-selectable inputs */ }
+      }
+    }
+
     function render() {
       if (!surfaceEl) return;
+      const focusInfo = captureFocusState();
       surfaceEl.innerHTML = '';
 
       page.text.forEach((blk, idx) => {
@@ -1717,6 +1803,8 @@
 
       const menu = buildSlashMenu();
       if (menu) surfaceEl.appendChild(menu);
+
+      restoreFocusState(focusInfo);
     }
 
     function handleKeyDown(e) {
@@ -1780,6 +1868,16 @@
       surfaceEl.tabIndex = 0;
       surfaceEl.addEventListener('pointerdown', (e) => {
         if (e.target === surfaceEl) deselect();
+      });
+      surfaceEl.addEventListener('dblclick', (e) => {
+        if (readOnly || e.target !== surfaceEl) return;
+        const rect = surfaceEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const x = clamp((e.clientX - rect.left) / rect.width, 0.04, 0.72, 0.08);
+        const y = clamp((e.clientY - rect.top) / rect.height, 0.04, 0.86, 0.12);
+        const blk = addBlock({ style: 'body', x, y });
+        const ta = surfaceEl.querySelector(`[data-jeb-id="${blk.id}"] textarea.jeb-textarea`);
+        if (ta) ta.focus();
       });
       keyListener = (e) => handleKeyDown(e);
       surfaceEl.addEventListener('keydown', keyListener);
@@ -1869,7 +1967,16 @@
     createAutoSaver,
     HANDWRITING_FONTS,
     BLOCK_TYPES,
-    CALLOUT_TONES
+    CALLOUT_TONES,
+    SLASH_COMMANDS,
+    TABLE_STYLES,
+    LIST_KINDS,
+    ALIGNMENTS,
+    detectMarkdownShortcut,
+    filterSlashCommands,
+    normalizeTextBlock,
+    normalizeTable,
+    normalizePage
   };
 
   if (typeof window !== 'undefined') window.JournalEditorBlocks = api;

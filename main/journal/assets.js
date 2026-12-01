@@ -33,12 +33,23 @@ const MIME_TO_EXT = Object.freeze({
   'audio/ogg': 'ogg',
   'audio/webm': 'weba',
   'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
   'video/mp4': 'mp4',
   'video/webm': 'webm',
   'video/quicktime': 'mov',
+  'video/x-msvideo': 'avi',
+  'video/x-matroska': 'mkv',
   'text/plain': 'txt',
   'text/markdown': 'md',
-  'application/json': 'json'
+  'text/csv': 'csv',
+  'text/html': 'html',
+  'application/json': 'json',
+  'application/rtf': 'rtf',
+  'application/epub+zip': 'epub',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx'
 });
 
 const EXT_TO_MIME = Object.freeze({
@@ -56,12 +67,22 @@ const EXT_TO_MIME = Object.freeze({
   ogg: 'audio/ogg',
   weba: 'audio/webm',
   m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
   mp4: 'video/mp4',
   webm: 'video/webm',
   mov: 'video/quicktime',
+  avi: 'video/x-msvideo',
+  mkv: 'video/x-matroska',
   txt: 'text/plain',
   md: 'text/markdown',
-  json: 'application/json'
+  csv: 'text/csv',
+  html: 'text/html',
+  json: 'application/json',
+  rtf: 'application/rtf',
+  epub: 'application/epub+zip',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 });
 
 function sanitizeId(value, label) {
@@ -161,8 +182,17 @@ function createJournalAssets({ dir, userData, fsModule = fs } = {}) {
     }
 
     const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fsModule.writeFileSync(tmp, buffer);
-    fsModule.renameSync(tmp, target);
+    try {
+      fsModule.writeFileSync(tmp, buffer);
+      fsModule.renameSync(tmp, target);
+    } catch (err) {
+      try {
+        fsModule.unlinkSync(tmp);
+      } catch (_) {
+        /* best effort cleanup */
+      }
+      throw err;
+    }
 
     return {
       assetId,
@@ -210,6 +240,55 @@ function createJournalAssets({ dir, userData, fsModule = fs } = {}) {
     }
   }
 
+  function listAssets(journalId) {
+    let journalDir;
+    try {
+      ({ journalDir } = safeJournalDir(journalId));
+    } catch (_) {
+      return [];
+    }
+    if (!fsModule.existsSync(journalDir)) return [];
+    let entries = [];
+    try {
+      entries = fsModule.readdirSync(journalDir);
+    } catch (_) {
+      return [];
+    }
+    const results = [];
+    for (const entry of entries) {
+      if (entry.endsWith('.tmp')) continue;
+      const candidate = path.resolve(journalDir, entry);
+      if (!isInsideDir(journalDir, candidate)) continue;
+      try {
+        const stat = fsModule.statSync(candidate);
+        if (!stat.isFile()) continue;
+        const ext = path.extname(entry).replace(/^\./, '').toLowerCase();
+        const assetId = entry.slice(0, entry.length - path.extname(entry).length) || entry;
+        results.push({
+          assetId,
+          ext,
+          mimeType: EXT_TO_MIME[ext] || 'application/octet-stream',
+          size: stat.size,
+          fileUrl: pathToFileURL(candidate).href
+        });
+      } catch (_) {
+        /* skip unreadable entries */
+      }
+    }
+    return results;
+  }
+
+  function deleteAsset(journalId, assetId) {
+    const target = resolveAssetPath(journalId, assetId);
+    if (!target) return false;
+    try {
+      fsModule.unlinkSync(target);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function deleteJournalAssets(journalId) {
     let journalDir;
     try {
@@ -227,6 +306,8 @@ function createJournalAssets({ dir, userData, fsModule = fs } = {}) {
     MAX_ASSET_BYTES,
     saveAsset,
     resolveAssetPath,
+    listAssets,
+    deleteAsset,
     deleteJournalAssets
   };
 }

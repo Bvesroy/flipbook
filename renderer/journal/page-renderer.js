@@ -16,8 +16,10 @@
   'use strict';
 
   const Model = typeof window !== 'undefined' && window.JournalModel ? window.JournalModel : require('./model.js');
+  const SB = () => (typeof window !== 'undefined' && window.JournalScrapbook ? window.JournalScrapbook : (typeof require === 'function' ? require('./scrapbook.js') : null));
 
   const SERIF = '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif';
+  const DECORATIVE_KINDS = new Set(['postage', 'polaroid', 'photoborder', 'paperclip', 'bookmark', 'label', 'arrow', 'illustration', 'botanical', 'star', 'geometric', 'handwritten', 'custom']);
   const SANS = '-apple-system, "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
   const MONO = '"SF Mono", "JetBrains Mono", "Fira Code", Menlo, Monaco, Consolas, monospace';
 
@@ -46,6 +48,9 @@
   });
 
   const STYLE_FALLBACKS = Object.freeze({
+    h1: { scale: 1.9, weight: '700', family: 'serif', leading: 1.18, italic: false, tracking: -0.01 },
+    h2: { scale: 1.48, weight: '600', family: 'serif', leading: 1.24, italic: false, tracking: -0.005 },
+    h3: { scale: 1.22, weight: '600', family: 'serif', leading: 1.3, italic: false, tracking: 0 },
     callout: { scale: 0.96, weight: '400', family: 'sans', leading: 1.5, italic: false, tracking: 0 },
     code: { scale: 0.88, weight: '400', family: 'mono', leading: 1.45, italic: false, tracking: 0 },
     math: { scale: 1.04, weight: '400', family: 'serif', leading: 1.45, italic: true, tracking: 0.01 },
@@ -85,9 +90,22 @@
     return (Model.TEXT_STYLES && Model.TEXT_STYLES[style]) || STYLE_FALLBACKS[style] || Model.TEXT_STYLES.body;
   }
 
+  function resolveFontFamilyKey(raw) {
+    if (!raw) return null;
+    const key = String(raw).trim();
+    if (FONT_FAMILIES[key]) return key;
+    const low = key.toLowerCase();
+    if (low.includes('caveat')) return 'handwriting-caveat';
+    if (low.includes('kalam')) return 'handwriting-kalam';
+    if (low.includes('patrick')) return 'handwriting-patrick';
+    if (low.includes('architect')) return 'handwriting-architect';
+    return null;
+  }
+
   function fontFor(style, sizePx, fontFamily = null) {
     const def = resolveStyleDef(style);
-    const familyKey = fontFamily && FONT_FAMILIES[fontFamily] ? fontFamily : def.family;
+    const resolved = resolveFontFamilyKey(fontFamily);
+    const familyKey = resolved || def.family;
     const family = FONT_FAMILIES[familyKey] || (familyKey === 'serif' ? SERIF : SANS);
     const stylePart = def.italic ? 'italic ' : '';
     return `${stylePart}${def.weight} ${sizePx.toFixed(1)}px ${family}`;
@@ -142,9 +160,9 @@
 
   /** Merge raw page fields with normalized model so new fields work even if
    *  older model snapshots are passed in. */
-  function resolvePage(rawPage, index, journal) {
+  function resolvePage(rawPage, index, journal, options = {}) {
     const raw = rawPage && typeof rawPage === 'object' ? rawPage : {};
-    const page = Model.pageModel(raw, index, journal);
+    const page = Model.pageModel(raw, index, journal, { theme: options && options.theme });
 
     const requestedType = (raw.paper && raw.paper.type) || raw.background || page.background;
     if (PAPER_FALLBACKS[requestedType] && !(Model.PAPER_PRESETS && Model.PAPER_PRESETS[requestedType])) {
@@ -167,7 +185,7 @@
     const text = page.text.map((block, i) => {
       const src = rawText[i] || {};
       const style = resolveStyleDef(src.style || block.style) ? (src.style || block.style) : block.style;
-      const fontFamily = FONT_FAMILIES[block.fontFamily] ? block.fontFamily : (FONT_FAMILIES[src.fontFamily] ? src.fontFamily : (FONT_FAMILIES[block.font] ? block.font : null));
+      const fontFamily = resolveFontFamilyKey(block.fontFamily) || resolveFontFamilyKey(src.fontFamily) || resolveFontFamilyKey(block.font) || resolveFontFamilyKey(src.font) || null;
       const wVal = block.w != null ? block.w : (src.w != null ? src.w : block.width);
       const hVal = block.h != null ? block.h : (src.h != null ? src.h : null);
       return {
@@ -261,7 +279,38 @@
         opacity: clampNum(e.opacity, 0.05, 1, 1)
       }));
 
-    return { ...page, text, tables, stickyNotes, shapes, embeds };
+    const highlights = (Array.isArray(page.highlights) ? page.highlights : (Array.isArray(raw.highlights) ? raw.highlights : []))
+      .filter((hl) => hl && typeof hl === 'object')
+      .map((hl, i) => ({
+        id: String(hl.id || `hl_${i}`),
+        x: clampNum(hl.x, 0, 1, 0.1),
+        y: clampNum(hl.y, 0, 1, 0.1),
+        w: clampNum(hl.w, 0.01, 1, 0.3),
+        h: clampNum(hl.h, 0.01, 1, 0.04),
+        color: /^#[0-9a-f]{6}$/i.test(String(hl.color || '')) ? hl.color : '#fde047',
+        opacity: clampNum(hl.opacity, 0.05, 1, 0.38),
+        rotation: clampNum(hl.rotation, -180, 180, 0),
+        zIndex: clampNum(hl.zIndex, 0, 1000, 6),
+        text: hl.text ? String(hl.text) : ''
+      }));
+
+    const annotations = (Array.isArray(page.annotations) ? page.annotations : (Array.isArray(raw.annotations) ? raw.annotations : []))
+      .filter((ann) => ann && typeof ann === 'object')
+      .map((ann, i) => ({
+        id: String(ann.id || `ann_${i}`),
+        kind: ['note', 'margin', 'comment', 'pin', 'text'].includes(ann.kind) ? ann.kind : 'note',
+        text: ann.text == null ? '' : String(ann.text),
+        color: /^#[0-9a-f]{6}$/i.test(String(ann.color || '')) ? ann.color : (page.paper.accent || '#8a6a3f'),
+        bg: /^#[0-9a-f]{6}$/i.test(String(ann.bg || '')) ? ann.bg : null,
+        x: clampNum(ann.x, 0, 1, 0.15),
+        y: clampNum(ann.y, 0, 1, 0.15),
+        w: clampNum(ann.w, 0.04, 1, 0.24),
+        h: clampNum(ann.h, 0.03, 1, 0.1),
+        rotation: clampNum(ann.rotation, -180, 180, 0),
+        zIndex: clampNum(ann.zIndex, 0, 1000, 22)
+      }));
+
+    return { ...page, text, tables, stickyNotes, shapes, embeds, highlights, annotations };
   }
 
   // --------------------------------- layout ----------------------------------
@@ -433,20 +482,47 @@
       ctx.fillRect(0, 0, width, height);
 
       // Subtle stock-specific atmospheric wash / vignette
-      if (paper.type === 'parchment' || paper.type === 'vintage') {
+      if (paper.type === 'parchment' || paper.type === 'vintage' || paper.type === 'aged') {
         const vig = ctx.createRadialGradient(
           width * 0.5, height * 0.5, Math.min(width, height) * 0.25,
           width * 0.5, height * 0.5, Math.max(width, height) * 0.78
         );
         vig.addColorStop(0, 'rgba(255, 250, 236, 0.12)');
-        vig.addColorStop(1, paper.type === 'vintage' ? 'rgba(130, 88, 42, 0.18)' : 'rgba(148, 106, 56, 0.13)');
+        vig.addColorStop(1, paper.type === 'vintage' ? 'rgba(130, 88, 42, 0.18)' : (paper.type === 'aged' ? 'rgba(122, 82, 36, 0.16)' : 'rgba(148, 106, 56, 0.13)'));
         ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, width, height);
+      } else if (paper.type === 'kraft') {
+        const kv = ctx.createRadialGradient(
+          width * 0.5, height * 0.5, Math.min(width, height) * 0.2,
+          width * 0.5, height * 0.5, Math.max(width, height) * 0.8
+        );
+        kv.addColorStop(0, 'rgba(255, 240, 214, 0.08)');
+        kv.addColorStop(1, 'rgba(104, 68, 30, 0.16)');
+        ctx.fillStyle = kv;
+        ctx.fillRect(0, 0, width, height);
+      } else if (paper.type === 'cream' && !isDarkPaper(paper)) {
+        const cv = ctx.createRadialGradient(
+          width * 0.5, height * 0.5, Math.min(width, height) * 0.3,
+          width * 0.5, height * 0.5, Math.max(width, height) * 0.8
+        );
+        cv.addColorStop(0, 'rgba(255, 253, 248, 0.15)');
+        cv.addColorStop(1, 'rgba(218, 194, 152, 0.12)');
+        ctx.fillStyle = cv;
         ctx.fillRect(0, 0, width, height);
       } else if (paper.type === 'blueprint') {
         const bp = ctx.createLinearGradient(0, 0, width, height);
         bp.addColorStop(0, 'rgba(30, 95, 165, 0.14)');
         bp.addColorStop(1, 'rgba(5, 18, 36, 0.22)');
         ctx.fillStyle = bp;
+        ctx.fillRect(0, 0, width, height);
+      } else if (paper.type === 'black' || isDarkPaper(paper)) {
+        const dv = ctx.createRadialGradient(
+          width * 0.5, height * 0.45, Math.min(width, height) * 0.2,
+          width * 0.5, height * 0.5, Math.max(width, height) * 0.82
+        );
+        dv.addColorStop(0, 'rgba(255, 255, 255, 0.025)');
+        dv.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
+        ctx.fillStyle = dv;
         ctx.fillRect(0, 0, width, height);
       }
 
@@ -521,6 +597,7 @@
     }
 
     if (paper.rule === 'scientific' || paper.type === 'scientific') {
+      const dark = isDarkPaper(paper);
       const step = Math.max(10, (paper.ruleSpacing || 24) * (width / 420) * 0.65);
       const sLeft = width * 0.08;
       const sRight = width * 0.94;
@@ -529,7 +606,7 @@
       const marginX = width * 0.145;
 
       // Subtle lab grid
-      ctx.strokeStyle = 'rgba(65, 115, 175, 0.13)';
+      ctx.strokeStyle = dark ? 'rgba(120, 175, 235, 0.14)' : 'rgba(65, 115, 175, 0.13)';
       ctx.lineWidth = Math.max(0.45, width / 1000);
       ctx.beginPath();
       for (let x = sLeft; x <= sRight + 0.5; x += step) { ctx.moveTo(x, sTop); ctx.lineTo(x, sBottom); }
@@ -537,7 +614,7 @@
       ctx.stroke();
 
       // Stronger horizontal ruled lines
-      ctx.strokeStyle = 'rgba(65, 115, 175, 0.24)';
+      ctx.strokeStyle = dark ? 'rgba(130, 185, 245, 0.24)' : 'rgba(65, 115, 175, 0.24)';
       ctx.lineWidth = Math.max(0.6, width / 850);
       ctx.beginPath();
       for (let yi = 0, y = sTop; y <= sBottom + 0.5; y += step, yi += 1) {
@@ -546,7 +623,7 @@
       ctx.stroke();
 
       // Double header rule
-      ctx.strokeStyle = 'rgba(55, 105, 165, 0.48)';
+      ctx.strokeStyle = dark ? 'rgba(145, 198, 255, 0.45)' : 'rgba(55, 105, 165, 0.48)';
       ctx.lineWidth = Math.max(0.9, width / 560);
       ctx.beginPath();
       ctx.moveTo(sLeft, sTop); ctx.lineTo(sRight, sTop);
@@ -554,7 +631,7 @@
       ctx.stroke();
 
       // Vertical scientific margin line
-      ctx.strokeStyle = 'rgba(185, 72, 72, 0.36)';
+      ctx.strokeStyle = dark ? 'rgba(235, 110, 110, 0.34)' : 'rgba(185, 72, 72, 0.36)';
       ctx.lineWidth = Math.max(0.8, width / 640);
       ctx.beginPath();
       ctx.moveTo(marginX, sTop);
@@ -565,19 +642,22 @@
       return;
     }
 
+    const step = paper.ruleStep || Math.max(10, (paper.ruleSpacing || 28) * (width / 420));
+    const dark = isDarkPaper(paper);
+
     if (paper.rule === 'lines') {
-      const step = paper.ruleStep || height / 22;
-      const marginX = paper.marginLine ? width * 0.16 : 0;
+      const hasMargin = paper.marginLine || (page.decorations && page.decorations.margin !== false && ['ruled', 'lined', 'aged', 'vintage'].includes(paper.type));
+      const marginX = hasMargin ? width * 0.145 : 0;
+      ctx.beginPath();
       for (let y = top + step; y < bottom; y += step) {
-        ctx.beginPath();
         ctx.moveTo(left, y);
         ctx.lineTo(right, y);
-        ctx.stroke();
       }
+      ctx.stroke();
       if (marginX) {
-        ctx.strokeStyle = 'rgba(180,80,80,0.35)';
+        ctx.strokeStyle = dark ? 'rgba(220, 110, 110, 0.28)' : 'rgba(180, 80, 80, 0.3)';
         ctx.beginPath();
-        ctx.moveTo(marginX, top * 0.6);
+        ctx.moveTo(marginX, top * 0.75);
         ctx.lineTo(marginX, bottom);
         ctx.stroke();
       }
@@ -586,20 +666,20 @@
     }
 
     if (paper.rule === 'grid') {
-      const step = paper.ruleStep || height / 22;
+      const gridStep = Math.max(10, step * 0.78);
       ctx.beginPath();
-      for (let x = left; x <= right; x += step) { ctx.moveTo(x, top); ctx.lineTo(x, bottom); }
-      for (let y = top; y <= bottom; y += step) { ctx.moveTo(left, y); ctx.lineTo(right, y); }
+      for (let x = left; x <= right; x += gridStep) { ctx.moveTo(x, top); ctx.lineTo(x, bottom); }
+      for (let y = top; y <= bottom; y += gridStep) { ctx.moveTo(left, y); ctx.lineTo(right, y); }
       ctx.stroke();
       ctx.restore();
       return;
     }
 
     if (paper.rule === 'dots') {
-      const step = paper.ruleStep || height / 22;
-      const r = Math.max(0.8, width / 700);
-      for (let y = top + step; y < bottom; y += step) {
-        for (let x = left; x <= right; x += step) {
+      const dotStep = Math.max(10, step * 0.78);
+      const r = Math.max(0.8, width / 680);
+      for (let y = top + dotStep; y < bottom; y += dotStep) {
+        for (let x = left; x <= right; x += dotStep) {
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);
           ctx.fill();
@@ -611,7 +691,6 @@
 
     if (paper.rule === 'columns') {
       const mid = (left + right) / 2;
-      const step = paper.ruleStep || height / 22;
       for (let y = top + step; y < bottom; y += step) {
         ctx.beginPath();
         ctx.moveTo(left, y); ctx.lineTo(mid - width * 0.02, y);
@@ -816,34 +895,62 @@
       ctx.translate(-cx, -cy);
     }
 
+    const style = table.style || 'default';
+
     // Header row shading
-    if (table.headerRow) {
+    if (table.headerRow && style !== 'minimal' && style !== 'scientific') {
       ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.12)' : Model.hexToRgba(paper.accent || '#8a6a3f', 0.14);
       ctx.fillRect(bx, by, bw, rowH);
     }
 
     // Alternating subtle row tint
-    for (let r = table.headerRow ? 1 : 0; r < rowCount; r += 2) {
-      ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.025)';
-      ctx.fillRect(bx, by + r * rowH, bw, rowH);
+    if (style !== 'minimal') {
+      for (let r = table.headerRow ? 1 : 0; r < rowCount; r += 2) {
+        ctx.fillStyle = dark ? 'rgba(255, 255, 255, 0.035)' : 'rgba(0, 0, 0, 0.025)';
+        ctx.fillRect(bx, by + r * rowH, bw, rowH);
+      }
     }
 
     // Grid lines & outer border
     ctx.strokeStyle = dark ? 'rgba(230, 240, 255, 0.35)' : Model.hexToRgba(paper.ink || '#23201c', 0.28);
     ctx.lineWidth = Math.max(0.7, 0.9 * scale);
-    ctx.strokeRect(bx, by, bw, bh);
-    ctx.beginPath();
-    for (let r = 1; r < rowCount; r += 1) {
-      const y = by + r * rowH;
-      ctx.moveTo(bx, y);
-      ctx.lineTo(bx + bw, y);
+    if (style === 'scientific') {
+      ctx.beginPath();
+      ctx.moveTo(bx, by); ctx.lineTo(bx + bw, by);
+      ctx.moveTo(bx, by + bh); ctx.lineTo(bx + bw, by + bh);
+      ctx.stroke();
+      if (table.headerRow && rowCount > 1) {
+        ctx.lineWidth = Math.max(1.1, 1.35 * scale);
+        ctx.beginPath();
+        ctx.moveTo(bx, by + rowH); ctx.lineTo(bx + bw, by + rowH);
+        ctx.stroke();
+      }
+    } else if (style === 'minimal' || style === 'striped') {
+      ctx.beginPath();
+      for (let r = 1; r < rowCount; r += 1) {
+        const y = by + r * rowH;
+        ctx.moveTo(bx, y); ctx.lineTo(bx + bw, y);
+      }
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.beginPath();
+      for (let r = 1; r < rowCount; r += 1) {
+        const y = by + r * rowH;
+        ctx.moveTo(bx, y); ctx.lineTo(bx + bw, y);
+      }
+      for (let c = 1; c < colCount; c += 1) {
+        const x = bx + c * colW;
+        ctx.moveTo(x, by); ctx.lineTo(x, by + bh);
+      }
+      ctx.stroke();
+      if (table.headerRow && rowCount > 1) {
+        ctx.lineWidth = Math.max(1.1, 1.35 * scale);
+        ctx.beginPath();
+        ctx.moveTo(bx, by + rowH); ctx.lineTo(bx + bw, by + rowH);
+        ctx.stroke();
+      }
     }
-    for (let c = 1; c < colCount; c += 1) {
-      const x = bx + c * colW;
-      ctx.moveTo(x, by);
-      ctx.lineTo(x, by + bh);
-    }
-    ctx.stroke();
 
     // Cell text
     const fontSize = Math.max(7, Math.min(13 * scale, rowH * 0.45));
@@ -945,6 +1052,77 @@
     ctx.restore();
   }
 
+  function paintHighlight(ctx, hl, width, height) {
+    const scale = width / 420;
+    const hx = hl.x * width;
+    const hy = hl.y * height;
+    const hw = hl.w * width;
+    const hh = hl.h * height;
+
+    ctx.save();
+    if (hl.rotation) {
+      const cx = hx + hw / 2;
+      const cy = hy + hh / 2;
+      ctx.translate(cx, cy);
+      ctx.rotate((hl.rotation * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
+    ctx.globalAlpha = hl.opacity != null ? hl.opacity : 0.38;
+    ctx.fillStyle = hl.color || '#fde047';
+    roundRectPath(ctx, hx, hy, hw, hh, Math.min(4 * scale, hh * 0.35));
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function paintAnnotation(ctx, ann, paper, width, height) {
+    const scale = width / 420;
+    const ax = ann.x * width;
+    const ay = ann.y * height;
+    const aw = ann.w * width;
+    const ah = ann.h * height;
+    const dark = isDarkPaper(paper);
+    const accent = ann.color || paper.accent || '#8a6a3f';
+
+    ctx.save();
+    if (ann.rotation) {
+      const cx = ax + aw / 2;
+      const cy = ay + ah / 2;
+      ctx.translate(cx, cy);
+      ctx.rotate((ann.rotation * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
+
+    roundRectPath(ctx, ax, ay, aw, ah, 5 * scale);
+    ctx.fillStyle = ann.bg || (dark ? 'rgba(34, 38, 46, 0.88)' : 'rgba(255, 252, 240, 0.92)');
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(0.8, 1 * scale);
+    ctx.stroke();
+
+    // Left accent strip
+    ctx.fillStyle = accent;
+    ctx.fillRect(ax, ay + 2 * scale, Math.max(2.5, 3 * scale), Math.max(4, ah - 4 * scale));
+
+    if (ann.text) {
+      const pad = Math.max(5, 7 * scale);
+      const fontSize = Math.max(7, 9.5 * scale);
+      ctx.font = `500 ${fontSize.toFixed(1)}px ${SANS}`;
+      ctx.fillStyle = paper.ink || (dark ? '#ece8df' : '#23201c');
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+      const lines = wrap(ctx, ann.text, Math.max(16, aw - pad * 2));
+      const leading = fontSize * 1.32;
+      let y = ay + pad + fontSize * 0.85;
+      for (const ln of lines) {
+        if (y > ay + ah - pad * 0.5) break;
+        ctx.fillText(ln, ax + pad + 2 * scale, y);
+        y += leading;
+      }
+    }
+
+    ctx.restore();
+  }
+
   function paintShape(ctx, shape, paper, width, height) {
     const scale = width / 420;
     const x1 = shape.x * width;
@@ -1006,6 +1184,94 @@
     ctx.restore();
   }
 
+  function embedInnerRect(embed, ex, ey, ew, eh) {
+    const border = embed.border || 'none';
+    if (border === 'none') return { x: ex, y: ey, w: ew, h: eh };
+    const inset = Math.min(ew, eh) * (border === 'polaroid' ? 0.075 : 0.05);
+    const bottom = border === 'polaroid' ? Math.min(ew, eh) * 0.16 : inset;
+    return { x: ex + inset, y: ey + inset, w: Math.max(2, ew - inset * 2), h: Math.max(2, eh - inset - bottom) };
+  }
+
+  function paintEmbedChrome(ctx, embed, ex, ey, ew, eh, paper, scale = 1, inner = null) {
+    const border = embed.border || 'none';
+    const dark = isDarkPaper(paper);
+    if (border === 'polaroid') {
+      ctx.fillStyle = dark ? '#e8e3d8' : '#f8f4ea';
+      roundRectPath(ctx, ex, ey, ew, eh, 2 * scale);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+      ctx.lineWidth = Math.max(0.7, 0.9 * scale);
+      ctx.stroke();
+    } else if (border === 'photo') {
+      ctx.strokeStyle = dark ? 'rgba(255,255,255,0.5)' : 'rgba(34,32,28,0.72)';
+      ctx.lineWidth = Math.max(1.2, 2.2 * scale);
+      roundRectPath(ctx, ex, ey, ew, eh, 2 * scale);
+      ctx.stroke();
+    } else if (border === 'tape') {
+      const tapeW = ew * 0.34;
+      const tapeH = Math.max(6, eh * 0.075);
+      for (const [cx, angle] of [[ex + ew * 0.18, -0.16], [ex + ew * 0.82, 0.14]]) {
+        ctx.save();
+        ctx.translate(cx, ey);
+        ctx.rotate(angle);
+        ctx.fillStyle = 'rgba(214,190,140,0.7)';
+        ctx.fillRect(-tapeW / 2, -tapeH / 2, tapeW, tapeH);
+        ctx.restore();
+      }
+    } else if (border === 'stamp') {
+      ctx.strokeStyle = paper.accent || '#7d3b34';
+      ctx.setLineDash([Math.max(2, 4 * scale), Math.max(2, 3 * scale)]);
+      ctx.lineWidth = Math.max(1, 1.4 * scale);
+      roundRectPath(ctx, ex - 2, ey - 2, ew + 4, eh + 4, 3 * scale);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const hotspots = Array.isArray(embed.hotspots) ? embed.hotspots : [];
+    if (hotspots.length) {
+      const accent = paper.accent || '#3b82f6';
+      ctx.save();
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.72;
+      ctx.setLineDash([Math.max(2, 3 * scale), Math.max(2, 3 * scale)]);
+      ctx.lineWidth = Math.max(0.8, 1.1 * scale);
+      for (let i = 0; i < hotspots.length; i += 1) {
+        const hot = hotspots[i];
+        const hx = inner.x + hot.x * inner.w;
+        const hy = inner.y + hot.y * inner.h;
+        roundRectPath(ctx, hx, hy, Math.max(4, hot.w * inner.w), Math.max(4, hot.h * inner.h), 2 * scale);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(hx + 6 * scale, hy + 6 * scale, Math.max(3.5, 5 * scale), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 ' + Math.max(5, 6.5 * scale).toFixed(1) + 'px ' + SANS;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), hx + 6 * scale, hy + 6 * scale);
+        ctx.setLineDash([Math.max(2, 3 * scale), Math.max(2, 3 * scale)]);
+      }
+      ctx.restore();
+    }
+
+    if (embed.linkPage) {
+      const label = '→ p.' + embed.linkPage;
+      ctx.font = '600 ' + Math.max(6, 7.5 * scale).toFixed(1) + 'px ' + SANS;
+      const tw = ctx.measureText(label).width + 10 * scale;
+      ctx.fillStyle = paper.accent || '#3b82f6';
+      ctx.globalAlpha = 0.9;
+      roundRectPath(ctx, ex + ew - tw - 5 * scale, ey + eh - 18 * scale, tw, 13 * scale, 6 * scale);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, ex + ew - tw / 2 - 5 * scale, ey + eh - 11.5 * scale);
+    }
+  }
+
   function paintEmbed(ctx, embed, paper, width, height, options = {}) {
     const scale = width / 420;
     const ex = embed.x * width;
@@ -1028,14 +1294,27 @@
     const imageMap = options.assetImages || options.imageCache;
     const cachedImg = imageMap && ((embed.assetId && imageMap[embed.assetId]) || (embed.src && imageMap[embed.src]));
     if ((embed.kind === 'image' || embed.kind === 'gif') && cachedImg && cachedImg.width > 0) {
-      roundRectPath(ctx, ex, ey, ew, eh, 6 * scale);
+      const inner = embedInnerRect(embed, ex, ey, ew, eh);
+      if (embed.border && embed.border !== 'none') {
+        ctx.fillStyle = embed.border === 'polaroid' ? '#f8f4ea' : (dark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.9)');
+        roundRectPath(ctx, ex, ey, ew, eh, 3 * scale);
+        ctx.fill();
+      }
+      roundRectPath(ctx, inner.x, inner.y, inner.w, inner.h, embed.border === 'none' ? 6 * scale : 1.5);
       ctx.save();
       ctx.clip();
-      ctx.drawImage(cachedImg, ex, ey, ew, eh);
+      const crop = embed.crop && typeof embed.crop === 'object' ? embed.crop : null;
+      const sx = crop ? Math.max(0, cachedImg.width * crop.x) : 0;
+      const sy = crop ? Math.max(0, cachedImg.height * crop.y) : 0;
+      const sw = crop ? Math.max(1, cachedImg.width * crop.w) : cachedImg.width;
+      const sh = crop ? Math.max(1, cachedImg.height * crop.h) : cachedImg.height;
+      ctx.drawImage(cachedImg, sx, sy, sw, sh, inner.x, inner.y, inner.w, inner.h);
       ctx.restore();
       ctx.strokeStyle = dark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.14)';
       ctx.lineWidth = Math.max(0.7, 0.9 * scale);
+      roundRectPath(ctx, inner.x, inner.y, inner.w, inner.h, 1.5);
       ctx.stroke();
+      paintEmbedChrome(ctx, embed, ex, ey, ew, eh, paper, scale, inner);
       ctx.restore();
       return;
     }
@@ -1108,18 +1387,10 @@
       ctx.font = `italic 600 ${Math.max(10, 14 * scale).toFixed(1)}px ${SERIF}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText((embed.latex || embed.title || 'f(x) = ∑ xₙ').slice(0, 32), cx, cy);
+      const formatted = formatLatexForCanvas(embed.latex || embed.title || 'f(x) = ∑ xₙ');
+      ctx.fillText(formatted.slice(0, 36), cx, cy);
     } else if (embed.kind === 'diagram') {
-      const bw = iconSize * 0.9;
-      const bh = iconSize * 0.45;
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = Math.max(1, 1.1 * scale);
-      ctx.strokeRect(cx - bw * 1.2, cy - bh / 2, bw, bh);
-      ctx.strokeRect(cx + bw * 0.2, cy - bh / 2, bw, bh);
-      ctx.beginPath();
-      ctx.moveTo(cx - bw * 0.2, cy);
-      ctx.lineTo(cx + bw * 0.2, cy);
-      ctx.stroke();
+      paintDiagramPreview(ctx, embed.diagramSpec, ex, ey, ew, eh, cx, cy, iconSize, accent, fg, scale);
     } else if (embed.kind === 'link') {
       ctx.strokeStyle = accent;
       ctx.lineWidth = Math.max(1.2, 1.4 * scale);
@@ -1128,6 +1399,8 @@
       ctx.arc(cx + iconSize * 0.25, cy, iconSize * 0.35, -Math.PI * 0.5, Math.PI * 0.5);
       ctx.stroke();
     }
+
+    paintEmbedChrome(ctx, embed, ex, ey, ew, eh, paper, scale, embedInnerRect(embed, ex, ey, ew, eh));
 
     // Top-left kind badge
     const badgeFont = Math.max(6.5, 7.5 * scale);
@@ -1154,6 +1427,105 @@
     }
 
     ctx.restore();
+  }
+
+  function formatLatexForCanvas(latex) {
+    return String(latex || '')
+      .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1)/($2)')
+      .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
+      .replace(/\\sum/g, '∑')
+      .replace(/\\int/g, '∫')
+      .replace(/\\prod/g, '∏')
+      .replace(/\\alpha/g, 'α')
+      .replace(/\\beta/g, 'β')
+      .replace(/\\gamma/g, 'γ')
+      .replace(/\\theta/g, 'θ')
+      .replace(/\\pi/g, 'π')
+      .replace(/\\sigma/g, 'σ')
+      .replace(/\\omega/g, 'ω')
+      .replace(/\\infty/g, '∞')
+      .replace(/\\le/g, '≤')
+      .replace(/\\ge/g, '≥')
+      .replace(/\\neq/g, '≠')
+      .replace(/\\pm/g, '±')
+      .replace(/\\times/g, '×')
+      .replace(/\\cdot/g, '·')
+      .replace(/\\to/g, '→')
+      .replace(/\^2\b/g, '²')
+      .replace(/\^3\b/g, '³')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function paintDiagramPreview(ctx, specText, ex, ey, ew, eh, cx, cy, iconSize, accent, fg, scale) {
+    let parsed = null;
+    if (specText && String(specText).trim().startsWith('{')) {
+      try { parsed = JSON.parse(specText); } catch (_) { parsed = null; }
+    }
+    const nodes = parsed && Array.isArray(parsed.nodes) ? parsed.nodes.slice(0, 12) : null;
+    if (!nodes || !nodes.length) {
+      const bw = iconSize * 0.9;
+      const bh = iconSize * 0.45;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = Math.max(1, 1.1 * scale);
+      ctx.strokeRect(cx - bw * 1.2, cy - bh / 2, bw, bh);
+      ctx.strokeRect(cx + bw * 0.2, cy - bh / 2, bw, bh);
+      ctx.beginPath();
+      ctx.moveTo(cx - bw * 0.2, cy);
+      ctx.lineTo(cx + bw * 0.2, cy);
+      ctx.stroke();
+      return;
+    }
+
+    const xs = nodes.map((n) => Number(n.x) || 0);
+    const ys = nodes.map((n) => Number(n.y) || 0);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs, minX + 1);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys, minY + 1);
+    const padX = Math.max(14, ew * 0.14);
+    const padY = Math.max(16, eh * 0.22);
+    const innerW = Math.max(10, ew - padX * 2);
+    const innerH = Math.max(10, eh - padY * 2);
+    const pos = {};
+    const nodeW = Math.max(16, Math.min(44 * scale, innerW * 0.28));
+    const nodeH = Math.max(10, Math.min(20 * scale, innerH * 0.28));
+
+    nodes.forEach((n, idx) => {
+      const nx = ex + padX + ((Number(n.x) || 0) - minX) / Math.max(1, maxX - minX) * Math.max(1, innerW - nodeW) + nodeW / 2;
+      const ny = ey + padY + ((Number(n.y) || 0) - minY) / Math.max(1, maxY - minY) * Math.max(1, innerH - nodeH) + nodeH / 2;
+      pos[String(n.id || idx)] = { x: nx, y: ny, label: String(n.label || n.id || '') };
+    });
+
+    const edges = Array.isArray(parsed.edges) ? parsed.edges.slice(0, 24) : [];
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(0.8, 1 * scale);
+    ctx.beginPath();
+    for (const e of edges) {
+      const a = pos[String(e.from)];
+      const b = pos[String(e.to)];
+      if (!a || !b) continue;
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+
+    const lblFont = Math.max(5.5, 7 * scale);
+    ctx.font = `500 ${lblFont.toFixed(1)}px ${SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const id of Object.keys(pos)) {
+      const p = pos[id];
+      roundRectPath(ctx, p.x - nodeW / 2, p.y - nodeH / 2, nodeW, nodeH, 3 * scale);
+      ctx.fillStyle = fg === '#f8fafc' ? 'rgba(20, 30, 44, 0.9)' : 'rgba(255, 255, 255, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.stroke();
+      if (p.label) {
+        ctx.fillStyle = fg;
+        ctx.fillText(p.label.slice(0, 10), p.x, p.y);
+      }
+    }
   }
 
   function strokePath(ctx, points, width, height) {
@@ -1197,6 +1569,23 @@
       } else if (stroke.tool === 'marker') {
         ctx.globalAlpha = stroke.opacity * 0.4;
         ctx.lineWidth = base * 4.2;
+      } else if (stroke.tool === 'highlighter' || stroke.tool === 'highlight') {
+        ctx.globalAlpha = Math.min(0.45, stroke.opacity * 0.36);
+        ctx.lineWidth = base * 5.2;
+      } else if (Array.isArray(stroke.pressures) && stroke.pressures.length === stroke.points.length) {
+        const mult = stroke.tool === 'brush' ? 1.8 : 1.0;
+        ctx.globalAlpha = stroke.tool === 'brush' ? stroke.opacity * 0.85 : stroke.opacity;
+        for (let i = 1; i < stroke.points.length; i += 1) {
+          const p0 = stroke.points[i - 1];
+          const p1 = stroke.points[i];
+          const pr = (stroke.pressures[i - 1] + stroke.pressures[i]) * 0.5;
+          ctx.lineWidth = Math.max(0.5, base * mult * (0.4 + pr * 0.9));
+          ctx.beginPath();
+          ctx.moveTo(p0[0] * width, p0[1] * height);
+          ctx.lineTo(p1[0] * width, p1[1] * height);
+          ctx.stroke();
+        }
+        continue;
       } else if (stroke.tool === 'brush') {
         // A brush is a stack of decreasing widths: the cheapest taper that
         // still reads as pressure without a per-point simulation.
@@ -1217,7 +1606,29 @@
   }
 
   function paintStickers(ctx, page, width, height) {
+    const library = SB();
     for (const sticker of page.stickers) {
+      // New decorative assets paint through the library; legacy stickers keep
+      // the original primitive painter so an old journal still looks the same.
+      if (library && typeof library.paint === 'function' && (sticker.assetId || sticker.w != null || sticker.h != null || DECORATIVE_KINDS.has(sticker.kind))) {
+        library.paint(ctx, sticker, { width, height });
+        if (sticker.caption) {
+          const cw = Math.max(20, (sticker.w || 0.16) * width);
+          ctx.save();
+          ctx.globalAlpha = 0.75;
+          ctx.fillStyle = page.paper.ink;
+          ctx.font = '500 ' + Math.max(6, width * 0.016).toFixed(1) + 'px ' + SANS;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          const cx = clamp(sticker.x, 0, 1, 0.5) * width;
+          const cy = clamp(sticker.y, 0, 1, 0.5) * height + ((sticker.h || 0.1) * width) / 2 + 2;
+          let label = String(sticker.caption);
+          while (label.length > 1 && ctx.measureText(label).width > cw) label = label.slice(0, -2) + '…';
+          ctx.fillText(label, cx, cy);
+          ctx.restore();
+        }
+        continue;
+      }
       const size = Math.max(8, sticker.size * width);
       const cx = sticker.x * width;
       const cy = sticker.y * height;
@@ -1310,10 +1721,17 @@
   function draw(ctx, options = {}) {
     const width = Math.max(1, Math.round(options.width || 420));
     const height = Math.max(1, Math.round(options.height || 595));
-    const page = resolvePage(options.page || {}, options.index || 0, options.journal || null);
+    const page = resolvePage(options.page || {}, options.index || 0, options.journal || null, options);
 
     paintPaper(ctx, page, width, height, options);
     paintRuling(ctx, page, width, height);
+
+    // Independent paper sheets sit under the page's own content. They are
+    // additive: an untouched page has none and paints exactly as before.
+    const scrapbook = SB();
+    if (scrapbook && typeof scrapbook.drawPaperLayers === 'function' && Array.isArray(page.layers) && page.layers.length) {
+      scrapbook.drawPaperLayers(ctx, page, width, height, { darkened: isDarkPaper(page.paper) });
+    }
 
     const layout = layoutText(ctx, page, width, height);
 
@@ -1321,6 +1739,9 @@
     const layers = [];
     let seq = 0;
 
+    for (const hl of (page.highlights || [])) {
+      layers.push({ z: hl.zIndex || 6, seq: seq += 1, paint: () => paintHighlight(ctx, hl, width, height) });
+    }
     if (options.text !== false) {
       for (const line of layout.blocks) {
         layers.push({ z: line.block.zIndex || 10, seq: seq += 1, paint: () => paintTextBlock(ctx, line, page.paper, width) });
@@ -1338,6 +1759,9 @@
     for (const note of page.stickyNotes) {
       layers.push({ z: note.zIndex || 20, seq: seq += 1, paint: () => paintStickyNote(ctx, note, width, height) });
     }
+    for (const ann of (page.annotations || [])) {
+      layers.push({ z: ann.zIndex || 22, seq: seq += 1, paint: () => paintAnnotation(ctx, ann, page.paper, width, height) });
+    }
 
     layers.sort((a, b) => (a.z - b.z) || (a.seq - b.seq));
     for (const item of layers) item.paint();
@@ -1350,7 +1774,7 @@
     // gutter. The flip engine draws the moving shadow; this is the resting one.
     if (options.edge !== false) {
       const edge = ctx.createLinearGradient(0, 0, Math.max(10, width * 0.07), 0);
-      edge.addColorStop(0, 'rgba(0,0,0,0.1)');
+      edge.addColorStop(0, isDarkPaper(page.paper) ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.1)');
       edge.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = edge;
       ctx.fillRect(0, 0, Math.max(10, width * 0.07), height);
@@ -1370,6 +1794,8 @@
       }
     }
     for (const note of model.stickyNotes) parts.push(note.text);
+    for (const ann of (model.annotations || [])) parts.push(ann.text);
+    for (const hl of (model.highlights || [])) parts.push(hl.text);
     for (const embed of model.embeds) {
       if (embed.title) parts.push(embed.title);
       if (embed.caption) parts.push(embed.caption);

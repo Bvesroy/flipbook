@@ -41,6 +41,9 @@
     title: { scale: 2.15, weight: '600', family: 'serif', leading: 1.16, italic: false, tracking: -0.01 },
     subtitle: { scale: 1.28, weight: '400', family: 'serif', leading: 1.34, italic: true, tracking: 0 },
     heading: { scale: 1.48, weight: '600', family: 'serif', leading: 1.24, italic: false, tracking: -0.005 },
+    h1: { scale: 1.9, weight: '700', family: 'serif', leading: 1.18, italic: false, tracking: -0.01 },
+    h2: { scale: 1.48, weight: '600', family: 'serif', leading: 1.24, italic: false, tracking: -0.005 },
+    h3: { scale: 1.22, weight: '600', family: 'serif', leading: 1.3, italic: false, tracking: 0 },
     body: { scale: 1, weight: '400', family: 'serif', leading: 1.62, italic: false, tracking: 0 },
     list: { scale: 1, weight: '400', family: 'serif', leading: 1.62, italic: false, tracking: 0 },
     quote: { scale: 1.02, weight: '400', family: 'serif', leading: 1.55, italic: true, tracking: 0 },
@@ -70,7 +73,7 @@
   const TABLE_STYLES = Object.freeze(['default', 'minimal', 'striped', 'bordered', 'scientific']);
   const SHAPE_KINDS = Object.freeze(['arrow', 'circle', 'rect', 'line', 'sketch']);
   const EMBED_KINDS = Object.freeze(['image', 'gif', 'video', 'audio', 'pdf', 'document', 'math', 'diagram', 'link']);
-  const THEMES = Object.freeze(['auto', 'light', 'dark']);
+  const THEMES = Object.freeze(['auto', 'light', 'dark', 'scientific']);
 
   /**
    * Paper appearance. `rule` is what the painter draws over the base colour:
@@ -81,6 +84,7 @@
   const PAPER_PRESETS = Object.freeze({
     plain: { background: '#ffffff', grain: 0.02, rule: null, ruleTone: 0, accent: '#8a6a3f' },
     ruled: { background: '#fdfcf7', grain: 0.12, rule: 'lines', ruleTone: 0.32, accent: '#8a6a3f' },
+    lined: { background: '#fdfcf7', grain: 0.12, rule: 'lines', ruleTone: 0.32, accent: '#8a6a3f' },
     dotted: { background: '#fdfcf7', grain: 0.1, rule: 'dots', ruleTone: 0.34, accent: '#8a6a3f' },
     grid: { background: '#ffffff', grain: 0.06, rule: 'grid', ruleTone: 0.3, accent: '#8a6a3f' },
     aged: { background: '#f2e7d0', grain: 0.62, rule: 'lines', ruleTone: 0.34, accent: '#8a6a3f' },
@@ -93,9 +97,17 @@
     scientific: { background: '#f9fbfd', grain: 0.05, rule: 'scientific', ruleTone: 0.28, accent: '#3b6e8c' }
   });
 
+  const DARK_THEME_ADAPTABLE_PAPERS = new Set(['plain', 'ruled', 'lined', 'dotted', 'grid', 'cream', 'scientific']);
+
   const PAPER_TYPES = Object.freeze(Object.keys(PAPER_PRESETS));
-  const STROKE_TOOLS = Object.freeze(['pen', 'pencil', 'marker', 'brush']);
-  const DECORATION_TYPES = Object.freeze(['header', 'footer', 'pageNumber', 'margin', 'stamp', 'sticker', 'washitape', 'divider']);
+  const STROKE_TOOLS = Object.freeze(['pen', 'pencil', 'marker', 'brush', 'highlighter']);
+  const DECORATION_TYPES = Object.freeze([
+    'header', 'footer', 'pageNumber', 'margin', 'stamp', 'postage', 'sticker',
+    'washitape', 'divider', 'polaroid', 'photoborder', 'paperclip', 'bookmark',
+    'label', 'arrow', 'illustration', 'botanical', 'star', 'geometric',
+    'handwritten', 'custom'
+  ]);
+  const EMBED_BORDERS = Object.freeze(['none', 'polaroid', 'photo', 'tape', 'stamp']);
   const DIRECTIONS = Object.freeze(['ltr', 'rtl']);
 
   /** How a page can be presented. A closed vocabulary: an unknown value falls
@@ -151,11 +163,17 @@
   function paperFor(type, overrides = {}) {
     const kind = PAPER_TYPES.includes(type) ? type : 'ruled';
     const preset = PAPER_PRESETS[kind];
-    const accent = overrides.accent || preset.accent || '#8a6a3f';
+    const theme = THEMES.includes(overrides.theme) ? overrides.theme : 'auto';
+    const adaptDark = theme === 'dark' && DARK_THEME_ADAPTABLE_PAPERS.has(kind);
+    const defaultBg = adaptDark ? (kind === 'scientific' ? '#141c26' : '#1c1a17') : preset.background;
+    const defaultInk = adaptDark ? (kind === 'scientific' ? '#e5edf7' : '#ece6db') : (preset.ink || '#23201c');
+    const defaultAccent = adaptDark ? (kind === 'scientific' ? '#6ea8dc' : '#c49a64') : (preset.accent || '#8a6a3f');
+    const accent = overrides.accent || defaultAccent;
     return {
       type: kind,
-      background: preset.background,
-      ink: overrides.ink || preset.ink || '#23201c',
+      theme,
+      background: overrides.background || defaultBg,
+      ink: overrides.ink || defaultInk,
       accent,
       rule: preset.rule,
       ruleTone: preset.ruleTone,
@@ -198,10 +216,12 @@
    * document's paper rather than to a hard-coded default, which is what makes a
    * hand-built page look like it belongs to its journal.
    */
-  function pageModel(page, index = 0, journal = null) {
+  function pageModel(page, index = 0, journal = null, options = {}) {
     const source = page && typeof page === 'object' ? page : {};
     const docPaper = paperOf(journal);
     const rawPaper = source.paper && typeof source.paper === 'object' ? source.paper : {};
+    const theme = (options && THEMES.includes(options.theme)) ? options.theme : themeOf(journal);
+    const scientific = theme === 'scientific';
     // A page's own ruling may be stated only as a background (that is how the
     // welcome journal writes a kraft cover), so the background decides the type
     // when no explicit paper type is present.
@@ -213,11 +233,16 @@
     const preset = PAPER_PRESETS[type];
     const hexColor = (value, fallback = null) => (/^#[0-9a-f]{6}$/i.test(String(value || '').trim()) ? String(value).trim().toLowerCase() : fallback);
 
+    const hasExplicitBg = /^#[0-9a-f]{6}$/i.test(String(rawPaper.background || ''));
+    const hasExplicitInk = /^#[0-9a-f]{6}$/i.test(String(rawPaper.ink || ''));
+    const hasExplicitAccent = /^#[0-9a-f]{6}$/i.test(String(rawPaper.accent || ''));
+
     const paper = {
       type,
-      background: /^#[0-9a-f]{6}$/i.test(String(rawPaper.background || '')) ? rawPaper.background : preset.background,
-      ink: /^#[0-9a-f]{6}$/i.test(String(rawPaper.ink || '')) ? rawPaper.ink : (preset.ink || docPaper.ink),
-      accent: /^#[0-9a-f]{6}$/i.test(String(rawPaper.accent || '')) ? rawPaper.accent : (preset.accent || docPaper.accent),
+      theme,
+      background: hasExplicitBg ? rawPaper.background : preset.background,
+      ink: hasExplicitInk ? rawPaper.ink : (preset.ink || docPaper.ink),
+      accent: hasExplicitAccent ? rawPaper.accent : (preset.accent || docPaper.accent),
       ruleSpacing: clamp(rawPaper.ruleSpacing, 12, 64, docPaper.ruleSpacing),
       margin: clamp(rawPaper.margin, 0, 160, docPaper.margin),
       grain: clamp(rawPaper.texture, 0, 1, preset.grain),
@@ -230,16 +255,26 @@
     const background = PAPER_TYPES.includes(source.background) ? source.background : type;
     if (background !== type) {
       const override = PAPER_PRESETS[background];
-      paper.background = override.background;
+      if (!hasExplicitBg) paper.background = override.background;
       paper.rule = override.rule;
       paper.ruleTone = override.ruleTone;
-      if (!/^#[0-9a-f]{6}$/i.test(String(rawPaper.accent || '')) && override.accent) {
+      if (!hasExplicitAccent && override.accent) {
         paper.accent = override.accent;
       }
       paper.ruleColor = override.rule ? hexToRgba(paper.accent, override.ruleTone) : null;
       paper.grain = Math.max(paper.grain, override.grain);
-      if (override.ink && !/^#[0-9a-f]{6}$/i.test(String(rawPaper.ink || ''))) paper.ink = override.ink;
+      if (override.ink && !hasExplicitInk) paper.ink = override.ink;
     }
+
+    if ((theme === 'dark' || scientific) && DARK_THEME_ADAPTABLE_PAPERS.has(background)) {
+      if (!hasExplicitBg) paper.background = background === 'scientific' ? '#12171c' : '#1c1a17';
+      if (!hasExplicitInk) paper.ink = background === 'scientific' ? '#dfe7ef' : '#ece6db';
+      if (!hasExplicitAccent) paper.accent = background === 'scientific' ? '#7f9bb5' : '#c49a64';
+      if (paper.rule) paper.ruleColor = hexToRgba(paper.accent, Math.max(0.28, paper.ruleTone));
+    }
+    // The scientific workspace is a dark research surface, never a neon
+    // dashboard: graphite paper, hairline rules, one muted slate accent.
+    if (scientific && !hasExplicitAccent) paper.accent = '#7f9bb5';
 
     const decorations = source.decorations && typeof source.decorations === 'object' ? source.decorations : {};
     const text = (Array.isArray(source.text) ? source.text : [])
@@ -247,9 +282,19 @@
       .map((block, i) => {
         const rawW = block.w != null ? block.w : block.width;
         const w = rawW == null ? null : clamp(rawW, 0.05, 1, 0.8);
+        const rawStyle = String(block.style || '').trim();
+        const mappedStyle = rawStyle === 'paragraph' || rawStyle === 'p'
+          ? 'body'
+          : rawStyle === 'checklist'
+            ? 'list'
+            : rawStyle;
+        const style = TEXT_STYLES[mappedStyle] ? mappedStyle : 'body';
+        const listKind = LIST_KINDS.includes(block.listKind)
+          ? block.listKind
+          : (rawStyle === 'checklist' ? 'check' : (style === 'list' ? 'bullet' : null));
         return {
           id: str(block.id, 64) || `txt_${i}`,
-          style: TEXT_STYLES[block.style] ? block.style : 'body',
+          style,
           text: str(block.text),
           size: clamp(block.size, 6, 96, 14),
           x: block.x == null ? null : clamp01(block.x, 0),
@@ -263,8 +308,11 @@
           color: hexColor(block.color, null),
           rotation: clamp(block.rotation, -180, 180, 0),
           zIndex: Math.round(clamp(block.zIndex, 0, 1000, 10)),
+          groupId: str(block.groupId, 64) || null,
+          locked: Boolean(block.locked),
+          opacity: clamp(block.opacity, 0.05, 1, 1),
           calloutTone: CALLOUT_TONES.includes(block.calloutTone) ? block.calloutTone : 'note',
-          listKind: LIST_KINDS.includes(block.listKind) ? block.listKind : null,
+          listKind,
           checked: Boolean(block.checked),
           sourceRef: block.sourceRef && typeof block.sourceRef === 'object' ? block.sourceRef : null,
           timestamp: block.timestamp ? str(block.timestamp, 40) || null : null,
@@ -274,16 +322,25 @@
 
     const strokes = (Array.isArray(source.strokes) ? source.strokes : [])
       .filter((stroke) => stroke && Array.isArray(stroke.points) && stroke.points.length >= 2)
-      .map((stroke, i) => ({
-        id: str(stroke.id, 64) || `str_${i}`,
-        tool: STROKE_TOOLS.includes(stroke.tool) ? stroke.tool : 'pen',
-        color: /^#[0-9a-f]{6}$/i.test(String(stroke.color || '')) ? stroke.color : paper.ink,
-        width: clamp(stroke.width, 0.4, 24, 2),
-        opacity: clamp(stroke.opacity, 0.05, 1, 1),
-        points: stroke.points
+      .map((stroke, i) => {
+        const rawTool = stroke.tool === 'highlight' ? 'highlighter' : stroke.tool;
+        const points = stroke.points
           .filter((p) => Array.isArray(p) && p.length >= 2)
-          .map((p) => [clamp01(p[0], 0), clamp01(p[1], 0)])
-      }))
+          .map((p) => [clamp01(p[0], 0), clamp01(p[1], 0)]);
+        const pressures = Array.isArray(stroke.pressures) && stroke.pressures.length === stroke.points.length
+          ? stroke.pressures.slice(0, points.length).map((pr) => clamp(pr, 0.05, 2, 1))
+          : null;
+        return {
+          id: str(stroke.id, 64) || `str_${i}`,
+          tool: STROKE_TOOLS.includes(rawTool) ? rawTool : 'pen',
+          color: /^#[0-9a-f]{6}$/i.test(String(stroke.color || '')) ? stroke.color : paper.ink,
+          width: clamp(stroke.width, 0.4, 24, 2),
+          opacity: clamp(stroke.opacity, 0.05, 1, 1),
+          zIndex: Math.round(clamp(stroke.zIndex, 0, 1000, 5)),
+          pressures,
+          points
+        };
+      })
       .filter((stroke) => stroke.points.length >= 2);
 
     const stickers = (Array.isArray(source.stickers) ? source.stickers : [])
@@ -294,9 +351,20 @@
         x: clamp01(sticker.x, 0.5),
         y: clamp01(sticker.y, 0.5),
         size: clamp(sticker.size, 0.02, 1, 0.12),
+        w: sticker.w == null ? null : clamp(sticker.w, 0.01, 1, 0.2),
+        h: sticker.h == null ? null : clamp(sticker.h, 0.01, 1, 0.14),
         rotation: clamp(sticker.rotation, -180, 180, 0),
         color: /^#[0-9a-f]{6}$/i.test(String(sticker.color || '')) ? sticker.color : null,
-        text: str(sticker.text, 120)
+        text: str(sticker.text, 120),
+        variant: str(sticker.variant, 40) || null,
+        assetId: str(sticker.assetId, 128) || null,
+        opacity: clamp(sticker.opacity, 0.05, 1, 0.95),
+        zIndex: Math.round(clamp(sticker.zIndex, 0, 1000, 30)),
+        groupId: str(sticker.groupId, 64) || null,
+        locked: Boolean(sticker.locked),
+        targetPage: sticker.targetPage == null ? null : Math.round(clamp(sticker.targetPage, 1, 100000, 1)),
+        href: str(sticker.href, 2048) || null,
+        caption: str(sticker.caption, 300)
       }));
 
     const tables = (Array.isArray(source.tables) ? source.tables : [])
@@ -317,6 +385,9 @@
           headerRow: Boolean(table.headerRow),
           rotation: clamp(table.rotation, -180, 180, 0),
           zIndex: Math.round(clamp(table.zIndex, 0, 1000, 10)),
+          groupId: str(table.groupId, 64) || null,
+          locked: Boolean(table.locked),
+          opacity: clamp(table.opacity, 0.05, 1, 1),
           style: TABLE_STYLES.includes(table.style) ? table.style : 'default'
         };
       })
@@ -335,7 +406,10 @@
         w: clamp(note.w, 0.05, 1, 0.28),
         h: clamp(note.h, 0.05, 1, 0.24),
         rotation: clamp(note.rotation, -180, 180, 0),
-        zIndex: Math.round(clamp(note.zIndex, 0, 1000, 20))
+        zIndex: Math.round(clamp(note.zIndex, 0, 1000, 20)),
+        groupId: str(note.groupId, 64) || null,
+        locked: Boolean(note.locked),
+        opacity: clamp(note.opacity, 0.05, 1, 1)
       }));
 
     const shapes = (Array.isArray(source.shapes) ? source.shapes : [])
@@ -361,7 +435,9 @@
         strokeWidth: clamp(shape.strokeWidth, 0.5, 24, 2),
         opacity: clamp(shape.opacity, 0.05, 1, 1),
         rotation: clamp(shape.rotation, -180, 180, 0),
-        zIndex: Math.round(clamp(shape.zIndex, 0, 1000, 10))
+        zIndex: Math.round(clamp(shape.zIndex, 0, 1000, 10)),
+        groupId: str(shape.groupId, 64) || null,
+        locked: Boolean(shape.locked)
       }));
 
     const embeds = (Array.isArray(source.embeds) ? source.embeds : [])
@@ -384,8 +460,91 @@
         h: clamp(embed.h, 0.04, 1, 0.35),
         rotation: clamp(embed.rotation, -180, 180, 0),
         zIndex: Math.round(clamp(embed.zIndex, 0, 1000, 10)),
-        opacity: clamp(embed.opacity, 0.05, 1, 1)
+        opacity: clamp(embed.opacity, 0.05, 1, 1),
+        groupId: str(embed.groupId, 64) || null,
+        locked: Boolean(embed.locked),
+        border: EMBED_BORDERS.includes(embed.border) ? embed.border : 'none',
+        crop: embed.crop && typeof embed.crop === 'object'
+          ? {
+              x: clamp01(embed.crop.x, 0),
+              y: clamp01(embed.crop.y, 0),
+              w: clamp(embed.crop.w, 0.02, 1, 1),
+              h: clamp(embed.crop.h, 0.02, 1, 1)
+            }
+          : null,
+        hotspots: (Array.isArray(embed.hotspots) ? embed.hotspots : [])
+          .slice(0, 32)
+          .map((h, hi) => (h && typeof h === 'object' ? {
+            id: str(h.id, 64) || `hot_${hi}`,
+            x: clamp01(h.x, 0.1),
+            y: clamp01(h.y, 0.1),
+            w: clamp(h.w, 0.01, 1, 0.3),
+            h: clamp(h.h, 0.01, 1, 0.2),
+            label: str(h.label, 120),
+            targetPage: h.targetPage == null ? null : Math.round(clamp(h.targetPage, 1, 100000, 1)),
+            url: str(h.url, 2048) || null
+          } : null))
+          .filter(Boolean),
+        linkPage: embed.linkPage == null ? null : Math.round(clamp(embed.linkPage, 1, 100000, 1))
       }));
+
+    const highlights = (Array.isArray(source.highlights) ? source.highlights : [])
+      .filter((hl) => hl && typeof hl === 'object')
+      .slice(0, 200)
+      .map((hl, i) => ({
+        id: str(hl.id, 64) || `hl_${i}`,
+        x: clamp01(hl.x, 0.1),
+        y: clamp01(hl.y, 0.1),
+        w: clamp(hl.w, 0.01, 1, 0.3),
+        h: clamp(hl.h, 0.01, 1, 0.04),
+        color: hexColor(hl.color, '#fde047'),
+        opacity: clamp(hl.opacity, 0.05, 1, 0.38),
+        rotation: clamp(hl.rotation, -180, 180, 0),
+        zIndex: Math.round(clamp(hl.zIndex, 0, 1000, 6)),
+        text: str(hl.text, 1000)
+      }));
+
+    const annotations = (Array.isArray(source.annotations) ? source.annotations : [])
+      .filter((ann) => ann && typeof ann === 'object')
+      .slice(0, 200)
+      .map((ann, i) => ({
+        id: str(ann.id, 64) || `ann_${i}`,
+        kind: ['note', 'margin', 'comment', 'pin', 'text'].includes(ann.kind) ? ann.kind : 'note',
+        text: str(ann.text, 2000),
+        color: hexColor(ann.color, paper.accent || '#8a6a3f'),
+        bg: hexColor(ann.bg, null),
+        x: clamp01(ann.x, 0.15),
+        y: clamp01(ann.y, 0.15),
+        w: clamp(ann.w, 0.04, 1, 0.24),
+        h: clamp(ann.h, 0.03, 1, 0.1),
+        rotation: clamp(ann.rotation, -180, 180, 0),
+        zIndex: Math.round(clamp(ann.zIndex, 0, 1000, 22))
+      }));
+
+    const layers = (Array.isArray(source.layers) ? source.layers : [])
+      .slice(0, 24)
+      .filter((layer) => layer && typeof layer === 'object')
+      .map((layer, i) => ({
+        id: str(layer.id, 64) || `layer_${i}`,
+        paper: PAPER_TYPES.includes(layer.paper) ? layer.paper : 'cream',
+        x: clamp01(layer.x, 0.04),
+        y: clamp01(layer.y, 0.04),
+        w: clamp(layer.w, 0.1, 1, 0.92),
+        h: clamp(layer.h, 0.1, 1, 0.9),
+        rotation: clamp(layer.rotation, -180, 180, 0),
+        zIndex: Math.round(clamp(layer.zIndex, 0, 1000, 1)),
+        opacity: clamp(layer.opacity, 0.05, 1, 1),
+        torn: Boolean(layer.torn),
+        tornSeed: Math.round(clamp(layer.tornSeed, 0, 100000, 0)),
+        shadow: layer.shadow !== false,
+        locked: Boolean(layer.locked)
+      }));
+
+    const snap = {
+      enabled: !(source.snap && typeof source.snap === 'object' && source.snap.enabled === false),
+      size: clamp(source.snap && source.snap.size, 0.002, 0.25, 0.02),
+      guides: !(source.snap && typeof source.snap === 'object' && source.snap.guides === false)
+    };
 
     const _ptSrc = (page && typeof page === 'object') ? page : {};
     const _pt = _ptSrc.paperTexture || _ptSrc.textureKey || _ptSrc.pageTexture || (journal && journal.paperTexture) || null;
@@ -398,6 +557,11 @@
       number: index + 1,
       background,
       paper,
+      paperTexture: _paperTexture,
+      textureId: str(source.textureId, 120),
+      textureStrength: clamp(source.textureStrength, 0, 100, 100),
+      tint: hexColor(source.tint, '') || '',
+      grain: source.grain !== false,
       origin: ['hand', 'type', 'mixed', 'import'].includes(source.origin) ? source.origin : 'mixed',
       decorations: {
         header: str(decorations.header, 120),
@@ -410,10 +574,14 @@
       text,
       strokes,
       stickers,
+      layers,
+      snap,
       tables,
       stickyNotes,
       shapes,
-      embeds
+      embeds,
+      highlights,
+      annotations
     };
   }
 
@@ -477,12 +645,12 @@
     const derived = [];
     pagesOf(journal).forEach((page, index) => {
       const blocks = Array.isArray(page.text) ? page.text : [];
-      const heading = blocks.find((block) => ['title', 'subtitle', 'heading', 'date'].includes(block.style));
+      const heading = blocks.find((block) => ['title', 'subtitle', 'heading', 'h1', 'h2', 'h3', 'date'].includes(block.style));
       if (heading) {
         derived.push({
           page: index + 1,
           title: str(heading.text, 120),
-          level: heading.style === 'title' ? 1 : 2
+          level: (heading.style === 'title' || heading.style === 'h1') ? 1 : (heading.style === 'h3' ? 3 : 2)
         });
       }
     });
@@ -513,6 +681,8 @@
       stickyNotes: [],
       shapes: [],
       embeds: [],
+      highlights: [],
+      annotations: [],
       origin: 'type',
       textureId: '',
       textureStrength: 100,
@@ -528,7 +698,17 @@
     const index = Math.round(Number(pageNumber)) - 1;
     if (!Number.isFinite(index) || index < 0 || index >= pages.length) return '';
     const model = pageModel(pages[index], index, journal);
-    return [model.decorations.header, ...model.text.map((b) => b.text), model.decorations.footer]
+    const parts = [
+      model.decorations.header,
+      ...model.text.map((b) => b.text),
+      ...model.tables.flatMap((t) => t.rows.flat()),
+      ...model.stickyNotes.map((n) => n.text),
+      ...model.annotations.map((a) => a.text),
+      ...model.highlights.map((h) => h.text),
+      ...model.embeds.flatMap((e) => [e.title, e.caption, e.latex, e.url]),
+      model.decorations.footer
+    ];
+    return parts
       .filter(Boolean)
       .join(' ')
       .replace(/\s+/g, ' ')
@@ -553,6 +733,7 @@
     TABLE_STYLES,
     SHAPE_KINDS,
     EMBED_KINDS,
+    EMBED_BORDERS,
     THEMES,
     STROKE_TOOLS,
     DECORATION_TYPES,

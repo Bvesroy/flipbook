@@ -71,14 +71,32 @@
   }
 
   function inferMediaKind(nameOrMime, url = '') {
-    const mime = String(nameOrMime || '').toLowerCase();
-    const ext = extOf(nameOrMime) || extOf(url);
+    let mime = String(nameOrMime || '').toLowerCase();
+    const urlStr = String(url || '');
+    if (!mime && urlStr.startsWith('data:')) {
+      const m = /^data:([^;,]+)/i.exec(urlStr);
+      if (m) mime = m[1].toLowerCase();
+    }
+    const ext = extOf(nameOrMime) || extOf(urlStr);
     if (mime === 'image/gif' || ext === 'gif') return 'gif';
     if (mime.startsWith('image/') || IMAGE_EXTS.has(ext)) return 'image';
     if (mime.startsWith('video/') || VIDEO_EXTS.has(ext)) return 'video';
     if (mime.startsWith('audio/') || AUDIO_EXTS.has(ext)) return 'audio';
     if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
     return 'document';
+  }
+
+  function isPageObject(val) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+    if (typeof Blob !== 'undefined' && val instanceof Blob) return false;
+    return Array.isArray(val.embeds) || Array.isArray(val.text) || typeof val.pageNumber === 'number';
+  }
+
+  function attachToPage(page, embed) {
+    if (!page || typeof page !== 'object') return embed;
+    if (!Array.isArray(page.embeds)) page.embeds = [];
+    page.embeds.push(embed);
+    return embed;
   }
 
   function normalizeEmbed(raw = {}) {
@@ -165,6 +183,64 @@
 }
 .jm-tool-btn:hover { background: rgba(255,255,255,0.16); }
 .jm-tool-btn--danger:hover { background: rgba(220, 68, 68, 0.75); }
+.jm-resize-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: #ffffff;
+  border: 2px solid #4a78e8;
+  border-radius: 2px;
+  z-index: 25;
+  display: none;
+  box-sizing: border-box;
+}
+.jm-embed-frame--selected .jm-resize-handle,
+.jm-embed-frame--editable:hover .jm-resize-handle {
+  display: block;
+}
+.jm-resize-handle--nw { top: -5px; left: -5px; cursor: nwse-resize; }
+.jm-resize-handle--ne { top: -5px; right: -5px; cursor: nesw-resize; }
+.jm-resize-handle--sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.jm-resize-handle--se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+.jm-rotate-handle {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid #4a78e8;
+  color: #4a78e8;
+  font-size: 11px;
+  line-height: 15px;
+  text-align: center;
+  cursor: grab;
+  z-index: 25;
+  display: none;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+  user-select: none;
+}
+.jm-embed-frame--selected .jm-rotate-handle,
+.jm-embed-frame--editable:hover .jm-rotate-handle {
+  display: block;
+}
+.jm-editor-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.jm-preset-btn {
+  border: 1px solid #d0d7e4;
+  background: #f4f7fc;
+  color: #2b4478;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.jm-preset-btn:hover { background: #e6eefc; }
 .jm-media-img {
   width: 100%;
   height: 100%;
@@ -481,22 +557,35 @@
   function readFileAsBase64(file) {
     return new Promise((resolve, reject) => {
       if (!file) return reject(new Error('No file provided'));
-      if (typeof FileReader === 'undefined') {
-        return reject(new Error('FileReader unavailable'));
+      if (typeof FileReader !== 'undefined') {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const comma = result.indexOf(',');
+          resolve(comma >= 0 ? result.slice(comma + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+        return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result || '');
-        const comma = result.indexOf(',');
-        resolve(comma >= 0 ? result.slice(comma + 1) : result);
-      };
-      reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
-      reader.readAsDataURL(file);
+      if (typeof file.arrayBuffer === 'function' && typeof Buffer !== 'undefined') {
+        file.arrayBuffer().then((buf) => resolve(Buffer.from(buf).toString('base64')), reject);
+        return;
+      }
+      reject(new Error('FileReader unavailable'));
     });
   }
 
-  async function saveAssetOffline(journalId, file) {
-    const assetsApi = typeof window !== 'undefined' && window.flipbook && window.flipbook.journal && window.flipbook.journal.assets;
+  function getAssetsApi(apiOverride) {
+    if (apiOverride && apiOverride.assets) return apiOverride.assets;
+    if (typeof window !== 'undefined' && window.flipbook && window.flipbook.journal && window.flipbook.journal.assets) {
+      return window.flipbook.journal.assets;
+    }
+    return null;
+  }
+
+  async function saveAssetOffline(journalId, file, apiOverride) {
+    const assetsApi = getAssetsApi(apiOverride);
     const name = file && file.name ? file.name : 'asset';
     const mimeType = file && file.type ? file.type : '';
 
@@ -507,33 +596,43 @@
       } catch (_) {
         dataBase64 = '';
       }
-      const saved = await assetsApi.save(journalId, {
-        name,
-        mimeType,
-        dataBase64: dataBase64 || undefined,
-        sourcePath: file && file.path ? file.path : undefined
-      });
-      return {
-        assetId: saved && saved.assetId ? saved.assetId : '',
-        src: (saved && (saved.fileUrl || saved.url)) || '',
-        name: (saved && saved.name) || name,
-        mimeType: (saved && saved.mimeType) || mimeType
-      };
+      if (dataBase64 || (file && file.path)) {
+        const saved = await assetsApi.save(journalId, {
+          name,
+          mimeType,
+          dataBase64: dataBase64 || undefined,
+          sourcePath: file && file.path ? file.path : undefined
+        });
+        return {
+          assetId: saved && saved.assetId ? saved.assetId : '',
+          src: (saved && (saved.fileUrl || saved.url)) || '',
+          name: (saved && saved.name) || name,
+          mimeType: (saved && saved.mimeType) || mimeType
+        };
+      }
     }
 
     let fallbackSrc = '';
     if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined' && file instanceof Blob) {
       fallbackSrc = URL.createObjectURL(file);
     } else if (file && file.path) {
-      fallbackSrc = `file://${file.path}`;
+      fallbackSrc = file.path.startsWith('file://') ? file.path : `file://${file.path}`;
     }
     return { assetId: '', src: fallbackSrc, name, mimeType };
   }
 
-  async function insertFile(file, options = {}) {
+  async function insertFile(arg1, arg2, arg3) {
+    let page = null;
+    let file = arg1;
+    let options = arg2 || {};
+    if (isPageObject(arg1)) {
+      page = arg1;
+      file = arg2;
+      options = arg3 || {};
+    }
     if (!file) throw new Error('insertFile requires a File or Blob');
     const kind = options.kind || inferMediaKind(file.type || file.name, file.name);
-    const saved = await saveAssetOffline(options.journalId, file);
+    const saved = await saveAssetOffline(options.journalId, file, options.api);
     const embed = normalizeEmbed({
       ...options,
       kind,
@@ -541,6 +640,7 @@
       src: saved.src,
       title: options.title != null ? options.title : (saved.name || 'File')
     });
+    attachToPage(page, embed);
     if (typeof options.onInsert === 'function') options.onInsert(embed);
     return embed;
   }
@@ -563,16 +663,35 @@
     return { isInternal: false, journalId: null, targetPage: null, url: text };
   }
 
-  function insertLink(urlOrTarget, options = {}) {
+  function insertLink(arg1, arg2, arg3) {
+    let page = null;
+    let urlOrTarget = arg1;
+    let options = arg2 || {};
+    if (isPageObject(arg1)) {
+      page = arg1;
+      if (arg2 && typeof arg2 === 'object') {
+        urlOrTarget = arg2.url || (arg2.targetPage ? `#page=${arg2.targetPage}` : '');
+        options = { ...arg2, ...(arg3 || {}) };
+      } else {
+        urlOrTarget = arg2;
+        options = arg3 || {};
+      }
+    } else if (arg1 && typeof arg1 === 'object') {
+      urlOrTarget = arg1.url || (arg1.targetPage ? `#page=${arg1.targetPage}` : '');
+      options = { ...arg1, ...(arg2 || {}) };
+    }
+
     const parsed = parseLinkTarget(urlOrTarget);
-    let defaultTitle = parsed.url;
-    if (parsed.isInternal) {
+    const resolvedPage = options.targetPage != null ? options.targetPage : parsed.targetPage;
+    const resolvedUrl = parsed.url || (resolvedPage ? `#page=${resolvedPage}` : '');
+    let defaultTitle = resolvedUrl;
+    if (parsed.isInternal || resolvedPage) {
       defaultTitle = parsed.journalId
-        ? `Journal ${parsed.journalId} · Page ${parsed.targetPage}`
-        : `Go to Page ${parsed.targetPage}`;
+        ? `Journal ${parsed.journalId} · Page ${resolvedPage}`
+        : `Go to Page ${resolvedPage}`;
     } else {
       try {
-        const u = new URL(parsed.url);
+        const u = new URL(resolvedUrl);
         defaultTitle = u.hostname + (u.pathname && u.pathname !== '/' ? u.pathname : '');
       } catch (_) {
         /* keep raw url */
@@ -581,39 +700,56 @@
     const embed = normalizeEmbed({
       ...options,
       kind: 'link',
-      url: parsed.url,
-      targetPage: options.targetPage != null ? options.targetPage : parsed.targetPage,
+      url: resolvedUrl,
+      targetPage: resolvedPage,
       title: options.title || defaultTitle
     });
+    attachToPage(page, embed);
     if (typeof options.onInsert === 'function') options.onInsert(embed);
     return embed;
   }
 
-  function insertFromUrl(url, options = {}) {
+  function insertFromUrl(arg1, arg2, arg3) {
+    let page = null;
+    let url = arg1;
+    let options = arg2 || {};
+    if (isPageObject(arg1)) {
+      page = arg1;
+      url = arg2;
+      options = arg3 || {};
+    }
     const clean = String(url || '').trim();
     if (!clean) throw new Error('insertFromUrl requires a non-empty URL');
     const parsed = parseLinkTarget(clean);
-    if (parsed.isInternal) return insertLink(clean, options);
+    if (parsed.isInternal) return insertLink(page || clean, page ? clean : options, page ? options : undefined);
 
     const inferred = options.kind || inferMediaKind('', clean);
     const kind = inferred === 'document' && /^https?:\/\//i.test(clean) ? 'link' : inferred;
-    if (kind === 'link') return insertLink(clean, options);
+    if (kind === 'link') return insertLink(page || clean, page ? clean : options, page ? options : undefined);
 
     const embed = normalizeEmbed({
       ...options,
       kind,
       src: clean,
       url: clean,
-      title: options.title || clean.split('/').pop().split('?')[0] || 'Media'
+      title: options.title || (clean.startsWith('data:') ? 'Embedded Media' : clean.split('/').pop().split('?')[0]) || 'Media'
     });
+    attachToPage(page, embed);
     if (typeof options.onInsert === 'function') options.onInsert(embed);
     return embed;
   }
 
-  async function handleDrop(event, options = {}) {
+  async function handleDrop(event, arg2, arg3) {
     if (!event) return [];
     if (typeof event.preventDefault === 'function') event.preventDefault();
     if (typeof event.stopPropagation === 'function') event.stopPropagation();
+
+    let page = null;
+    let options = arg2 || {};
+    if (isPageObject(arg2)) {
+      page = arg2;
+      options = arg3 || {};
+    }
 
     const dt = event.dataTransfer;
     if (!dt) return [];
@@ -630,9 +766,15 @@
     }
 
     const inserted = [];
-    const files = dt.files ? Array.from(dt.files) : [];
+    let files = dt.files ? Array.from(dt.files) : [];
+    if (files.length === 0 && dt.items) {
+      files = Array.from(dt.items)
+        .filter((it) => it && it.kind === 'file' && typeof it.getAsFile === 'function')
+        .map((it) => it.getAsFile())
+        .filter(Boolean);
+    }
     for (let i = 0; i < files.length; i += 1) {
-      const embed = await insertFile(files[i], {
+      const embed = await insertFile(page, files[i], {
         ...options,
         x: clamp01(baseX + i * 0.03, baseX),
         y: clamp01(baseY + i * 0.03, baseY)
@@ -641,9 +783,39 @@
     }
 
     if (inserted.length === 0 && typeof dt.getData === 'function') {
-      const uri = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').trim();
-      if (/^(https?:\/\/|#page=|journal:)/i.test(uri)) {
-        inserted.push(insertFromUrl(uri, { ...options, x: baseX, y: baseY }));
+      const uri = (dt.getData('text/uri-list') || '').trim();
+      const plain = (dt.getData('text/plain') || '').trim();
+      const candidate = uri || plain;
+      if (/^(https?:\/\/|file:\/\/|data:|#page=|journal:)/i.test(candidate)) {
+        inserted.push(insertFromUrl(page, candidate, { ...options, x: baseX, y: baseY }));
+      } else if (plain) {
+        if (typeof options.onInsertText === 'function') {
+          const textItem = options.onInsertText(plain, { x: baseX, y: baseY });
+          if (textItem) inserted.push(textItem);
+        } else if (page && Array.isArray(page.text)) {
+          const block = {
+            id: uid('blk'),
+            style: 'body',
+            text: plain,
+            x: baseX,
+            y: baseY,
+            w: 0.48
+          };
+          page.text.push(block);
+          inserted.push(block);
+        } else {
+          const noteEmbed = normalizeEmbed({
+            ...options,
+            kind: 'document',
+            title: plain.slice(0, 80),
+            caption: plain.length > 80 ? plain.slice(0, 300) : '',
+            x: baseX,
+            y: baseY
+          });
+          attachToPage(page, noteEmbed);
+          if (typeof options.onInsert === 'function') options.onInsert(noteEmbed);
+          inserted.push(noteEmbed);
+        }
       }
     }
     return inserted;
@@ -986,13 +1158,22 @@
     return el;
   }
 
-  function insertMath(latex, options = {}) {
+  function insertMath(arg1, arg2, arg3) {
+    let page = null;
+    let latex = arg1;
+    let options = arg2 || {};
+    if (isPageObject(arg1)) {
+      page = arg1;
+      latex = arg2;
+      options = arg3 || {};
+    }
     const embed = normalizeEmbed({
       ...options,
       kind: 'math',
       latex: String(latex || ''),
       title: options.title || 'Equation'
     });
+    attachToPage(page, embed);
     if (typeof options.onInsert === 'function') options.onInsert(embed);
     return embed;
   }
@@ -1010,7 +1191,7 @@
   };
 
   function compileMathFn(expr) {
-    const src = String(expr || 'x').replace(/^y\s*=\s*/i, '').trim();
+    const src = String(expr || 'x').replace(/^y\s*=\s*/i, '').replace(/\bMath\./g, '').trim();
     const toks = [];
     let i = 0;
     while (i < src.length) {
@@ -1198,8 +1379,12 @@
     const pw = Math.max(40, width - pad.left - pad.right);
     const ph = Math.max(40, height - pad.top - pad.bottom);
 
-    const xRange = Array.isArray(spec.xRange) && spec.xRange.length === 2 ? spec.xRange : [-10, 10];
-    const yRange = Array.isArray(spec.yRange) && spec.yRange.length === 2 ? spec.yRange : [-10, 10];
+    const xRange = Array.isArray(spec.xRange) && spec.xRange.length === 2
+      ? spec.xRange
+      : [spec.xMin != null ? spec.xMin : -10, spec.xMax != null ? spec.xMax : 10];
+    const yRange = Array.isArray(spec.yRange) && spec.yRange.length === 2
+      ? spec.yRange
+      : [spec.yMin != null ? spec.yMin : -10, spec.yMax != null ? spec.yMax : 10];
     const xMin = Number(xRange[0]);
     const xMax = Number(xRange[1]) === xMin ? xMin + 1 : Number(xRange[1]);
     const yMin = Number(yRange[0]);
@@ -1292,10 +1477,14 @@
       ? spec.primitives
       : Array.isArray(spec.elements)
         ? spec.elements
-        : [];
+        : Array.isArray(spec.components)
+          ? spec.components
+          : [];
 
     return items.map((p) => {
-      const kind = String(p.kind || p.type || '').toLowerCase();
+      const hasCoords = p.x != null || p.y != null;
+      const hasEndpoints = p.x1 != null || p.x2 != null || p.y1 != null || p.y2 != null;
+      const kind = String(p.kind || p.type || (hasCoords && !hasEndpoints ? 'box' : '')).toLowerCase();
       const col = escapeHtml(p.color || p.stroke || palette.text);
       const fill = escapeHtml(p.fill || 'none');
       const sw = Number(p.strokeWidth) || 1.8;
@@ -1416,7 +1605,7 @@
     let inner = '';
     if (type === 'plot' || type === 'graph' || s.fn || s.functions || s.series) {
       inner = renderPlotSvg(s, width, height, palette);
-    } else if (type === 'schematic' || type === 'circuit' || type === 'molecular' || s.primitives || s.elements) {
+    } else if (type === 'schematic' || type === 'circuit' || type === 'molecular' || s.primitives || s.elements || s.components) {
       inner = renderSchematicSvg(s, palette);
     } else {
       inner = renderFlowchartSvg(s, width, height, palette);
@@ -1444,7 +1633,15 @@
     return box;
   }
 
-  function insertDiagram(diagramSpec, options = {}) {
+  function insertDiagram(arg1, arg2, arg3) {
+    let page = null;
+    let diagramSpec = arg1;
+    let options = arg2 || {};
+    if (isPageObject(arg1)) {
+      page = arg1;
+      diagramSpec = arg2;
+      options = arg3 || {};
+    }
     const spec = diagramSpec && typeof diagramSpec === 'object' ? diagramSpec : { type: 'flowchart', nodes: [], edges: [] };
     const embed = normalizeEmbed({
       ...options,
@@ -1452,6 +1649,7 @@
       diagramSpec: spec,
       title: options.title || spec.title || 'Diagram'
     });
+    attachToPage(page, embed);
     if (typeof options.onInsert === 'function') options.onInsert(embed);
     return embed;
   }
@@ -1477,6 +1675,46 @@
     document.body.appendChild(overlay);
   }
 
+  const MATH_PRESETS = [
+    { label: 'Fraction', value: '\\frac{a + b}{c}' },
+    { label: 'Integral', value: '\\int_{0}^{\\infty} e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}' },
+    { label: 'Sum', value: '\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}' },
+    { label: 'Matrix', value: '\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}' }
+  ];
+
+  const DIAGRAM_PRESETS = [
+    {
+      label: 'Flowchart',
+      value: {
+        type: 'flowchart',
+        title: 'Process Flow',
+        nodes: [
+          { id: 'a', label: 'Start', x: 90, y: 60 },
+          { id: 'b', label: 'Process', x: 240, y: 60 },
+          { id: 'c', label: 'Done', x: 390, y: 60 }
+        ],
+        edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }]
+      }
+    },
+    {
+      label: 'Plot',
+      value: { type: 'plot', title: 'Wave', fn: 'sin(x) * 2', xRange: [-6, 6], yRange: [-3, 3] }
+    },
+    {
+      label: 'Schematic',
+      value: {
+        type: 'schematic',
+        title: 'RC Circuit',
+        primitives: [
+          { kind: 'battery', x1: 60, y1: 200, x2: 60, y2: 80, label: '5V' },
+          { kind: 'resistor', x1: 60, y1: 80, x2: 240, y2: 80, label: '1kΩ' },
+          { kind: 'capacitor', x1: 240, y1: 80, x2: 240, y2: 200, label: '10µF' },
+          { kind: 'wire', x1: 240, y1: 200, x2: 60, y2: 200 }
+        ]
+      }
+    }
+  ];
+
   function openInlineEditor(frame, embed, options) {
     const existing = frame.querySelector('.jm-editor-panel');
     if (existing) { existing.remove(); return; }
@@ -1485,6 +1723,21 @@
     const panel = document.createElement('div');
     panel.className = 'jm-editor-panel';
     panel.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    const presetsBar = document.createElement('div');
+    presetsBar.className = 'jm-editor-presets';
+    const presets = isMath ? MATH_PRESETS : DIAGRAM_PRESETS;
+    presets.forEach((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'jm-preset-btn';
+      b.textContent = p.label;
+      b.addEventListener('click', () => {
+        textarea.value = isMath ? p.value : JSON.stringify(p.value, null, 2);
+        updatePreview();
+      });
+      presetsBar.appendChild(b);
+    });
 
     const textarea = document.createElement('textarea');
     textarea.className = 'jm-editor-textarea';
@@ -1529,6 +1782,7 @@
       } else {
         try {
           embed.diagramSpec = JSON.parse(textarea.value);
+          if (embed.diagramSpec && embed.diagramSpec.title) embed.title = String(embed.diagramSpec.title);
         } catch (_) {
           return;
         }
@@ -1539,41 +1793,198 @@
       if (body) {
         const old = body.querySelector('.jm-math-box, .jm-diagram-box');
         if (old) old.remove();
-        const nextEl = isMath ? renderMathElement(embed) : renderDiagramElement(embed);
+        const nextEl = isMath ? renderMathElement(embed) : renderDiagramElement(embed, options);
         body.insertBefore(nextEl, body.firstChild);
       }
     });
 
     actions.append(cancelBtn, saveBtn);
-    panel.append(textarea, preview, actions);
+    panel.append(presetsBar, textarea, preview, actions);
     frame.appendChild(panel);
     textarea.focus();
   }
 
-  function renderEmbedFrame(rawEmbed, options = {}) {
-    ensureStyles();
-    const embed = normalizeEmbed(rawEmbed);
-    const frame = document.createElement('div');
-    frame.className = 'jm-embed-frame';
-    if (options.editable) frame.classList.add('jm-embed-frame--editable');
-    if (options.selected) frame.classList.add('jm-embed-frame--selected');
-    frame.dataset.embedId = embed.id;
-    frame.dataset.embedKind = embed.kind;
-
+  function applyFrameGeometry(frame, embed) {
     frame.style.left = `${(embed.x * 100).toFixed(3)}%`;
     frame.style.top = `${(embed.y * 100).toFixed(3)}%`;
     frame.style.width = `${(embed.w * 100).toFixed(3)}%`;
     frame.style.height = `${(embed.h * 100).toFixed(3)}%`;
     frame.style.zIndex = String(embed.zIndex);
     frame.style.opacity = String(embed.opacity);
-    if (embed.rotation) frame.style.transform = `rotate(${embed.rotation}deg)`;
+    frame.style.transform = embed.rotation ? `rotate(${embed.rotation}deg)` : '';
+  }
+
+  function attachInteractiveHandles(frame, embed, options) {
+    const win = typeof window !== 'undefined' ? window : null;
+    const isInteractiveChild = (target) => {
+      if (!target || !target.closest) return false;
+      return Boolean(
+        target.closest('.jm-embed-toolbar, .jm-resize-handle, .jm-rotate-handle, .jm-editor-panel, button, input, textarea, select, audio, video')
+      );
+    };
+
+    const startPointerTrack = (onMove, onEnd) => {
+      if (!win) return;
+      const handleMove = (ev) => onMove(ev);
+      const handleUp = (ev) => {
+        win.removeEventListener('pointermove', handleMove);
+        win.removeEventListener('pointerup', handleUp);
+        win.removeEventListener('pointercancel', handleUp);
+        onEnd(ev);
+      };
+      win.addEventListener('pointermove', handleMove);
+      win.addEventListener('pointerup', handleUp);
+      win.addEventListener('pointercancel', handleUp);
+    };
+
+    // Drag to position
+    frame.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.button != null) return;
+      if (typeof options.onSelect === 'function') options.onSelect(embed, frame);
+      if (isInteractiveChild(e.target)) return;
+      const parent = frame.parentElement;
+      if (!parent || typeof parent.getBoundingClientRect !== 'function') return;
+      const rect = parent.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = embed.x;
+      const origY = embed.y;
+      let moved = false;
+
+      startPointerTrack(
+        (ev) => {
+          const dxPx = ev.clientX - startX;
+          const dyPx = ev.clientY - startY;
+          if (Math.hypot(dxPx, dyPx) > 3) moved = true;
+          if (!moved) return;
+          embed.x = clamp(origX + dxPx / rect.width, 0, Math.max(0, 1 - embed.w), origX);
+          embed.y = clamp(origY + dyPx / rect.height, 0, Math.max(0, 1 - embed.h), origY);
+          applyFrameGeometry(frame, embed);
+        },
+        () => {
+          if (moved) {
+            frame._jmDraggedAt = Date.now();
+            if (typeof options.onUpdate === 'function') {
+              options.onUpdate({ x: embed.x, y: embed.y });
+            }
+          }
+        }
+      );
+    });
+
+    // 4-corner resize handles
+    for (const dir of ['nw', 'ne', 'sw', 'se']) {
+      const handle = document.createElement('div');
+      handle.className = `jm-resize-handle jm-resize-handle--${dir}`;
+      handle.dataset.handle = dir;
+      handle.title = 'Drag to resize';
+      handle.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const parent = frame.parentElement;
+        if (!parent || typeof parent.getBoundingClientRect !== 'function') return;
+        const rect = parent.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const orig = { x: embed.x, y: embed.y, w: embed.w, h: embed.h };
+        let changed = false;
+
+        startPointerTrack(
+          (ev) => {
+            const dx = (ev.clientX - startX) / rect.width;
+            const dy = (ev.clientY - startY) / rect.height;
+            changed = true;
+            if (dir.includes('e')) {
+              embed.w = clamp(orig.w + dx, 0.06, 1 - orig.x, orig.w);
+            }
+            if (dir.includes('s')) {
+              embed.h = clamp(orig.h + dy, 0.04, 1 - orig.y, orig.h);
+            }
+            if (dir.includes('w')) {
+              const nextX = clamp(orig.x + dx, 0, orig.x + orig.w - 0.06, orig.x);
+              embed.w = clamp(orig.w + (orig.x - nextX), 0.06, 1 - nextX, orig.w);
+              embed.x = nextX;
+            }
+            if (dir.includes('n')) {
+              const nextY = clamp(orig.y + dy, 0, orig.y + orig.h - 0.04, orig.y);
+              embed.h = clamp(orig.h + (orig.y - nextY), 0.04, 1 - nextY, orig.h);
+              embed.y = nextY;
+            }
+            applyFrameGeometry(frame, embed);
+          },
+          () => {
+            if (changed && typeof options.onUpdate === 'function') {
+              options.onUpdate({ x: embed.x, y: embed.y, w: embed.w, h: embed.h });
+            }
+          }
+        );
+      });
+      frame.appendChild(handle);
+    }
+
+    // Rotation handle
+    const rotHandle = document.createElement('div');
+    rotHandle.className = 'jm-rotate-handle';
+    rotHandle.textContent = '↻';
+    rotHandle.title = 'Drag to rotate';
+    rotHandle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (typeof frame.getBoundingClientRect !== 'function') return;
+      const box = frame.getBoundingClientRect();
+      const cx = box.left + box.width / 2;
+      const cy = box.top + box.height / 2;
+      let changed = false;
+
+      startPointerTrack(
+        (ev) => {
+          changed = true;
+          let deg = (Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI + 90;
+          while (deg > 180) deg -= 360;
+          while (deg < -180) deg += 360;
+          if (ev.shiftKey) {
+            deg = Math.round(deg / 15) * 15;
+          } else {
+            deg = Math.round(deg);
+          }
+          embed.rotation = clamp(deg, -180, 180, 0);
+          applyFrameGeometry(frame, embed);
+        },
+        () => {
+          if (changed && typeof options.onUpdate === 'function') {
+            options.onUpdate({ rotation: embed.rotation });
+          }
+        }
+      );
+    });
+    frame.appendChild(rotHandle);
+  }
+
+  function renderEmbedFrame(rawEmbed, options = {}) {
+    ensureStyles();
+    const embed = normalizeEmbed(rawEmbed);
+    const isEditable = options.editable === true ||
+      (options.editable !== false && (typeof options.onUpdate === 'function' || typeof options.onDelete === 'function'));
+
+    const frame = document.createElement('div');
+    frame.className = 'jm-embed-frame';
+    if (isEditable) frame.classList.add('jm-embed-frame--editable');
+    if (options.selected) frame.classList.add('jm-embed-frame--selected');
+    frame.dataset.embedId = embed.id;
+    frame.dataset.embedKind = embed.kind;
+
+    applyFrameGeometry(frame, embed);
 
     const body = document.createElement('div');
     body.className = 'jm-embed-body';
 
     const resolveSrc = async () => {
       if (embed.src) return embed.src;
-      const assetsApi = typeof window !== 'undefined' && window.flipbook && window.flipbook.journal && window.flipbook.journal.assets;
+      const assetsApi = getAssetsApi(options.api);
       if (embed.assetId && options.journalId && assetsApi && typeof assetsApi.resolve === 'function') {
         const resolved = await assetsApi.resolve(options.journalId, embed.assetId);
         if (resolved) {
@@ -1591,7 +2002,7 @@
       img.draggable = false;
       resolveSrc().then((src) => { if (src) img.src = src; });
       img.addEventListener('click', (e) => {
-        if (options.editable) return;
+        if (isEditable) return;
         e.stopPropagation();
         if (img.src) openLightbox(img.src, img.alt);
       });
@@ -1635,7 +2046,7 @@
       openBtn.textContent = 'Open in Tab';
       openBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (typeof options.onOpenPdf === 'function') options.onOpenPdf(embed);
+        if (typeof options.onOpenPdf === 'function') options.onOpenPdf(embed.src || embed);
         else if (typeof options.onNavigate === 'function') options.onNavigate({ embed, url: embed.src, targetPage: embed.targetPage });
       });
       card.append(preview, openBtn);
@@ -1644,7 +2055,7 @@
       const card = document.createElement('div');
       card.className = 'jm-card';
       const ext = extOf(embed.title || embed.src).toUpperCase() || 'FILE';
-      card.innerHTML = `<div class="jm-card-row"><span class="jm-badge">${escapeHtml(ext)}</span><div class="jm-card-meta"><div class="jm-card-title">${escapeHtml(embed.title || 'Document')}</div><div class="jm-card-sub">Offline attachment</div></div></div>`;
+      card.innerHTML = `<div class="jm-card-row"><span class="jm-badge">${escapeHtml(ext)}</span><div class="jm-card-meta"><div class="jm-card-title">${escapeHtml(embed.title || 'Document')}</div><div class="jm-card-sub">${escapeHtml(embed.caption || 'Offline attachment')}</div></div></div>`;
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'jm-action-btn';
@@ -1652,29 +2063,51 @@
       openBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (typeof options.onOpenFile === 'function') options.onOpenFile(embed);
+        else if (typeof options.onNavigate === 'function') options.onNavigate({ embed, url: embed.src || embed.url });
       });
       card.appendChild(openBtn);
       body.appendChild(card);
     } else if (embed.kind === 'link') {
-      const parsed = parseLinkTarget(embed.url);
+      const parsed = parseLinkTarget(embed.url || (embed.targetPage ? `#page=${embed.targetPage}` : ''));
+      const targetPage = embed.targetPage || parsed.targetPage;
       const card = document.createElement('div');
       card.className = 'jm-card jm-link-card';
-      const badgeText = parsed.isInternal ? (parsed.targetPage ? `P.${parsed.targetPage}` : 'LINK') : 'URL';
-      card.innerHTML = `<span class="jm-badge jm-badge--link">${escapeHtml(badgeText)}</span><div class="jm-card-meta"><div class="jm-card-title">${escapeHtml(embed.title || embed.url)}</div><div class="jm-card-sub">${escapeHtml(embed.url)}</div></div>`;
+      const badgeText = (parsed.isInternal || targetPage) ? (targetPage ? `P.${targetPage}` : 'LINK') : 'URL';
+      const subText = embed.url || (targetPage ? `#page=${targetPage}` : '');
+      card.innerHTML = `<span class="jm-badge jm-badge--link">${escapeHtml(badgeText)}</span><div class="jm-card-meta"><div class="jm-card-title">${escapeHtml(embed.title || subText)}</div><div class="jm-card-sub">${escapeHtml(subText)}</div></div>`;
       card.addEventListener('click', (e) => {
+        if (frame._jmDraggedAt && Date.now() - frame._jmDraggedAt < 250) return;
         e.stopPropagation();
-        if (typeof options.onNavigate === 'function') {
-          options.onNavigate({ ...parsed, targetPage: embed.targetPage || parsed.targetPage, embed });
+        if (targetPage && typeof options.onNavigatePage === 'function') {
+          options.onNavigatePage(targetPage, embed);
+        } else if (typeof options.onNavigate === 'function') {
+          options.onNavigate({ ...parsed, targetPage, embed });
+        } else if (embed.url && /^https?:\/\//i.test(embed.url) && typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(embed.url, '_blank', 'noopener,noreferrer');
         }
       });
       body.appendChild(card);
     } else if (embed.kind === 'math') {
-      body.appendChild(renderMathElement(embed, { displayMode: true }));
+      const mathEl = renderMathElement(embed, { displayMode: true });
+      if (isEditable) {
+        mathEl.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          openInlineEditor(frame, embed, options);
+        });
+      }
+      body.appendChild(mathEl);
     } else if (embed.kind === 'diagram') {
-      body.appendChild(renderDiagramElement(embed, options));
+      const diagEl = renderDiagramElement(embed, options);
+      if (isEditable) {
+        diagEl.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          openInlineEditor(frame, embed, options);
+        });
+      }
+      body.appendChild(diagEl);
     }
 
-    if (embed.caption) {
+    if (embed.caption && embed.kind !== 'document') {
       const cap = document.createElement('div');
       cap.className = 'jm-caption';
       cap.textContent = embed.caption;
@@ -1683,7 +2116,7 @@
 
     frame.appendChild(body);
 
-    if (options.editable) {
+    if (isEditable) {
       const toolbar = document.createElement('div');
       toolbar.className = 'jm-embed-toolbar';
       toolbar.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -1696,38 +2129,52 @@
         editBtn.addEventListener('click', () => openInlineEditor(frame, embed, options));
         toolbar.appendChild(editBtn);
       }
-      if (typeof options.onBringForward === 'function') {
-        const fwd = document.createElement('button');
-        fwd.type = 'button';
-        fwd.className = 'jm-tool-btn';
-        fwd.textContent = '▲';
-        fwd.title = 'Bring forward';
-        fwd.addEventListener('click', () => options.onBringForward(embed));
-        toolbar.appendChild(fwd);
-      }
-      if (typeof options.onSendBackward === 'function') {
-        const bwd = document.createElement('button');
-        bwd.type = 'button';
-        bwd.className = 'jm-tool-btn';
-        bwd.textContent = '▼';
-        bwd.title = 'Send backward';
-        bwd.addEventListener('click', () => options.onSendBackward(embed));
-        toolbar.appendChild(bwd);
-      }
-      if (typeof options.onDelete === 'function') {
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'jm-tool-btn jm-tool-btn--danger';
-        del.textContent = '✕';
-        del.title = 'Delete';
-        del.addEventListener('click', () => options.onDelete(embed));
-        toolbar.appendChild(del);
-      }
-      frame.appendChild(toolbar);
 
-      frame.addEventListener('pointerdown', () => {
-        if (typeof options.onSelect === 'function') options.onSelect(embed, frame);
+      const fwd = document.createElement('button');
+      fwd.type = 'button';
+      fwd.className = 'jm-tool-btn';
+      fwd.textContent = '▲';
+      fwd.title = 'Bring forward';
+      fwd.addEventListener('click', () => {
+        if (typeof options.onBringForward === 'function') {
+          options.onBringForward(embed);
+        } else {
+          embed.zIndex = Math.min(1000, (embed.zIndex || 10) + 1);
+          frame.style.zIndex = String(embed.zIndex);
+          if (typeof options.onUpdate === 'function') options.onUpdate({ zIndex: embed.zIndex });
+        }
       });
+      toolbar.appendChild(fwd);
+
+      const bwd = document.createElement('button');
+      bwd.type = 'button';
+      bwd.className = 'jm-tool-btn';
+      bwd.textContent = '▼';
+      bwd.title = 'Send backward';
+      bwd.addEventListener('click', () => {
+        if (typeof options.onSendBackward === 'function') {
+          options.onSendBackward(embed);
+        } else {
+          embed.zIndex = Math.max(0, (embed.zIndex || 10) - 1);
+          frame.style.zIndex = String(embed.zIndex);
+          if (typeof options.onUpdate === 'function') options.onUpdate({ zIndex: embed.zIndex });
+        }
+      });
+      toolbar.appendChild(bwd);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'jm-tool-btn jm-tool-btn--danger';
+      del.textContent = '✕';
+      del.title = 'Delete';
+      del.addEventListener('click', () => {
+        if (typeof options.onDelete === 'function') options.onDelete(embed);
+        else frame.remove();
+      });
+      toolbar.appendChild(del);
+
+      frame.appendChild(toolbar);
+      attachInteractiveHandles(frame, embed, options);
     }
 
     return frame;
@@ -1736,6 +2183,10 @@
   // ------------------------------- exports ----------------------------------
 
   const api = {
+    EMBED_KINDS,
+    normalizeEmbed,
+    inferMediaKind,
+    parseLinkTarget,
     handleDrop,
     insertFile,
     insertFromUrl,

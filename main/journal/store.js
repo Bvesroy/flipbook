@@ -28,15 +28,24 @@ const schema = require('./schema');
 const INDEX_FILE = 'index.json';
 const INDEX_VERSION = 1;
 
-function writesJson(target, data) {
+function writesJson(target, data, fsModule = fs) {
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, target);
+  try {
+    fsModule.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fsModule.renameSync(tmp, target);
+  } catch (err) {
+    try {
+      fsModule.unlinkSync(tmp);
+    } catch (_) {
+      /* best effort cleanup */
+    }
+    throw err;
+  }
 }
 
-function readJson(file) {
+function readJson(file, fsModule = fs) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(fsModule.readFileSync(file, 'utf8'));
   } catch (_) {
     return null;
   }
@@ -52,19 +61,22 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     return root;
   }
 
-  const journalFile = (id) => path.join(root, `${String(id).replace(/[^a-zA-Z0-9_-]/g, '')}.json`);
+  const journalFile = (id) => {
+    const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return safeId ? path.join(root, `${safeId}.json`) : null;
+  };
 
   // --------------------------------- index ---------------------------------
 
   function loadIndex() {
     ensure();
-    const raw = readJson(path.join(root, INDEX_FILE));
+    const raw = readJson(path.join(root, INDEX_FILE), fsModule);
     if (raw && Array.isArray(raw.entries) && raw.version === INDEX_VERSION) return raw;
     return { version: INDEX_VERSION, entries: [] };
   }
 
   function saveIndex(index) {
-    writesJson(path.join(root, INDEX_FILE), index);
+    writesJson(path.join(root, INDEX_FILE), index, fsModule);
     return index;
   }
 
@@ -76,6 +88,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
       subtitle: journal.subtitle,
       author: journal.author,
       collection: journal.collection || 'General',
+      collections: Array.isArray(journal.collections) ? journal.collections : [],
       notebookType: journal.notebookType || 'standard',
       tags: Array.isArray(journal.tags) ? journal.tags : [],
       pageCount: journal.pageCount,
@@ -110,7 +123,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
       files = [];
     }
     for (const name of files) {
-      const raw = readJson(path.join(root, name));
+      const raw = readJson(path.join(root, name), fsModule);
       if (!raw) continue;
       const journal = schema.normalizeJournal(raw);
       entries.push(summaryOf(journal));
@@ -139,11 +152,17 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     let result = entries.slice();
     if (options.collection) {
       const targetCollection = String(options.collection).trim();
-      result = result.filter((entry) => (entry.collection || 'General') === targetCollection);
+      result = result.filter(
+        (entry) =>
+          (entry.collection || 'General') === targetCollection ||
+          (Array.isArray(entry.collections) && entry.collections.includes(targetCollection))
+      );
     }
     if (query) {
       result = result.filter((entry) => {
-        const haystack = `${entry.title} ${entry.subtitle} ${entry.author} ${entry.collection || ''}`.toLowerCase();
+        const tagText = Array.isArray(entry.tags) ? entry.tags.join(' ') : '';
+        const colText = Array.isArray(entry.collections) ? entry.collections.join(' ') : '';
+        const haystack = `${entry.title} ${entry.subtitle} ${entry.author} ${entry.collection || ''} ${colText} ${tagText}`.toLowerCase();
         return haystack.includes(query);
       });
     }
@@ -157,7 +176,8 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
   function get(id) {
     if (!id) return null;
     const file = journalFile(id);
-    const raw = readJson(file);
+    if (!file) return null;
+    const raw = readJson(file, fsModule);
     if (!raw) return null;
     const journal = schema.normalizeJournal(raw);
     if (journal.id !== String(id)) journal.id = String(id);
@@ -177,7 +197,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     const doc = schema.normalizeJournal(journal, { keepId: true });
     doc.updatedAt = now();
     if (!options.touchOpened) doc.lastOpenedAt = journal.lastOpenedAt || doc.lastOpenedAt || null;
-    writesJson(journalFile(doc.id), doc);
+    writesJson(journalFile(doc.id), doc, fsModule);
     upsertSummary(doc);
     pageTextCache.delete(doc.id);
     return doc;
@@ -188,7 +208,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     const doc = schema.createJournal(patch);
     doc.createdAt = now();
     doc.updatedAt = doc.createdAt;
-    writesJson(journalFile(doc.id), doc);
+    writesJson(journalFile(doc.id), doc, fsModule);
     upsertSummary(doc);
     return doc;
   }
@@ -205,14 +225,16 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
   }
 
   function remove(id) {
-    const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
     const file = journalFile(id);
     let existed = false;
-    try {
-      fsModule.unlinkSync(file);
-      existed = true;
-    } catch (_) {
-      existed = false;
+    if (file) {
+      try {
+        fsModule.unlinkSync(file);
+        existed = true;
+      } catch (_) {
+        existed = false;
+      }
     }
     if (safeId) {
       try {
@@ -239,6 +261,11 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     const seen = new Set();
     for (const entry of entries) {
       seen.add(entry.collection || 'General');
+      if (Array.isArray(entry.collections)) {
+        for (const col of entry.collections) {
+          if (col) seen.add(col);
+        }
+      }
     }
     return Array.from(seen).sort((a, b) => a.localeCompare(b));
   }
@@ -281,7 +308,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     // bad stroke cannot enter through the page door.
     const next = schema.normalizeJournal({ ...current, pages });
     next.updatedAt = now();
-    writesJson(journalFile(next.id), next);
+    writesJson(journalFile(next.id), next, fsModule);
     upsertSummary(next);
     pageTextCache.delete(next.id);
     return next.pages[index];
@@ -458,7 +485,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     const doc = { ...current };
     doc.lastOpenedAt = now();
     if (page != null) doc.lastPage = Math.max(1, Math.min(doc.pageCount, Math.round(Number(page) || 1)));
-    writesJson(journalFile(doc.id), doc);
+    writesJson(journalFile(doc.id), doc, fsModule);
     upsertSummary(doc);
     return summaryOf(doc);
   }
@@ -504,7 +531,7 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
       saveIndex(index);
     }
     const doc = { ...current, recentPages: recent, lastPage: n };
-    writesJson(journalFile(doc.id), doc);
+    writesJson(journalFile(doc.id), doc, fsModule);
     return recent;
   }
 
@@ -515,10 +542,21 @@ function createJournalStore({ dir, fsModule = fs, now = () => new Date().toISOSt
     if (pageTextCache.has(key)) return pageTextCache.get(key);
     const journal = get(id);
     if (!journal) return [];
-    const texts = journal.pages.map((page, i) => ({
-      page: i + 1,
-      text: [page.decorations.header, ...page.text.map((block) => block.text)].filter(Boolean).join(' ')
-    }));
+    const texts = journal.pages.map((page, i) => {
+      const parts = [
+        page.decorations.header,
+        ...page.text.map((block) => block.text),
+        ...(page.stickyNotes || []).map((note) => note.text),
+        ...(page.annotations || []).map((ann) => ann.text),
+        ...(page.highlights || []).flatMap((hl) => [hl.text, hl.note]),
+        ...(page.tables || []).flatMap((tbl) => (tbl.rows || []).flat()),
+        ...(page.embeds || []).flatMap((emb) => [emb.title, emb.caption])
+      ];
+      return {
+        page: i + 1,
+        text: parts.filter(Boolean).join(' ')
+      };
+    });
     pageTextCache.set(key, texts);
     return texts;
   }

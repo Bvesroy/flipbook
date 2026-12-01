@@ -52,8 +52,17 @@ function createJournalHistory({ dir, userData, fsModule = fs, now = () => new Da
 
   function writeAtomicJson(target, data) {
     const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fsModule.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    fsModule.renameSync(tmp, target);
+    try {
+      fsModule.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+      fsModule.renameSync(tmp, target);
+    } catch (err) {
+      try {
+        fsModule.unlinkSync(tmp);
+      } catch (_) {
+        /* best effort cleanup */
+      }
+      throw err;
+    }
   }
 
   function loadHistory(journalId) {

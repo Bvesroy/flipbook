@@ -53,7 +53,9 @@
     let activeTab = 'pages'; // 'notebooks' | 'pages' | 'nav'
     let searchQuery = '';
     let searchResults = [];
+    let searchReqId = 0;
     let dragFromIndex = null;
+    let collectionPickerOpen = false;
 
     function paintThumb(canvas, doc, page, index) {
       const R = window.JournalPageRenderer;
@@ -68,7 +70,45 @@
       canvas.style.height = `${h}px`;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      R.draw(ctx, { page: { ...page, paper: (page && page.paper) || (doc && doc.paper) }, index, width: canvas.width, height: canvas.height });
+      const safePage = { ...(page || {}), paper: (page && page.paper) || (doc && doc.paper) };
+      R.draw(ctx, { page: safePage, index, width: canvas.width, height: canvas.height });
+    }
+
+    function pagePreviewLabel(page) {
+      if (!page) return 'Blank page';
+      if (Array.isArray(page.text)) {
+        const first = page.text.find((b) => b && b.text && String(b.text).trim());
+        if (first) return String(first.text).trim().slice(0, 40);
+      }
+      if (Array.isArray(page.stickyNotes) && page.stickyNotes[0] && page.stickyNotes[0].text) {
+        return String(page.stickyNotes[0].text).trim().slice(0, 40);
+      }
+      if (Array.isArray(page.strokes) && page.strokes.length) return 'Sketch';
+      if (Array.isArray(page.embeds) && page.embeds.length) return 'Media';
+      return 'Blank page';
+    }
+
+    function localSearchPages(doc, query) {
+      const q = String(query || '').trim().toLowerCase();
+      if (!q || !doc || !Array.isArray(doc.pages)) return [];
+      const hits = [];
+      doc.pages.forEach((page, idx) => {
+        const parts = [];
+        for (const b of page?.text || []) {
+          if (b && b.text) parts.push(String(b.text));
+        }
+        for (const n of page?.stickyNotes || []) {
+          if (n && n.text) parts.push(String(n.text));
+        }
+        const hay = parts.join(' ');
+        const pos = hay.toLowerCase().indexOf(q);
+        if (pos !== -1) {
+          const start = Math.max(0, pos - 20);
+          const excerpt = hay.slice(start, start + 60).trim();
+          hits.push({ page: idx + 1, excerpt });
+        }
+      });
+      return hits;
     }
 
     function renderNotebooks(body, doc) {
@@ -85,13 +125,82 @@
         topRow.appendChild(btn('+ New Notebook', 'jbtn jbtn--small jbtn--primary', onNewJournal));
       }
       if (doc && typeof onSetCollection === 'function') {
-        const colBtn = btn('Move Collection', 'jbtn jbtn--small', () => {
-          const next = window.prompt('Collection name:', doc.collection || 'General');
-          if (next != null && next.trim()) onSetCollection(doc.id, next.trim());
-        });
+        const colBtn = btn(
+          'Move Collection',
+          `jbtn jbtn--small${collectionPickerOpen ? ' is-active' : ''}`,
+          () => {
+            collectionPickerOpen = !collectionPickerOpen;
+            render();
+          }
+        );
+        colBtn.setAttribute('aria-expanded', collectionPickerOpen ? 'true' : 'false');
         topRow.appendChild(colBtn);
       }
       body.appendChild(topRow);
+
+      if (collectionPickerOpen && doc && typeof onSetCollection === 'function') {
+        const picker = el('div', 'jsidebar__group jsidebar__collection-picker');
+        picker.setAttribute('role', 'region');
+        picker.setAttribute('aria-label', 'Move to collection');
+        picker.appendChild(el('div', 'jsidebar__group-title', 'Move to Collection'));
+
+        const currentCol = (doc.collection && String(doc.collection).trim()) || 'General';
+        const existingCols = Array.from(new Set(['General', ...groups.keys()]));
+        const chips = el('div', 'jsidebar__row');
+        for (const colName of existingCols) {
+          const chip = btn(
+            colName,
+            `jbtn jbtn--tiny${colName === currentCol ? ' is-active' : ''}`,
+            () => {
+              collectionPickerOpen = false;
+              onSetCollection(doc.id, colName);
+            }
+          );
+          chips.appendChild(chip);
+        }
+        picker.appendChild(chips);
+
+        const colInput = el('input', 'jfield__input');
+        colInput.type = 'text';
+        colInput.placeholder = 'New or existing collection…';
+        colInput.value = currentCol;
+        colInput.setAttribute('aria-label', 'Collection name');
+
+        const submitCollection = () => {
+          const next = colInput.value.trim();
+          if (!next) return;
+          collectionPickerOpen = false;
+          onSetCollection(doc.id, next);
+        };
+
+        colInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submitCollection();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            collectionPickerOpen = false;
+            render();
+          }
+        });
+        picker.appendChild(colInput);
+
+        const pickerActions = el('div', 'jsidebar__row');
+        pickerActions.appendChild(btn('Move', 'jbtn jbtn--small jbtn--primary', submitCollection));
+        pickerActions.appendChild(
+          btn('Cancel', 'jbtn jbtn--small jbtn--quiet', () => {
+            collectionPickerOpen = false;
+            render();
+          })
+        );
+        picker.appendChild(pickerActions);
+        body.appendChild(picker);
+
+        setTimeout(() => {
+          colInput.focus();
+          colInput.select();
+        }, 10);
+      }
 
       if (!journals.length) {
         body.appendChild(el('p', 'jsidebar__empty', 'No notebooks yet.'));
@@ -181,15 +290,16 @@
 
         const info = el('div', 'jsidebar__page-info');
         const label = el('div', 'jsidebar__page-num', `Page ${pageNum}${bookmarks.has(pageNum) ? ' ★' : ''}`);
-        const previewText = (page.text && page.text[0] && page.text[0].text) || 'Blank page';
-        const preview = el('div', 'jsidebar__page-preview', String(previewText).slice(0, 40));
+        const preview = el('div', 'jsidebar__page-preview', pagePreviewLabel(page));
         info.appendChild(label);
         info.appendChild(preview);
 
         const pageTools = el('div', 'jsidebar__page-tools');
         pageTools.appendChild(btn('★', `jbtn jbtn--tiny${bookmarks.has(pageNum) ? ' is-bookmarked' : ''}`, () => onToggleBookmark && onToggleBookmark(pageNum), 'Bookmark page'));
         pageTools.appendChild(btn('⧉', 'jbtn jbtn--tiny', () => onDuplicatePage && onDuplicatePage(pageNum), 'Duplicate page'));
-        pageTools.appendChild(btn('×', 'jbtn jbtn--tiny jbtn--danger', () => onDeletePage && onDeletePage(pageNum), 'Delete page'));
+        const delBtn = btn('×', 'jbtn jbtn--tiny jbtn--danger', () => onDeletePage && onDeletePage(pageNum), 'Delete page');
+        if (doc.pages.length <= 1) delBtn.disabled = true;
+        pageTools.appendChild(delBtn);
         info.appendChild(pageTools);
 
         card.appendChild(info);
@@ -198,37 +308,8 @@
       body.appendChild(list);
     }
 
-    function renderNav(body, doc) {
-      if (!doc) {
-        body.appendChild(el('p', 'jsidebar__empty', 'Open a journal to browse contents.'));
-        return;
-      }
-      const searchBox = el('div', 'jsidebar__search');
-      const input = el('input', 'jfield__input');
-      input.type = 'search';
-      input.placeholder = 'Search in journal…';
-      input.value = searchQuery;
-      input.addEventListener('input', async () => {
-        searchQuery = input.value;
-        if (!searchQuery.trim()) {
-          searchResults = [];
-          render();
-          return;
-        }
-        try {
-          const jApi = typeof api === 'function' ? api() : null;
-          if (jApi && typeof jApi.search === 'function') {
-            const res = await jApi.search(doc.id, searchQuery.trim());
-            searchResults = Array.isArray(res) ? res : (res && res.results) || [];
-          }
-        } catch (_) {
-          searchResults = [];
-        }
-        render();
-      });
-      searchBox.appendChild(input);
-      body.appendChild(searchBox);
-
+    function renderNavResults(resultsHost, doc) {
+      resultsHost.replaceChildren();
       if (searchQuery.trim()) {
         const sec = el('div', 'jsidebar__group');
         sec.appendChild(el('div', 'jsidebar__group-title', `Matches (${searchResults.length})`));
@@ -244,7 +325,7 @@
             sec.appendChild(row);
           }
         }
-        body.appendChild(sec);
+        resultsHost.appendChild(sec);
       }
 
       // Contents (TOC)
@@ -263,10 +344,10 @@
           tocSec.appendChild(row);
         }
       }
-      body.appendChild(tocSec);
+      resultsHost.appendChild(tocSec);
 
       // Bookmarks
-      const bms = Array.isArray(doc.bookmarks) ? doc.bookmarks : [];
+      const bms = (Array.isArray(doc.bookmarks) ? doc.bookmarks.slice() : []).sort((a, b) => a - b);
       const bmSec = el('div', 'jsidebar__group');
       bmSec.appendChild(el('div', 'jsidebar__group-title', `Bookmarks (${bms.length})`));
       if (!bms.length) {
@@ -281,7 +362,51 @@
           bmSec.appendChild(row);
         }
       }
-      body.appendChild(bmSec);
+      resultsHost.appendChild(bmSec);
+    }
+
+    function renderNav(body, doc) {
+      if (!doc) {
+        body.appendChild(el('p', 'jsidebar__empty', 'Open a journal to browse contents.'));
+        return;
+      }
+      const searchBox = el('div', 'jsidebar__search');
+      const input = el('input', 'jfield__input');
+      input.type = 'search';
+      input.placeholder = 'Search in journal…';
+      input.setAttribute('aria-label', 'Search in journal');
+      input.value = searchQuery;
+
+      const resultsHost = el('div', 'jsidebar__nav-results');
+
+      input.addEventListener('input', async () => {
+        searchQuery = input.value;
+        const reqId = ++searchReqId;
+        const trimmed = searchQuery.trim();
+        if (!trimmed) {
+          searchResults = [];
+          renderNavResults(resultsHost, doc);
+          return;
+        }
+        try {
+          const jApi = typeof api === 'function' ? api() : null;
+          if (jApi && typeof jApi.search === 'function') {
+            const res = await jApi.search(doc.id, trimmed);
+            if (reqId !== searchReqId) return;
+            searchResults = Array.isArray(res) ? res : (res && res.results) || [];
+          } else {
+            searchResults = localSearchPages(doc, trimmed);
+          }
+        } catch (_) {
+          if (reqId !== searchReqId) return;
+          searchResults = localSearchPages(doc, trimmed);
+        }
+        renderNavResults(resultsHost, doc);
+      });
+      searchBox.appendChild(input);
+      body.appendChild(searchBox);
+      renderNavResults(resultsHost, doc);
+      body.appendChild(resultsHost);
     }
 
     function render() {

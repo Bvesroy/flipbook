@@ -361,9 +361,13 @@
 
   async function createJournal(patch) {
     const created = await api().create(patch);
+    if (created && created.journal) {
+      state.selectedId = created.journal.id;
+      if (state.mode === 'studio') state.studioJournalId = created.journal.id;
+    }
     await reload();
     paint(window.__journalContent || document.getElementById('content'));
-    if (created && created.journal) await openJournal(created.journal.id);
+    if (created && created.journal && state.mode !== 'studio') await openJournal(created.journal.id);
     return created;
   }
 
@@ -399,6 +403,9 @@
     }
     try {
       await api().remove(summary.id);
+      if (state.editing && state.editing.id === summary.id) closeEditor();
+      if (state.selectedId === summary.id) state.selectedId = null;
+      if (state.studioJournalId === summary.id) state.studioJournalId = null;
       // A deleted document must not stay open: an open tab would keep painting
       // a journal that no longer exists.
       if (window.TabManager && window.TabManager.closeTab && window.TabManager.workspace) {
@@ -764,6 +771,8 @@
         paintEditor();
       }
     }, 'arrowLeft');
+    prev.setAttribute('aria-label', 'Previous page');
+    prev.disabled = state.pageNumber <= 1;
     const next = button('', 'jbtn jbtn--icon', () => {
       if (state.pageNumber < doc.pageCount) {
         state.pageNumber += 1;
@@ -771,6 +780,8 @@
         paintEditor();
       }
     }, 'arrowLeft');
+    next.setAttribute('aria-label', 'Next page');
+    next.disabled = state.pageNumber >= doc.pageCount;
     next.style.transform = 'scaleX(-1)';
     nav.appendChild(prev);
     nav.appendChild(el('span', 'jeditor__page', `Page ${state.pageNumber} of ${doc.pageCount}`));
@@ -849,23 +860,27 @@
     );
     row.appendChild(
       button('Delete page', 'jbtn jbtn--danger', async () => {
-        const current = state.editing || (await api().get(doc.id));
-        if (current.pageCount <= 1) {
-          toast('A journal keeps one page');
-          return;
+        try {
+          const current = state.editing || (await api().get(doc.id));
+          if (current.pageCount <= 1) {
+            toast('A journal keeps one page');
+            return;
+          }
+          const pages = current.pages.slice();
+          pages.splice(state.pageNumber - 1, 1);
+          // The last page is emptied, never removed: a book with no pages has no
+          // spine, and the flip engine needs a page to open on.
+          if (!pages.length) pages.push(M().blankPage(current, 0));
+          state.editing = await api().update(doc.id, { pages });
+          state.pageNumber = Math.max(1, Math.min(state.editing.pageCount, state.pageNumber));
+          state.draft = blocksToText(state.editing.pages[state.pageNumber - 1]?.text || []);
+          await reload();
+          paint(window.__journalContent || document.getElementById('content'));
+          paintEditor();
+          if (window.TabManager && window.TabManager.reloadDocument) window.TabManager.reloadDocument(bookIdOf(doc.id));
+        } catch (err) {
+          toast('Could not delete page: ' + err.message, { kind: 'error' });
         }
-        const pages = current.pages.slice();
-        pages.splice(state.pageNumber - 1, 1);
-        // The last page is emptied, never removed: a book with no pages has no
-        // spine, and the flip engine needs a page to open on.
-        if (!pages.length) pages.push(M().blankPage(current, 0));
-        state.editing = await api().update(doc.id, { pages });
-        state.pageNumber = Math.max(1, Math.min(state.editing.pageCount, state.pageNumber));
-        state.draft = blocksToText(state.editing.pages[state.pageNumber - 1]?.text || []);
-        await reload();
-        paint(window.__journalContent || document.getElementById('content'));
-        paintEditor();
-        if (window.TabManager && window.TabManager.reloadDocument) window.TabManager.reloadDocument(bookIdOf(doc.id));
       })
     );
     drawer.appendChild(row);
@@ -957,10 +972,21 @@
 
   function mountModePanel(host) {
     destroyActivePanel();
-    if (state.mode === 'studio' && window.JournalStudio) {
-      const targetId = state.studioJournalId || state.selectedId || (state.journals[0] && state.journals[0].id);
+    if (state.mode === 'studio') {
+      if (!window.JournalStudio) {
+        host.appendChild(el('p', 'journals__empty-body', 'Journal Studio is unavailable.'));
+        return false;
+      }
+      const hasStudioTarget = state.studioJournalId && state.journals.some((j) => j.id === state.studioJournalId);
+      const hasSelectedTarget = state.selectedId && state.journals.some((j) => j.id === state.selectedId);
+      const targetId = (hasStudioTarget && state.studioJournalId)
+        || (hasSelectedTarget && state.selectedId)
+        || (state.journals[0] && state.journals[0].id);
       if (!targetId) {
-        host.appendChild(el('p', 'journals__empty-body', 'Create a journal first to open it in Studio.'));
+        const empty = el('div', 'journals__empty');
+        empty.appendChild(el('p', 'journals__empty-body', 'Create a journal first to open it in Studio.'));
+        empty.appendChild(button('New journal', 'jbtn jbtn--primary', openCreateSheet, 'plus'));
+        host.appendChild(empty);
         return true;
       }
       state.studioJournalId = targetId;
@@ -976,7 +1002,11 @@
       });
       return true;
     }
-    if (state.mode === 'daily' && window.JournalDailyView) {
+    if (state.mode === 'daily') {
+      if (!window.JournalDailyView) {
+        host.appendChild(el('p', 'journals__empty-body', 'Daily Journal view is unavailable.'));
+        return false;
+      }
       state.activePanel = window.JournalDailyView.create({
         container: host,
         api,
@@ -984,7 +1014,11 @@
       });
       return true;
     }
-    if (state.mode === 'research' && window.JournalResearchView) {
+    if (state.mode === 'research') {
+      if (!window.JournalResearchView) {
+        host.appendChild(el('p', 'journals__empty-body', 'Research view is unavailable.'));
+        return false;
+      }
       state.activePanel = window.JournalResearchView.create({
         container: host,
         api,
@@ -994,7 +1028,11 @@
       });
       return true;
     }
-    if (state.mode === 'graph' && window.JournalGraphView) {
+    if (state.mode === 'graph') {
+      if (!window.JournalGraphView) {
+        host.appendChild(el('p', 'journals__empty-body', 'Knowledge Graph view is unavailable.'));
+        return false;
+      }
       state.activePanel = window.JournalGraphView.create({
         container: host,
         api,
@@ -1003,7 +1041,11 @@
       });
       return true;
     }
-    if (state.mode === 'organize' && window.JournalOrganizeView) {
+    if (state.mode === 'organize') {
+      if (!window.JournalOrganizeView) {
+        host.appendChild(el('p', 'journals__empty-body', 'Organize view is unavailable.'));
+        return false;
+      }
       state.activePanel = window.JournalOrganizeView.create({
         container: host,
         api,
@@ -1014,6 +1056,50 @@
     }
     return false;
   }
+
+  function renderLibraryBody(libraryHost) {
+    if (!libraryHost) return;
+    libraryHost.replaceChildren();
+    if (!state.journals.length) {
+      const empty = el('div', 'journals__empty');
+      empty.appendChild(el('h2', 'journals__empty-title', state.query ? 'No journal matches that' : 'No journals yet'));
+      empty.appendChild(
+        el(
+          'p',
+          'journals__empty-body',
+          state.query
+            ? 'Try a shorter word, or clear the search.'
+            : 'A journal holds pages you write yourself. Create one to open its pages in the journal reader.'
+        )
+      );
+      if (!state.query) empty.appendChild(button('New journal', 'jbtn jbtn--primary', openCreateSheet, 'plus'));
+      libraryHost.appendChild(empty);
+      return;
+    }
+    const collections = ['all', ...new Set(state.journals.map((j) => (j.collection && j.collection.trim()) || 'General'))];
+    if (state.collection !== 'all' && !collections.includes(state.collection)) {
+      state.collection = 'all';
+    }
+    if (collections.length > 2) {
+      const colBar = el('div', 'journals__collections');
+      for (const col of collections) {
+        const pill = button(col === 'all' ? 'All Notebooks' : col, `jbtn jbtn--tiny${state.collection === col ? ' is-active' : ''}`, () => {
+          state.collection = col;
+          renderLibraryBody(libraryHost);
+        });
+        colBar.appendChild(pill);
+      }
+      libraryHost.appendChild(colBar);
+    }
+    const shelf = el('div', 'journals__shelf');
+    const visible = state.collection === 'all'
+      ? state.journals
+      : state.journals.filter((j) => ((j.collection && j.collection.trim()) || 'General') === state.collection);
+    for (const summary of visible) shelf.appendChild(cardFor(summary));
+    libraryHost.appendChild(shelf);
+  }
+
+  let searchSeq = 0;
 
   function paint(content) {
     if (!content) return;
@@ -1036,16 +1122,23 @@
     );
     head.appendChild(titles);
 
+    const workspace = el('div', `journals__workspace${state.aiOpen ? ' has-ai' : ''}`);
+    const main = el('div', 'journals__main');
+    const libraryHost = state.mode === 'library' ? el('div', 'journals__library') : null;
+
     const tools = el('div', 'journals__tools');
     if (state.mode === 'library') {
       const search = el('input', 'jfield__input journals__search');
       search.type = 'search';
       search.placeholder = 'Search journals';
+      search.setAttribute('aria-label', 'Search journals');
       search.value = state.query;
       search.addEventListener('input', async () => {
         state.query = search.value;
+        const seq = ++searchSeq;
         await reload();
-        paint(content);
+        if (seq !== searchSeq) return;
+        renderLibraryBody(libraryHost);
       });
       tools.appendChild(search);
 
@@ -1060,7 +1153,7 @@
       sortSelect.addEventListener('change', async () => {
         state.sort = sortSelect.value === 'title' ? 'title' : 'recent';
         await reload();
-        paint(content);
+        renderLibraryBody(libraryHost);
       });
       tools.appendChild(sortSelect);
     }
@@ -1095,44 +1188,9 @@
     modeBar.appendChild(aiBtn);
     wrap.appendChild(modeBar);
 
-    const workspace = el('div', `journals__workspace${state.aiOpen ? ' has-ai' : ''}`);
-    const main = el('div', 'journals__main');
-
     if (state.mode === 'library') {
-      if (!state.journals.length) {
-        const empty = el('div', 'journals__empty');
-        empty.appendChild(el('h2', 'journals__empty-title', state.query ? 'No journal matches that' : 'No journals yet'));
-        empty.appendChild(
-          el(
-            'p',
-            'journals__empty-body',
-            state.query
-              ? 'Try a shorter word, or clear the search.'
-              : 'A journal holds pages you write yourself. Create one to open its pages in the journal reader.'
-          )
-        );
-        if (!state.query) empty.appendChild(button('New journal', 'jbtn jbtn--primary', openCreateSheet, 'plus'));
-        main.appendChild(empty);
-      } else {
-        const collections = ['all', ...new Set(state.journals.map((j) => (j.collection && j.collection.trim()) || 'General'))];
-        if (collections.length > 2) {
-          const colBar = el('div', 'journals__collections');
-          for (const col of collections) {
-            const pill = button(col === 'all' ? 'All Notebooks' : col, `jbtn jbtn--tiny${state.collection === col ? ' is-active' : ''}`, () => {
-              state.collection = col;
-              paint(content);
-            });
-            colBar.appendChild(pill);
-          }
-          main.appendChild(colBar);
-        }
-        const shelf = el('div', 'journals__shelf');
-        const visible = state.collection === 'all'
-          ? state.journals
-          : state.journals.filter((j) => ((j.collection && j.collection.trim()) || 'General') === state.collection);
-        for (const summary of visible) shelf.appendChild(cardFor(summary));
-        main.appendChild(shelf);
-      }
+      renderLibraryBody(libraryHost);
+      main.appendChild(libraryHost);
     } else {
       const panelHost = el('div', `journals__panel journals__panel--${state.mode}`);
       main.appendChild(panelHost);
