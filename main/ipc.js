@@ -175,6 +175,7 @@ const { createResearchLab } = require('./research-lab');
 // in any extractor can never stop the reader from opening.
 const { createBookIntel } = require('./bookintel');
 const { registerBookIntelIpc } = require('./bookintel/ipc');
+const { startCorsoeServer } = require('./corsoe/server');
 
 // The live lab instance, kept for process-shutdown disposal. Set inside
 // registerIpc; the reader never sees this handle.
@@ -3286,6 +3287,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
 
   ipcMain.handle('ping', () => ({ ok: true }));
   ipcMain.handle('getAppPath', () => userData);
+  ipcMain.handle('corsoe:get-url', () => startCorsoeServer());
   ipcMain.handle('window:control', (e, action) => {
     const win = require('electron').BrowserWindow.fromWebContents(e.sender);
     if (!win) return false;

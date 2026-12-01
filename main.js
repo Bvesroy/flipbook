@@ -8,6 +8,7 @@ const { createMcpService, registerMcpIpc } = require('./main/mcp');
 const { registerThumbnailScheme, attachThumbnailProtocol } = require('./main/thumb/protocol');
 const { registerPaperScheme, attachPaperProtocol } = require('./main/paper/protocol');
 const { createMetrics } = require('./main/perf');
+const { startCorsoeServer, stopCorsoeServer } = require('./main/corsoe/server');
 
 // One metrics registry for the process, created before anything else starts so
 // the startup marks below are real measurements rather than reconstructions.
@@ -267,13 +268,21 @@ function openJournalWindow({ create = false } = {}) {
   return win;
 }
 
-function openCorsoeWindow({ courseId = null, lessonId = null } = {}) {
+async function openCorsoeWindow({ courseId = null, lessonId = null } = {}) {
   if (corsoeWindow && !corsoeWindow.isDestroyed()) {
     if (corsoeWindowReady) {
       focusWindow(corsoeWindow);
       if (courseId) {
         corsoeWindow.webContents.send('corsoe:open-course', { courseId, lessonId });
       }
+    }
+    return corsoeWindow;
+  }
+
+  const serverUrl = await startCorsoeServer();
+  if (corsoeWindow && !corsoeWindow.isDestroyed()) {
+    if (corsoeWindowReady) {
+      focusWindow(corsoeWindow);
     }
     return corsoeWindow;
   }
@@ -286,9 +295,7 @@ function openCorsoeWindow({ courseId = null, lessonId = null } = {}) {
     minHeight: 600,
     title: 'Corsoe — Athenaeum Course Library',
     icon: path.join(__dirname, 'renderer', 'logo.png'),
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 18 },
-    backgroundColor: isMac ? '#00000000' : '#1c1c1e',
+    backgroundColor: '#1c1c1e',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -312,10 +319,7 @@ function openCorsoeWindow({ courseId = null, lessonId = null } = {}) {
     }
   });
 
-  const query = { window: 'corsoe' };
-  if (courseId) query.courseId = String(courseId);
-  if (lessonId != null) query.lessonId = String(lessonId);
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query });
+  win.loadURL(serverUrl);
 
   const pushFullScreen = () => {
     if (!win.isDestroyed()) win.webContents.send('window:fullscreen', win.isFullScreen());
@@ -603,6 +607,10 @@ app.on('before-quit', () => {
       cloudService.stop();
     } catch (_) {}
   }
+});
+
+app.on('will-quit', () => {
+  stopCorsoeServer().catch(() => {});
 });
 
 app.on('window-all-closed', () => {

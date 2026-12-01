@@ -1,6 +1,6 @@
 {
   "name": "flipbook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Organise, read and edit PDF books with flip pages",
   "main": "main.js",
   "scripts": {
@@ -104,6 +104,8 @@
       "!docs/**",
       "!tools/**",
       "!_icon_tmp/**",
+      "!corsoe-app/node_modules/**",
+      "!corsoe-app/.aistudio/**",
       "!.superpowers/**",
       "!.gitup/**",
       "!.gitsy/**",

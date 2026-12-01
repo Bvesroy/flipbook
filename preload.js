@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('flipbook', {
     courseId: options && options.courseId ? String(options.courseId) : null,
     lessonId: options && options.lessonId != null ? Number(options.lessonId) : null,
   }),
+  getCorsoeUrl: () => ipcRenderer.invoke('corsoe:get-url'),
   openMainWindow: () => ipcRenderer.send('window:open-main'),
 
   // Batch 4 Book Intelligence (Features 31-40). One narrow namespace over the

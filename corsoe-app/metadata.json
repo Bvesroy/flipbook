@@ -1,0 +1,6 @@
+{
+  "name": "Athenaeum Course Library",
+  "description": "A premium academic course library indexing computer science, AI, mathematics, and natural science video lectures from MIT, Stanford, Harvard, UC Berkeley, and Carnegie Mellon.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
