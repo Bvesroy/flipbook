@@ -355,6 +355,37 @@
     if (statusEl) statusEl.textContent = message || '';
   }
 
+  /* ------------------------------------------------------------ visibility
+     The drawer is a surface the user asks for, never something that appears
+     over the library on launch. The event lets the toolbar button that opened
+     it keep its aria-expanded in step, including when Escape closes it. */
+  function syncVisibility(open) {
+    if (root) root.hidden = !open;
+    try {
+      document.dispatchEvent(new CustomEvent('batch5:cross-links:visibility', {
+        detail: { open: Boolean(open) }
+      }));
+    } catch (_) { /* CustomEvent unavailable: the drawer still opens */ }
+  }
+
+  /** The book the user is looking at: the open document, else the selection. */
+  function contextBookId() {
+    const reader = window.Reader;
+    if (reader && typeof reader.isOpen === 'function' && reader.isOpen()
+      && reader.bookId != null) {
+      return reader.bookId;
+    }
+    const store = window.Store;
+    return store && store.state ? store.state.selectionId : null;
+  }
+
+  /** Scope the first view to the book in hand, when links reference it. */
+  function focusBook(bookId) {
+    if (bookId == null) return;
+    const match = allBooks().find(b => String(b.id) === String(bookId));
+    if (match) state.filters.book = match.id;
+  }
+
   function refresh() {
     setStatus('Loading related passages\u2026');
     return call(OP_SUGGEST, {})
@@ -559,15 +590,22 @@
       wrap.appendChild(el('div', { class: 'b5-cl-empty', role: 'status' }, [
         el('p', {
           class: 'b5-cl-empty__title',
-          text: state.links.length ? 'No links match these filters.' : 'No related passages yet.'
+          text: state.links.length ? 'No links match these filters.' : 'No passages linked yet'
         }),
         el('p', {
           class: 'b5-cl-empty__hint',
           text: state.links.length
             ? 'Try a different book, concept, or status.'
-            : 'Suggestions appear here when passages across your books share highlighted text.'
+            : 'Highlight a passage in two books that make the same point. Flipbook proposes the connection; you confirm it here.'
+        }),
+        state.links.length ? null : el('button', {
+          type: 'button',
+          class: 'b5-cl-empty__action',
+          'data-action': 'refresh',
+          'data-focusable': '1',
+          text: 'Look for related passages'
         })
-      ]));
+      ].filter(Boolean)));
       return wrap;
     }
     groupByConcept(links).forEach(group => {
@@ -748,6 +786,7 @@
 
   function buildRoot() {
     const rootNode = el('div', {
+      id: 'crossLinksPanel',
       'data-b5': NAME,
       class: 'b5-root b5-cross-links b5-cl-root',
       role: 'region', 'aria-label': 'Related passages', tabindex: '-1'
@@ -786,7 +825,7 @@
     statusEl = el('span', { class: 'b5-cl-status', role: 'status', 'aria-live': 'polite' });
     foot.appendChild(statusEl);
     foot.appendChild(el('button', {
-      type: 'button', class: 'b5-cl-refresh', 'data-action': 'refresh', text: 'Refresh'
+      type: 'button', class: 'b5-cl-refresh', 'data-action': 'refresh', text: 'Find passages'
     }));
     rootNode.appendChild(foot);
     return rootNode;
@@ -826,7 +865,7 @@
   function activate(target) {
     if (!target || typeof target.getAttribute !== 'function') return;
     const action = target.getAttribute('data-action');
-    if (action === 'close') { root.hidden = true; return; }
+    if (action === 'close') { syncVisibility(false); return; }
     if (action === 'refresh') { refresh(); return; }
     if (action === 'view') { state.view = target.getAttribute('data-view'); renderAll(); return; }
     if (action === 'decide') {
@@ -865,7 +904,7 @@
 
     if (event.key === 'Escape') {
       if (state.graphSelection) { state.graphSelection = null; renderAll(); }
-      else if (root) root.hidden = true;
+      else syncVisibility(false);
       return;
     }
     if (typing) return;
@@ -906,6 +945,7 @@
     const e = payload && typeof payload === 'object' ? payload : {};
     const feature = e.feature || (typeof e.channel === 'string' && e.channel.indexOf('cross-links') >= 0);
     if (!feature) return;
+    if (!root || root.hidden) return;   // nothing on screen to refresh
     if (typeof e.type === 'string' && !/link|suggest|refresh|chang/i.test(e.type)) return;
     refresh();
   }
@@ -916,11 +956,7 @@
     init(context) {
       if (context && context.bridge) ctx = context;
       else ctx = ctx || context || {};
-      if (mounted && root && root.isConnected) {
-        root.hidden = false;
-        refresh();
-        return;
-      }
+      if (mounted && root && root.isConnected) return;
       const host = (ctx && ctx.host) || document.body || document.documentElement;
       if (!host || typeof host.querySelector !== 'function') return;
       root = host.querySelector(ROOT_SEL);
@@ -944,9 +980,38 @@
           if (typeof offEvent === 'function') disposers.push(offEvent);
         } catch (_) { /* event bus unavailable: polling via Refresh still works */ }
       }
-      root.hidden = false;
+      // Mounted closed. Opening is a deliberate act (`open()`), so a scan of
+      // every highlight in the library never runs unless the drawer is asked
+      // for.
+      root.hidden = true;
+      renderAll();
+    },
+    open(options) {
+      const opts = options && typeof options === 'object' ? options : {};
+      if (!root || !root.isConnected) api.init(ctx);
+      if (!root) return false;
+      state.filters.book = 'all';
+      focusBook(opts.bookId != null ? opts.bookId : contextBookId());
+      syncVisibility(true);
       renderAll();
       refresh();
+      try { root.focus({ preventScroll: true }); } catch (_) { /* focus is a nicety */ }
+      return true;
+    },
+    close() {
+      syncVisibility(false);
+    },
+    toggle(options) {
+      const open = !(root && !root.hidden);
+      if (open) api.open(options);
+      else api.close();
+      return open;
+    },
+    isOpen() {
+      return Boolean(root && !root.hidden);
+    },
+    count() {
+      return state.links.length;
     },
     destroy() {
       disposers.splice(0).forEach(fn => { try { fn(); } catch (_) { /* closed */ } });

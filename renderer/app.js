@@ -1538,6 +1538,44 @@
     });
   }
 
+  // Related passages: the Batch 5 cross-links drawer. It used to reveal itself
+  // over the library on every launch, empty and covering the grid. It is now a
+  // control the user asks for — here and in the reader chrome — and it opens
+  // scoped to the book in hand when that book has links recorded.
+  const relatedButtons = [$('relatedPassagesBtn'), $('readerLinksBtn')].filter(Boolean);
+
+  function syncRelatedButtons(open) {
+    for (const btn of relatedButtons) btn.setAttribute('aria-expanded', String(Boolean(open)));
+  }
+
+  function currentRelatedBookId() {
+    if (window.Reader && window.Reader.isOpen && window.Reader.isOpen()) return window.Reader.bookId;
+    return Store.state.selectionId;
+  }
+
+  function toggleRelatedPassages() {
+    const module = window.Batch5 && window.Batch5['cross-links'];
+    if (!module || typeof module.toggle !== 'function') {
+      toast('Related passages are not available in this build.', { kind: 'error' });
+      return;
+    }
+    const open = module.toggle({ bookId: currentRelatedBookId() });
+    syncRelatedButtons(open);
+  }
+
+  for (const btn of relatedButtons) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleRelatedPassages();
+    });
+  }
+
+  // The drawer closes itself on Escape and on its own close button; keep the
+  // toolbar controls' expanded state honest about that.
+  document.addEventListener('batch5:cross-links:visibility', (e) => {
+    syncRelatedButtons(e && e.detail ? e.detail.open : false);
+  });
+
   document.querySelectorAll('[data-sort]').forEach((btn) => {
     btn.addEventListener('click', () => {
       Store.setSort(btn.dataset.sort);

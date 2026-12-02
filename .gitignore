@@ -76,3 +76,8 @@ build/
 out/
 *.tsbuildinfo
 
+
+# agent scratch / drive temp
+.tmp-agent/
+.tmp.driveupload/
+.tmp.drivedownload/
