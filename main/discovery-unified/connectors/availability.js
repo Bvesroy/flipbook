@@ -50,7 +50,12 @@ const NEW_NOTES = {
   'nasa-ntrs': ['unknown', 'open', false, 'NASA NTRS citation metadata is public; the OA subset has downloadable reports, which this connector leaves as links only.'],
   hathitrust: ['restricted', 'authorized-only', true, 'HathiTrust Bib API is identifier-based and authorized-use only; unavailable without a configured credential, never a full-text bypass.'],
   'annas-legal': ['preview', 'metadata-only', true, 'Metadata-only through an explicitly supplied legal interface. Never bypasses auth, paywall or DRM; emits source/preview links only.'],
-  googlebooks: ['preview', 'open', false, 'Google Books API: bibliographic metadata and preview/source links only. The id is shared with the existing books.js source; the registry aliases duplicates.']
+  googlebooks: ['preview', 'open', false, 'Google Books API: bibliographic metadata and preview/source links only. The id is shared with the existing books.js source; the registry aliases duplicates.'],
+  wikipedia: ['open_access', 'open', false, 'Wikipedia MediaWiki API returns CC-BY-SA-4.0 article summaries, thumbnails, and HTML/PDF links; media files carry per-file licences.'],
+  searxng: ['preview', 'optional-key', false, 'SearXNG queries a user-configured instance (ldr.searxng.url / SEARXNG_URL) with format=json; unavailable unless configured.'],
+  wikinews: ['open_access', 'open', false, 'Wikinews MediaWiki search returns CC-BY-2.5 news article metadata and source links.'],
+  wayback: ['preview', 'open', false, 'Wayback Machine queries CDX snapshots for URL/domain searches and archive.org metadata for keyword queries; preview/source links only.'],
+  'annas-openlib': ['preview', 'required-key', true, "Anna's Archive / OpenlibExtended delegates to the configured local acquisition service when an account key is set; unavailable otherwise."]
 };
 
 /** Human labels kept separate so the notes table stays scannable. */
@@ -66,7 +71,9 @@ const EXISTING_LABELS = {
 const NEW_LABELS = {
   'googlebooks-unified': 'Google Books (direct)', wikisource: 'Wikisource', wikidata: 'Wikidata (SPARQL)',
   'wikimedia-commons': 'Wikimedia Commons', github: 'GitHub', 'nasa-ntrs': 'NASA NTRS',
-  hathitrust: 'HathiTrust (authorized)', 'annas-legal': 'Anna’s Archive (legal metadata)'
+  hathitrust: 'HathiTrust (authorized)', 'annas-legal': 'Anna’s Archive (legal metadata)',
+  wikipedia: 'Wikipedia', searxng: 'SearXNG', wikinews: 'Wikinews',
+  wayback: 'Wayback Machine', 'annas-openlib': "Anna's Archive / OpenlibExtended"
 };
 
 const AVAILABILITY_MATRIX = Object.create(null);

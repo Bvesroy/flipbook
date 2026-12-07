@@ -107,6 +107,67 @@ function secretsFor(ctx, config) {
   return (ctx && ctx.secrets) || config.secrets || {};
 }
 
+function adaptRecord(record, id, source, category) {
+  const base = record && typeof record === 'object' ? record : {};
+  const extra = Object.assign({}, base, {
+    source: id,
+    sourceName: base.sourceName || (source && source.label) || id,
+    sourceCategory: base.sourceCategory || category,
+    kind: base.kind || (category === 'books' ? 'book' : (category === 'scientific' ? 'paper' : 'document')),
+    raw: base
+  });
+
+  if (id === 'arxiv') {
+    const abs = base.url || base.absUrl || (base.arxivId ? `https://arxiv.org/abs/${base.arxivId}` : null);
+    const pdf = base.downloadUrl || base.pdfUrl || (base.arxivId ? `https://arxiv.org/pdf/${base.arxivId}.pdf` : null);
+    const yearMatch = base.published ? /^(\d{4})/.exec(String(base.published)) : null;
+    extra.openAccess = true;
+    extra.availability = 'open_access';
+    if (abs) {
+      extra.url = abs;
+      extra.sourceUrl = base.sourceUrl || abs;
+      extra.previewUrl = base.previewUrl || abs;
+    }
+    if (pdf) extra.downloadUrl = pdf;
+    if (!extra.year && yearMatch) extra.year = Number(yearMatch[1]);
+    if (!Array.isArray(extra.fileFormats) || !extra.fileFormats.length) extra.fileFormats = ['pdf'];
+  } else if (id === 'pubmed') {
+    const isOa = Boolean(base.pmcid || base.openAccess || base.isOpenAccess);
+    const pubmedUrl = base.url || (base.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(base.pmid)}/` : null);
+    extra.openAccess = isOa;
+    extra.availability = isOa ? 'open_access' : 'unknown';
+    if (pubmedUrl) {
+      extra.url = pubmedUrl;
+      extra.sourceUrl = base.sourceUrl || pubmedUrl;
+    }
+    if (!extra.publishedAt) extra.publishedAt = base.publicationDate || base.publication_date || null;
+    if (!extra.abstract && base.venue) extra.abstract = `Published in ${base.venue}`;
+  } else if (id === 'semanticscholar') {
+    const ext = base.externalIds && typeof base.externalIds === 'object' ? base.externalIds : {};
+    const pdfUrl = base.pdfUrl || (base.openAccessPdf && base.openAccessPdf.url) || null;
+    const isOa = Boolean(base.openAccess || base.isOpenAccess || pdfUrl);
+    const s2Url = base.url || (base.paperId ? `https://www.semanticscholar.org/paper/${encodeURIComponent(base.paperId)}` : null);
+    if (!extra.doi && ext.DOI) extra.doi = ext.DOI;
+    if (!extra.arxivId && ext.ArXiv) extra.arxivId = ext.ArXiv;
+    if (!extra.pmid && ext.PubMed) extra.pmid = ext.PubMed;
+    if (!extra.pmcid && ext.PubMedCentral) extra.pmcid = ext.PubMedCentral;
+    if (!extra.semanticScholarId && base.paperId) extra.semanticScholarId = base.paperId;
+    if (!extra.id && base.paperId) extra.id = `semanticscholar:${base.paperId}`;
+    if (pdfUrl) extra.pdfUrl = pdfUrl;
+    extra.openAccess = isOa;
+    extra.availability = isOa ? 'open_access' : 'unknown';
+    if (s2Url) {
+      extra.url = s2Url;
+      extra.sourceUrl = base.sourceUrl || s2Url;
+    }
+    if (!Array.isArray(extra.keywords) && Array.isArray(base.fieldsOfStudy)) {
+      extra.keywords = base.fieldsOfStudy;
+    }
+  }
+
+  return S.normalizeRecord(base, id, extra);
+}
+
 /**
  * Wrap one existing source. `source` is never mutated.
  * @param {object} source - object from main/research/sources
@@ -173,7 +234,7 @@ function wrapExistingSource(source, options = {}) {
       const docs = [];
       for (const record of records) {
         if (!record || typeof record !== 'object') continue;
-        docs.push(S.normalizeRecord(record, id, Object.assign({}, record, { source: id })));
+        docs.push(adaptRecord(record, id, source, category));
       }
       if (docs.length) yield docs;
     },
@@ -199,7 +260,7 @@ function wrapExistingSource(source, options = {}) {
     },
 
     normalize(payload) {
-      return S.normalizeRecord(payload, id, Object.assign({}, payload || {}, { source: id }));
+      return adaptRecord(payload, id, source, category);
     }
   });
 

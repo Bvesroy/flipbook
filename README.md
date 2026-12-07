@@ -39,7 +39,7 @@ Reading supports single-page and two-page spreads, page-turn animation, zoom (in
 
 **Stream from a link.** A PDF on a share link — Google Drive, OneDrive, Dropbox, or any direct https URL — can be opened without importing it. The file is fetched over HTTP Range requests where the host supports them, and held in memory for the session.
 
-A public Google Drive *folder* link can be added as a whole: every PDF and subfolder it contains is listed from the folder's embedded view, so you can navigate the remote directory directly inside Flipbook.
+A public Google Drive *folder* link or public MEGA *folder*/*file* link can be added directly: Drive subfolders and MEGA shared nodes are listed, decrypted client-side using the share key (`main/mega/`), and navigated inside Flipbook.
 
 **Make Available Offline.** Any remote book can be downloaded to local disk cache (`.flipbook/offline/`) with one click from the context menu or inspector. Downloaded copies are verified against size and remote ETags, and read seamlessly from disk with zero network required.
 
@@ -54,6 +54,10 @@ A public Google Drive *folder* link can be added as a whole: every PDF and subfo
 **Agent Access (MCP).** The whole library is programmable. Flipbook runs an MCP server on loopback (`127.0.0.1:7333/mcp`) next to a REST mirror (`/v1`) and a stdio bridge, so Claude Code, Codex, OpenCode, Cursor or any other MCP client can list books, import a PDF from an approved folder, read page 300, search a phrase, highlight it, fill a course, write a journal page, check SQLite integrity, export the library and undo what it did — **without a screenshot, a mouse coordinate, an OCR pass or a window being open**. Sixty-six tools and nine read-only resources, described with JSON schemas and structured errors so an agent can act on a failure instead of guessing. Read-only by default; writes need a capability the window grants; `delete_book`, `undo_operation`, `cancel_task` and `revoke_session` need a single-use confirmation token bound to the exact arguments; every path is resolved through `realpath` and confined to allowed roots; every call lands in an audit trail with the inverse needed to undo it. Details in [`docs/mcp-agent-access.md`](docs/mcp-agent-access.md).
 
 **Online-Only Status Indicators.** Files requiring an internet connection display a small green status indicator directly at the end of their filename across all views (shelf, grid, list, inspector, and search results).
+
+**Unified Discovery.** Consolidated single-bar search (`main/discovery-unified/`, `renderer/discovery-v2/`) queries 8 sources—including Anna's Archive / OpenLibrary, SearXNG, Wayback Machine, Wikinews, and Wikipedia—and routes results into workspace views alongside the Explore surface.
+
+**PDF Cover Rendering.** Cover generation (`main/thumb/transport.js`, `main/thumb/engine.js`) installs `DOMMatrix`, `DOMPoint`, `ImageData`, `CanvasRenderingContext2D`, and `Path2D` from the active `canvas` build before `pdfjs-dist` loads so PDFs using tiling patterns (watermarks, boxed tables, scanned exam papers) render covers instead of falling back to placeholders.
 
 Editing is real page manipulation on the PDF, written atomically so a failed operation doesn't leave a half-written file: rotate, delete, reorder, extract a subset, merge two documents, insert text, and pull text out of a page.
 
@@ -102,7 +106,7 @@ npm start
 
 ## Tests
 
-Flipbook is tested with Node's built-in test runner — the store, folder resolution and navigation, storage state machines, PDF editor operations, EPUB parsing, remote streaming, offline caching, library queries, the AI pipeline, the PDF finder, and research discovery's ranking, citation, graph, queue and cache engines. Current result on this machine: **711 pass, 0 fail, 12 skipped** out of 723. The skipped suites are window-dependent and run under their own runners.
+Flipbook is tested with Node's built-in test runner across 213 `node:test` files in `test/` — covering the store, folder resolution and navigation, storage state machines, PDF editor operations, EPUB parsing, remote streaming, MEGA shared folders, offline caching, thumbnail tiling-pattern rendering, library queries, the AI pipeline, the PDF finder, unified discovery, and research discovery's ranking, citation, graph, queue and cache engines. The new feature suites (`test/thumbnails-tiling-pattern.test.js`, `test/mega-shared-folder.test.js`, `test/unified-discovery-consolidated.test.js`) pass **18 pass, 0 fail, 1 skipped** (live MEGA network test). Note that running the full `npm test` glob includes network-dependent tests and a few pre-existing suite failures recorded in [`reports/swarm/SUMMARY.md`](reports/swarm/SUMMARY.md).
 
 ```bash
 npm test
@@ -180,6 +184,9 @@ main/
   folders.js         folder resolution, directory crawling, security bookmarks
   storage.js         unified file/folder storage projections and state machine
   offline.js         local cache management for remote files
+  mega/              public MEGA folder/file listing and share-key decryption
+  thumb/             cover rendering engine and canvas/DOMMatrix render globals
+  discovery-unified/ consolidated multi-source search connectors and integration
   library-files.js   file-level operations, trashing, and relocations
 renderer/
   index.html         single window
@@ -197,9 +204,10 @@ renderer/
   status-indicator.js green online-only badge across views
   offline.js         offline download progress and caching UI
   remove-sheet.js    macOS confirmation sheets for file/folder removal
+  discovery-v2/      unified discovery UI, graph panel, and workspace views
   *.css, *.js        components, settings, inspector, panels, toasts
   vendor/            pdf.js 3.11, page-flip 2.0 (vendored, not bundled)
-test/                node:test suites (201 tests across 4 suites)
+test/                node:test suites (213 test files)
 tools/shoot.js       visual QA harness — drives the real renderer, writes screenshots
 tools/folder-check.js visual & interaction test runner for folder links & nesting
 docs/assets/         icon and diagrams

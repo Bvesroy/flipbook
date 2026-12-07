@@ -29,10 +29,10 @@ function createHybridView(options) {
   }
 
   var root = dom.el(doc, 'div', { attrs: { role: 'region', 'aria-label': 'Synchronized graph and results' } });
-  dom.setStyle(root, { display: 'flex', gap: '8px', width: '100%', minHeight: '520px', background: '#0B1120', borderRadius: '8px', padding: '8px' });
+  dom.setStyle(root, { display: 'flex', gap: '8px', width: '100%', minHeight: '520px', background: 'var(--fde-surface, #ffffff)', color: 'var(--fde-ink, #0f172a)', borderRadius: '8px', padding: '8px' });
 
   var left = dom.el(doc, 'div', { attrs: { role: 'region', 'aria-label': 'Results' } });
-  dom.setStyle(left, { flex: '1 1 42%', minWidth: '240px', overflow: 'auto', borderRadius: '6px', background: 'rgba(14,22,38,0.9)', border: '1px solid rgba(140,165,200,0.2)' });
+  dom.setStyle(left, { flex: '1 1 42%', minWidth: '240px', overflow: 'auto', borderRadius: '6px', background: 'var(--fde-panel-bg, #ffffff)', border: '1px solid var(--fde-line, rgba(128,128,128,0.22))' });
   var right = dom.el(doc, 'div', { attrs: { role: 'region', 'aria-label': 'Graph' } });
   dom.setStyle(right, { flex: '1 1 58%', minWidth: '300px', overflow: 'hidden', borderRadius: '6px' });
 
@@ -44,7 +44,7 @@ function createHybridView(options) {
     dom.append(left, standardView.el);
   } else {
     fallbackList = dom.el(doc, 'div');
-    var heading = dom.el(doc, 'div', { text: 'Linked results', style: { padding: '8px 10px', fontSize: '12px', color: '#B6C6DA', borderBottom: '1px solid rgba(140,165,200,0.2)' } });
+    var heading = dom.el(doc, 'div', { text: 'Linked results', style: { padding: '8px 10px', fontSize: '12px', color: 'var(--fde-ink-2, #475569)', borderBottom: '1px solid var(--fde-line, rgba(128,128,128,0.22))' } });
     listContent = dom.el(doc, 'div');
     dom.append(fallbackList, heading);
     dom.append(fallbackList, listContent);
@@ -82,15 +82,15 @@ function createHybridView(options) {
       var row = dom.el(doc, 'div', {
         text: String((item && (item.title || item.name)) || id),
         style: {
-          padding: '7px 10px', fontSize: '12px', color: selectedResult === id ? '#FFFFFF' : '#C6D4E6',
-          borderBottom: '1px solid rgba(140,165,200,0.10)', cursor: 'pointer',
-          background: selectedResult === id ? 'rgba(92,200,255,0.18)' : 'transparent'
+          padding: '7px 10px', fontSize: '12px', color: selectedResult === id ? 'var(--fde-ink, #0f172a)' : 'var(--fde-ink-2, #475569)',
+          borderBottom: '1px solid var(--fde-line, rgba(128,128,128,0.14))', cursor: 'pointer',
+          background: selectedResult === id ? 'var(--fde-accent-soft, rgba(99,102,241,0.14))' : 'transparent'
         }
       });
       row.__discoveryId = id;
       dom.append(listContent, row);
     });
-    if (!results.length) dom.append(listContent, dom.el(doc, 'div', { text: 'No linked results for this selection.', style: { padding: '10px', fontSize: '12px', color: '#8FA3BE' } }));
+    if (!results.length) dom.append(listContent, dom.el(doc, 'div', { text: 'No linked results for this selection.', style: { padding: '10px', fontSize: '12px', color: 'var(--fde-ink-3, #64748b)' } }));
   }
 
   function neighborIds(id) {
@@ -170,6 +170,24 @@ function createHybridView(options) {
     return api;
   }
 
+  function setMode(mode) {
+    if (destroyed) return api;
+    var activeMode = mode === 'graph' || mode === 'hybrid' ? mode : 'standard';
+    if (activeMode === 'graph') {
+      dom.setStyle(left, { display: 'none' });
+      dom.setStyle(right, { display: '', flex: '1 1 100%' });
+      if (graphView && graphView.el && graphView.el.style) graphView.el.style.display = '';
+    } else if (activeMode === 'hybrid') {
+      dom.setStyle(left, { display: '', flex: '1 1 42%' });
+      dom.setStyle(right, { display: '', flex: '1 1 58%' });
+      if (graphView && graphView.el && graphView.el.style) graphView.el.style.display = '';
+    } else {
+      dom.setStyle(left, { display: '', flex: '1 1 100%' });
+      dom.setStyle(right, { display: 'none' });
+    }
+    return api;
+  }
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
@@ -181,6 +199,7 @@ function createHybridView(options) {
   var api = {
     el: root,
     update: update,
+    setMode: setMode,
     destroy: destroy,
     selectResult: selectResult,
     selectNode: selectNode,

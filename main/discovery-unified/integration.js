@@ -44,6 +44,9 @@ function asError(err) {
  * @param {object} [deps.researchSources] existing main/research/sources registry
  * @param {object} [deps.localSearch] main/search service
  * @param {object} [deps.http]        injected HTTP helper (getJson/getText)
+ * @param {object} [deps.annasService] Anna's Archive / OpenlibExtended service
+ * @param {string} [deps.searxngUrl]  default configured SearXNG instance URL
+ * @param {object} [deps.settings]    settings { get, set } lookup helper
  * @param {object} [deps.log]
  */
 function createUnifiedDiscovery(deps) {
@@ -64,13 +67,17 @@ function createUnifiedDiscovery(deps) {
     store = null;
   }
 
+  const registryConfig = Object.assign({}, options.config || {}, {
+    fetch: options.fetch || null,
+    enabledOverrides: options.enabledSources || null,
+    annasService: options.annasService || (options.config && options.config.annasService) || null,
+    searxngUrl: options.searxngUrl || (options.config && options.config.searxngUrl) || null
+  });
+
   const registry = createConnectorRegistry({
     existingRegistry: options.researchSources || null,
     connectors: options.connectors || [],
-    config: Object.assign({}, options.config || {}, {
-      fetch: options.fetch || null,
-      enabledOverrides: options.enabledSources || null
-    })
+    config: registryConfig
   });
 
   // Federation expects `localSearch(query, ctx)` -> documents. The real search
@@ -143,10 +150,49 @@ function createUnifiedDiscovery(deps) {
     config: options.importConfig || {}
   });
 
+  function readSearxngUrl() {
+    if (options.settings && typeof options.settings.get === 'function') {
+      try {
+        const value = options.settings.get('ldr.searxng.url');
+        if (typeof value === 'string' && value.trim()) return value.trim();
+      } catch (_) { /* best-effort, non-fatal */ }
+    }
+    return registryConfig.searxngUrl || null;
+  }
+
   const functions = {
     /** List sources and their honest availability. */
     sources(params) {
-      const all = registry.list();
+      const searxngUrl = readSearxngUrl();
+      const all = (typeof registry.list === 'function' ? registry.list() : []).map((s) => {
+        const entry = Object.assign({}, s, {
+          id: s.id,
+          name: s.name || s.id,
+          category: s.category || 'additional',
+          enabled: Boolean(s.enabled),
+          availabilityNote: s.availabilityNote || '',
+          requiresAuth: Boolean(s.requiresAuth)
+        });
+        if (entry.id === 'searxng' && !entry.enabled && searxngUrl) {
+          const disabled = Array.isArray(registryConfig.disabledSources) ? registryConfig.disabledSources : [];
+          const whitelist = Array.isArray(registryConfig.enabledSources) ? registryConfig.enabledSources : [];
+          if (disabled.indexOf('searxng') === -1 && (!whitelist.length || whitelist.indexOf('searxng') !== -1)) {
+            const connector = typeof registry.get === 'function' ? registry.get('searxng') : null;
+            if (connector && typeof connector.isEnabled === 'function') {
+              try {
+                entry.enabled = Boolean(connector.isEnabled({
+                  searxngUrl,
+                  'ldr.searxng.url': searxngUrl,
+                  settings: { 'ldr.searxng.url': searxngUrl }
+                }));
+              } catch (_) { /* keep registry value */ }
+            } else {
+              entry.enabled = true;
+            }
+          }
+        }
+        return entry;
+      });
       const category = params && params.category && params.category !== 'all' ? params.category : null;
       return { ok: true, data: category ? all.filter((s) => s.category === category) : all };
     },
@@ -198,6 +244,23 @@ function createUnifiedDiscovery(deps) {
           return doc && doc.id != null ? (graphScores[doc.id] || 0) : 0;
         }
       };
+      const searchSettings = {};
+      if (registryConfig.searxngUrl) searchSettings['ldr.searxng.url'] = registryConfig.searxngUrl;
+      if (options.settings && typeof options.settings.get === 'function') {
+        try {
+          const searxUrl = options.settings.get('ldr.searxng.url');
+          if (typeof searxUrl === 'string' && searxUrl.trim()) {
+            searchSettings['ldr.searxng.url'] = searxUrl.trim();
+          } else if (searxUrl && typeof searxUrl === 'object') {
+            Object.assign(searchSettings, searxUrl);
+          }
+        } catch (_) { /* best-effort, non-fatal if missing */ }
+      } else if (options.settings && typeof options.settings === 'object') {
+        Object.assign(searchSettings, options.settings);
+      }
+      if (ctx && ctx.settings && typeof ctx.settings === 'object') {
+        Object.assign(searchSettings, ctx.settings);
+      }
       try {
         for await (const event of federated.search(query, {
           signal: ctx && ctx.signal,
@@ -205,7 +268,8 @@ function createUnifiedDiscovery(deps) {
           sources: q.sources,
           limit: q.limit,
           offset: q.offset,
-          signals
+          signals,
+          settings: searchSettings
         })) {
           if (event && event.type === 'results' && Array.isArray(event.documents)) {
             collectedDocs.push(...event.documents);

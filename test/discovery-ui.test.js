@@ -96,14 +96,15 @@ if (!inElectron) {
     `);
 
     const panes = await js('return window.DiscoveryHub ? window.DiscoveryHub.panes() : null');
-    assert.deepStrictEqual(panes, ['search', 'export', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
+    assert.deepStrictEqual(panes, ['search', 'export', 'libgen', 'zlib', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
 
-    // The sidebar's Discovery group is the only way in: the old arXiv, Anna's
-    // Archive and PDF Finder groups are gone.
-    // Only buttons that actually name a Discovery pane: the Local Deep Research
-    // engine buttons live in the same group until their own entry takes them.
+    // The sidebar's Discovery group keeps Unified Discovery plus Explore,
+    // Research Export, LibGen Direct, and Z-Library; moved surfaces live in
+    // Unified Discovery and on the hub's internal rail.
     const groups = await js(`return [...document.querySelectorAll('#discoveryGroup .navitem[data-discovery]')].map((b) => b.dataset.discovery)`);
-    assert.deepStrictEqual(groups, ['search', 'export', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
+    assert.deepStrictEqual(groups, ['search', 'export', 'libgen', 'zlib']);
+    assert.strictEqual(await js(`return !!document.querySelector('#discoveryGroup .navitem[data-view="unified-discovery"]')`), true);
+    assert.strictEqual(await js(`return !!document.getElementById('openlibExtendedGroup')`), false);
     assert.strictEqual(await js(`return !!document.getElementById('researchGroup')`), false);
 
     await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="export"]').click()`);
@@ -116,9 +117,9 @@ if (!inElectron) {
     await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="search"]').click()`);
     const rail = await waitFor(() => js(`return { tabs: document.querySelectorAll('.hub-rail .hub-tab').length, active: document.querySelector('.hub-tab.is-active .hub-tab__label')?.textContent || null }
 
-`), (v) => v && v.tabs === 9);
-    assert.strictEqual(rail.tabs, 9);
-    assert.strictEqual(rail.active, 'Search');
+`), (v) => v && v.tabs === 11);
+    assert.strictEqual(rail.tabs, 11);
+    assert.strictEqual(rail.active, 'Explore');
 
     // Apply a result list exactly as a search response would, then select a card.
     const selected = await js(`
@@ -152,7 +153,7 @@ if (!inElectron) {
   test('Books carries the mirror filters and Browse refuses a local file', async () => {
     const { win, js } = await boot();
 
-    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="books"]').click()`);
+    await js(`document.querySelector('.hub-rail .hub-tab[data-focus-key="rail-books"]').click()`);
     const books = await waitFor(() => js(`return {
       filters: document.querySelectorAll('.hub-filters .hub-select').length,
       placeholder: document.querySelector('.hub-input')?.placeholder || ''
@@ -160,7 +161,7 @@ if (!inElectron) {
     assert.strictEqual(books.filters, 2);
     assert.match(books.placeholder, /MD5/i);
 
-    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="downloads"]').click()`);
+    await js(`document.querySelector('.hub-rail .hub-tab[data-focus-key="rail-downloads"]').click()`);
     const downloads = await waitFor(() => js(`return {
       empty: document.querySelector('.hub-empty__title')?.textContent || null,
       head: document.querySelector('.hub-head__title')?.textContent || null
@@ -181,7 +182,7 @@ if (!inElectron) {
   test('the free search engines pane lists the five groups and refuses junk', async () => {
     const { js } = await boot();
 
-    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="engines"]').click()`);
+    await js(`document.querySelector('.hub-rail .hub-tab[data-focus-key="rail-engines"]').click()`);
 
     const shape = await waitFor(() => js(`return {
       title: document.querySelector('.hub-head__title')?.textContent || null,
@@ -191,7 +192,7 @@ if (!inElectron) {
       note: document.querySelector('.hub-engine-note')?.textContent || null,
       hasFetch: !!document.querySelector('.hub-urlfetch'),
       urlLabel: document.querySelector('[aria-label="URL to fetch"]') ? true : false,
-      railLabel: document.querySelector('#discoveryGroup .navitem[data-discovery="engines"] .navitem__label')?.textContent || null
+      railLabel: document.querySelector('.hub-rail .hub-tab[data-focus-key="rail-engines"] .hub-tab__label')?.textContent || null
     }`), (v) => v && v.groups && v.groups.length === 5);
 
     assert.strictEqual(shape.title, 'Free Search Engines');
@@ -240,12 +241,12 @@ if (!inElectron) {
   test('the Wikipedia pane searches, refuses a single character and offers an import', async () => {
     const { js } = await boot();
 
-    await js(`document.querySelector('#discoveryGroup .navitem[data-discovery="wiki"]').click()`);
+    await js(`document.querySelector('.hub-rail .hub-tab[data-focus-key="rail-wiki"]').click()`);
 
     const shape = await waitFor(() => js(`return {
       title: document.querySelector('.hub-head__title')?.textContent || null,
       active: document.querySelector('.hub-tab.is-active .hub-tab__label')?.textContent || null,
-      railLabel: document.querySelector('#discoveryGroup .navitem[data-discovery="wiki"] .navitem__label')?.textContent || null,
+      railLabel: document.querySelector('.hub-rail .hub-tab[data-focus-key="rail-wiki"] .hub-tab__label')?.textContent || null,
       input: !!document.querySelector('[aria-label="Search Wikipedia"]'),
       note: document.querySelector('.hub-wiki__note')?.textContent || null
     }`), (v) => v && v.title === 'Wikipedia');

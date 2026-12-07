@@ -72,6 +72,9 @@
       if (typeof event.stopPropagation === 'function') event.stopPropagation();
       if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
     }
+    if (window.UnifiedDiscovery && typeof window.UnifiedDiscovery.deactivate === 'function') {
+      try { window.UnifiedDiscovery.deactivate(); } catch (_) { /* best effort */ }
+    }
     const button = (event && event.currentTarget) ||
       document.querySelector('.navitem[data-view="' + VIEW + '"]');
     if (button) {

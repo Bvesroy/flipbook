@@ -1,5 +1,7 @@
-/* Universal search bar: debounced input, suggestions, recent searches/history,
-   filters, source selection, sorting, scope switch and advanced operators. */
+/* Universal search bar: authoritative single-bar command header with
+   source group pills, presentation mode switcher, debounced suggestions,
+   recent searches/history, filters, sorting, scope switch, cancel, and
+   advanced operators. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -14,8 +16,30 @@
   const SR_ONLY = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0';
   let serial = 0;
 
-  const SCOPES = [{ id: 'all', label: 'All' }, { id: 'external', label: 'External' }, { id: 'library', label: 'Library' }];
-  const SORTS = [{ id: 'relevance', label: 'Relevance' }, { id: 'date', label: 'Newest' }, { id: 'citations', label: 'Most cited' }, { id: 'title', label: 'Title A–Z' }];
+  const SCOPES = [
+    { id: 'all', label: 'All' },
+    { id: 'external', label: 'External' },
+    { id: 'library', label: 'Library' }
+  ];
+  const SORTS = [
+    { id: 'relevance', label: 'Relevance' },
+    { id: 'date', label: 'Newest' },
+    { id: 'citations', label: 'Most cited' },
+    { id: 'title', label: 'Title A–Z' }
+  ];
+  const SOURCE_GROUPS = [
+    { id: 'all', label: 'All Sources' },
+    { id: 'academic', label: 'Academic' },
+    { id: 'wikipedia', label: 'Wikipedia' },
+    { id: 'books', label: 'Books & OpenlibExtended' },
+    { id: 'web', label: 'Web & Free Engines' },
+    { id: 'library', label: 'My Library' }
+  ];
+  const LAYOUTS = [
+    { id: 'cards', label: 'Cards' },
+    { id: 'compact', label: 'Compact' },
+    { id: 'grouped', label: 'Grouped' }
+  ];
   const KINDS = ['', 'book', 'paper', 'article', 'dataset', 'code', 'webpage', 'document'];
   const AVAILABILITY = ['', 'open_access', 'preview', 'licensed', 'restricted'];
 
@@ -32,6 +56,21 @@
     return el;
   }
   function asString(entry) { return typeof entry === 'string' ? entry : (entry && (entry.text || entry.query || entry.label)) || ''; }
+  function closestAttr(target, rootEl, attr) {
+    let node = target;
+    while (node && node !== rootEl) {
+      if (node.getAttribute) {
+        const value = node.getAttribute(attr);
+        if (value !== null) return { el: node, value };
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function removeAttr(node, attr) {
+    if (node && typeof node.removeAttribute === 'function') node.removeAttribute(attr);
+    else if (node && attr === 'hidden') node.hidden = false;
+  }
 
   function createSearchBar(opts) {
     const options = opts || {};
@@ -67,7 +106,7 @@
     const row = make('div', 'fde-search__row');
     const input = make('input', 'fde-search__input');
     input.setAttribute('type', 'search');
-    input.setAttribute('placeholder', 'Search books, papers, authors, topics…');
+    input.setAttribute('placeholder', "Search Wikipedia, arXiv, PubMed, Semantic Scholar, SearXNG, Anna's Archive, OpenlibExtended, Free Engines & Library…");
     input.setAttribute('aria-label', 'Discovery search');
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
@@ -103,9 +142,44 @@
     const submitButton = make('button', 'fde-search__submit', 'Search');
     submitButton.setAttribute('type', 'submit');
     row.appendChild(submitButton);
+
+    const cancelButton = make('button', 'fde-search__cancel', 'Cancel');
+    cancelButton.setAttribute('type', 'button');
+    cancelButton.setAttribute('data-fde-cancel', 'true');
+    cancelButton.setAttribute('hidden', 'hidden');
+    row.appendChild(cancelButton);
     el.appendChild(row);
 
+    const subBar = make('div', 'fde-search__subbar');
+    const groupBar = make('div', 'fde-search__groups');
+    groupBar.setAttribute('role', 'group');
+    groupBar.setAttribute('aria-label', 'Source groups');
+    const groupButtons = {};
+    SOURCE_GROUPS.forEach((group) => {
+      const pill = make('button', 'fde-search__group-pill', group.label);
+      pill.setAttribute('type', 'button');
+      pill.setAttribute('data-fde-source-group', group.id);
+      pill.setAttribute('aria-pressed', String(group.id === 'all'));
+      groupButtons[group.id] = pill;
+      groupBar.appendChild(pill);
+    });
+    subBar.appendChild(groupBar);
+
     const tools = make('div', 'fde-search__tools');
+    const layouts = make('div', 'fde-search__layouts');
+    layouts.setAttribute('role', 'group');
+    layouts.setAttribute('aria-label', 'Presentation mode');
+    const layoutButtons = {};
+    LAYOUTS.forEach((layout) => {
+      const btn = make('button', 'fde-search__layout-btn', layout.label);
+      btn.setAttribute('type', 'button');
+      btn.setAttribute('data-fde-layout', layout.id);
+      btn.setAttribute('aria-pressed', String(layout.id === 'cards'));
+      layoutButtons[layout.id] = btn;
+      layouts.appendChild(btn);
+    });
+    tools.appendChild(layouts);
+
     const filterToggle = make('button', 'fde-search__toggle', 'Filters');
     filterToggle.setAttribute('type', 'button');
     filterToggle.setAttribute('aria-expanded', 'false');
@@ -119,7 +193,8 @@
     tools.appendChild(filterToggle);
     tools.appendChild(advancedToggle);
     tools.appendChild(clearButton);
-    el.appendChild(tools);
+    subBar.appendChild(tools);
+    el.appendChild(subBar);
 
     const filters = make('div', 'fde-search__panel');
     filters.setAttribute('id', filtersId);
@@ -182,11 +257,18 @@
     }
     function currentQuery() {
       const query = (state && typeof state.select === 'function') ? (state.select((s) => s.query) || {}) : (view.query || {});
-      const operators = Object.assign({}, query.operators || {});
+      const operators = {};
       for (const key of Object.keys(fields)) {
         const value = fields[key].value.trim();
-        if (value) operators[key] = key === 'exclude' ? value.split(/\s+/) : value;
+        if (!value) continue;
+        if (key === 'exact') operators.exact = [value];
+        else if (key === 'exclude' || key === 'site') operators[key] = value.split(/[\s,]+/).filter(Boolean);
+        else operators[key] = value;
       }
+      const existingSources = Array.isArray(query.sources) ? query.sources : [];
+      const nextSources = sourceSelect.value
+        ? [sourceSelect.value]
+        : (existingSources.length > 1 ? existingSources.slice() : []);
       return Object.assign({}, query, {
         text: input.value.trim(),
         operators,
@@ -197,7 +279,7 @@
           openAccess: oaCheck.checked ? true : undefined,
           availability: availabilitySelect.value || undefined
         }),
-        sources: sourceSelect.value ? [sourceSelect.value] : [],
+        sources: nextSources,
         sort: sortSelect.value || 'relevance'
       });
     }
@@ -207,7 +289,8 @@
       patchQuery({ text: query.text, operators: query.operators, filters: query.filters, sources: query.sources, sort: query.sort });
       closeSuggestions();
       live.textContent = 'Search submitted for ' + (query.text || 'all results') + '.';
-      emit('search', query);
+      if (actions && typeof actions.emit === 'function') emit('search', query);
+      else if (actions && typeof actions.search === 'function') actions.search(query);
     }
 
     function renderSuggestions(items) {
@@ -227,17 +310,17 @@
         item.setAttribute('data-fde-index', String(index));
         suggestions.appendChild(item);
       });
-      suggestions.removeAttribute('hidden');
+      removeAttr(suggestions, 'hidden');
       suggestionsOpen = true;
       input.setAttribute('aria-expanded', 'true');
-      input.removeAttribute('aria-activedescendant');
+      removeAttr(input, 'aria-activedescendant');
       live.textContent = list.length + ' suggestion' + (list.length === 1 ? '' : 's') + ' available. Use the up and down arrow keys to browse, Enter to select, Escape to close.';
     }
     function closeSuggestions() {
       suggestions.setAttribute('hidden', 'hidden');
       suggestionsOpen = false;
       input.setAttribute('aria-expanded', 'false');
-      input.removeAttribute('aria-activedescendant');
+      removeAttr(input, 'aria-activedescendant');
     }
     function suggestionItems() {
       const items = [];
@@ -252,13 +335,13 @@
       suggestionItems().forEach((item) => {
         item.setAttribute('aria-selected', String(item === node));
         if (item === node) item.setAttribute('data-fde-active', 'true');
-        else item.removeAttribute('data-fde-active');
+        else removeAttr(item, 'data-fde-active');
       });
       if (node) {
         input.setAttribute('aria-activedescendant', node.id || '');
         if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
       } else {
-        input.removeAttribute('aria-activedescendant');
+        removeAttr(input, 'aria-activedescendant');
       }
     }
     function requestSuggestions() {
@@ -319,31 +402,86 @@
     }
     function onClick(event) {
       const target = event && event.target;
-      if (!target || !target.getAttribute) return;
-      const scope = target.getAttribute('data-fde-scope');
-      if (scope) {
+      if (!target) return;
+
+      const cancelHit = closestAttr(target, el, 'data-fde-cancel');
+      if (cancelHit) {
+        if (typeof actions.cancel === 'function') actions.cancel();
+        live.textContent = 'Search cancelled.';
+        emit('cancel', null);
+        return;
+      }
+
+      const scopeHit = closestAttr(target, el, 'data-fde-scope');
+      if (scopeHit) {
+        const scope = scopeHit.value;
         patchQuery({ scope });
+        Object.keys(scopeButtons).forEach((id) => scopeButtons[id].setAttribute('aria-pressed', String(scope === id)));
+        if (typeof actions.setScope === 'function') actions.setScope(scope);
         emit('scope', scope);
         return;
       }
-      const suggestion = target.getAttribute('data-fde-suggestion');
-      if (suggestion) { input.value = suggestion; closeSuggestions(); submit(); }
+
+      const groupHit = closestAttr(target, el, 'data-fde-source-group');
+      if (groupHit) {
+        const groupId = groupHit.value;
+        view.sourceGroup = groupId;
+        Object.keys(groupButtons).forEach((id) => groupButtons[id].setAttribute('aria-pressed', String(groupId === id)));
+        if (typeof actions.setSourceGroup === 'function') actions.setSourceGroup(groupId);
+        else if (state && typeof state.set === 'function') state.set({ sourceGroup: groupId });
+        emit('sourceGroupChanged', groupId);
+        return;
+      }
+
+      const layoutHit = closestAttr(target, el, 'data-fde-layout');
+      if (layoutHit) {
+        const mode = layoutHit.value;
+        view.preferences = Object.assign({}, view.preferences || {}, { layout: mode });
+        Object.keys(layoutButtons).forEach((id) => layoutButtons[id].setAttribute('aria-pressed', String(mode === id)));
+        if (typeof actions.setLayout === 'function') actions.setLayout(mode);
+        else if (state && typeof state.set === 'function') {
+          const prefs = (typeof state.select === 'function' ? state.select((s) => s.preferences) : view.preferences) || {};
+          state.set({ preferences: Object.assign({}, prefs, { layout: mode }) });
+        }
+        emit('layoutChanged', mode);
+        return;
+      }
+
+      const suggestionHit = closestAttr(target, el, 'data-fde-suggestion');
+      if (suggestionHit) {
+        input.value = suggestionHit.value;
+        closeSuggestions();
+        submit();
+      }
     }
     function onSuggestionPointer(event) {
       if (targetHasSuggestion(event)) onClick(event);
     }
     function targetHasSuggestion(event) {
-      return Boolean(event && event.target && event.target.getAttribute && event.target.getAttribute('data-fde-suggestion'));
+      return Boolean(event && closestAttr(event.target, suggestions, 'data-fde-suggestion'));
     }
     function onFilterChange() {
       const query = currentQuery();
       patchQuery({ filters: query.filters, sort: query.sort, sources: query.sources });
+      if (typeof actions.setFilters === 'function') actions.setFilters(query.filters);
+      if (typeof actions.setSort === 'function') actions.setSort(query.sort);
       emit('filters', query.filters);
+      updateFilterBadge(query.filters);
+    }
+    function updateFilterBadge(f) {
+      const active = f || {};
+      let count = 0;
+      if (active.kind) count += 1;
+      if (active.yearFrom != null && active.yearFrom !== '') count += 1;
+      if (active.yearTo != null && active.yearTo !== '') count += 1;
+      if (active.openAccess) count += 1;
+      if (active.availability) count += 1;
+      filterToggle.textContent = count > 0 ? 'Filters (' + count + ')' : 'Filters';
     }
     function onPanelToggle(which, button, panel) {
       const open = button.getAttribute('aria-expanded') !== 'true';
       button.setAttribute('aria-expanded', String(open));
-      if (open) panel.removeAttribute('hidden'); else panel.setAttribute('hidden', 'hidden');
+      if (open) removeAttr(panel, 'hidden'); else panel.setAttribute('hidden', 'hidden');
       if (which === 'advanced') advancedOpen = open; else filtersOpen = open;
     }
     function onFocus() {
@@ -360,6 +498,23 @@
       Object.keys(scopeButtons).forEach((id) => scopeButtons[id].setAttribute('aria-pressed', String((query.scope || 'all') === id)));
       sortSelect.value = query.sort || 'relevance';
 
+      const searching = view.status === 'searching';
+      if (searching) {
+        removeAttr(cancelButton, 'hidden');
+        submitButton.setAttribute('aria-busy', 'true');
+        submitButton.textContent = 'Searching…';
+      } else {
+        cancelButton.setAttribute('hidden', 'hidden');
+        removeAttr(submitButton, 'aria-busy');
+        submitButton.textContent = 'Search';
+      }
+
+      const activeGroup = view.sourceGroup || 'all';
+      Object.keys(groupButtons).forEach((id) => groupButtons[id].setAttribute('aria-pressed', String(activeGroup === id)));
+
+      const activeLayout = (view.preferences && view.preferences.layout) || 'cards';
+      Object.keys(layoutButtons).forEach((id) => layoutButtons[id].setAttribute('aria-pressed', String(activeLayout === id)));
+
       const sources = (view.sources || []).map((source) => (typeof source === 'string'
         ? { id: source, name: source } : { id: source.id, name: source.name || source.id }));
       clear(sourceSelect);
@@ -374,6 +529,8 @@
       yearTo.value = f.yearTo == null ? '' : String(f.yearTo);
       oaCheck.checked = Boolean(f.openAccess);
       availabilitySelect.value = f.availability || '';
+      updateFilterBadge(f);
+
       const operators = query.operators || {};
       Object.keys(fields).forEach((key) => {
         const value = operators[key];
@@ -396,6 +553,7 @@
     advancedToggle.addEventListener('click', () => onPanelToggle('advanced', advancedToggle, advanced));
     clearButton.addEventListener('click', () => {
       input.value = '';
+      Object.keys(fields).forEach((key) => { fields[key].value = ''; });
       patchQuery({ text: '', operators: {} });
       closeSuggestions();
       live.textContent = 'Search cleared.';
@@ -420,5 +578,5 @@
     };
   }
 
-  return { createSearchBar, SCOPES, SORTS };
+  return { createSearchBar, SCOPES, SORTS, SOURCE_GROUPS, LAYOUTS };
 });

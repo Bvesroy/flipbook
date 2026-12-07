@@ -358,6 +358,34 @@ function createThumbnailEngine({
   }
 
   /**
+   * Draw page 1 of a MEGA share file.
+   *
+   * MEGA decrypts on the client and offers no byte-range endpoint worth handing
+   * to pdf.js, so the file comes down once into a scratch path and the first page
+   * is drawn from there. Cover generation is the only caller: the upload is
+   * bounded by one book and the scratch file is removed as soon as the variants
+   * are on disk.
+   */
+  async function renderMegaFirstPage(target, variants) {
+    const mega = require('../mega/shared-folder');
+    const link = require('../mega/crypto').parseMegaLink(target.url);
+    const fsMod = require('node:fs');
+    const osMod = require('node:os');
+    const pathMod = require('node:path');
+    const scratch = pathMod.join(osMod.tmpdir(), `flipbook-mega-cover-${link.nodeHandle}-${Date.now()}.pdf`);
+    try {
+      await mega.downloadFile(target.url, link.nodeHandle, scratch, {
+        expectedLength: target.book && target.book.size_bytes ? target.book.size_bytes : null
+      });
+      return await renderFirstPage({ kind: 'local', path: scratch }, { variants, timeoutMs: remoteRenderTimeoutMs });
+    } finally {
+      try {
+        fsMod.unlinkSync(scratch);
+      } catch (_) {}
+    }
+  }
+
+  /**
    * Render a document into the requested variants, write them to disk, warm
    * L1, and persist the page count on the book row.
    */
@@ -368,6 +396,8 @@ function createThumbnailEngine({
     try {
       if (target.kind === 'local') {
         result = await renderFirstPage({ kind: 'local', path: target.path }, { variants });
+      } else if (target.url && /^mega:\/\//i.test(target.url)) {
+        result = await renderMegaFirstPage(target, variants);
       } else {
         remoteHandle = await remoteDocument(target);
         result = await renderFirstPage(

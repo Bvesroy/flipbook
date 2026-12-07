@@ -10,6 +10,61 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+
+/**
+ * The DOM globals pdf.js reads off `globalThis` while it draws.
+ *
+ * A tiling pattern is the one that matters here: `TilingPattern.getPattern()`
+ * builds a `DOMMatrix` to place the tile, and a shading clipped to a bounding
+ * box builds a `Path2D` to clip with. Both throw when the global is missing, and
+ * the page is then reported as unrenderable — no cover, just a placeholder.
+ *
+ * pdf.js does install these itself, but only from inside its own Node canvas
+ * factory, the module it evaluates when no `canvasFactory` is passed. We always
+ * pass ours (see `createCanvasFactory` below), so that module never loads and
+ * the globals never appear. Installing them here, from the same canvas build the
+ * page is drawn into, is the same rule that makes raster XObjects work: one
+ * canvas module on both sides of the call.
+ *
+ * Tiling patterns are not exotic: a watermark, a dotted rule, a boxed answer
+ * table, or a scanned exam paper's repeated header all compile to one. Without
+ * this, whole shelves of documents (exam papers especially) had no thumbnail.
+ */
+const RENDER_GLOBALS = ['DOMMatrix', 'DOMPoint', 'ImageData', 'CanvasRenderingContext2D'];
+
+function installRenderGlobals(canvasModule = null) {
+  let canvas = canvasModule;
+  if (!canvas) {
+    try {
+      canvas = require('canvas');
+    } catch (_) {
+      return { dom: false, path: false, canvas: false };
+    }
+  }
+  for (const name of RENDER_GLOBALS) {
+    if (typeof globalThis[name] === 'undefined' && canvas[name]) {
+      globalThis[name] = canvas[name];
+    }
+  }
+  let pathReady = typeof globalThis.Path2D !== 'undefined';
+  if (!pathReady) {
+    try {
+      const { polyfillPath2D } = require('path2d-polyfill');
+      polyfillPath2D(globalThis);
+      pathReady = typeof globalThis.Path2D !== 'undefined';
+    } catch (_) {
+      pathReady = false;
+    }
+  }
+  return {
+    canvas: true,
+    dom: typeof globalThis.DOMMatrix !== 'undefined',
+    path: pathReady
+  };
+}
+
+installRenderGlobals();
+
 const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
 
 const pdfjsDir = path.dirname(require.resolve('pdfjs-dist/package.json'));
@@ -188,6 +243,7 @@ module.exports = {
   CMAP_DIR,
   STANDARD_FONTS_DIR,
   loadCanvas,
+  installRenderGlobals,
   createCanvasFactory,
   documentParameters,
   classifyError,

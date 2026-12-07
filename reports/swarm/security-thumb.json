@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-12-04T20:58:30Z",
+  "targets": [
+    "/Users/bves/Developer/Projects/flipbook/main/thumb"
+  ],
+  "scanned_files": 11,
+  "clean": true,
+  "blockers": 0,
+  "critical": 0,
+  "warnings": 0,
+  "infos": 0,
+  "findings": []
+}

@@ -279,6 +279,7 @@ async function listCloudFolder(folder, { listDriveFolder, driveFolderInfo, refre
   if (!folder || !folder.provider || !folder.remote_id) {
     return { state: 'error', message: 'This cloud folder has no provider id.', folders: [], files: [] };
   }
+  if (folder.provider === 'mega') return listMegaFolder(folder, { refresh });
   if (folder.provider !== 'gdrive') {
     return {
       state: 'error',
@@ -367,8 +368,68 @@ async function listCloudFolder(folder, { listDriveFolder, driveFolderInfo, refre
   }
 }
 
-/** Resolve any registered folder, local or cloud, into a listing. */
-async function resolveFolder(folder, deps = {}) {
+/**
+ * A MEGA share, listed through its public folder API.
+ *
+ * MEGA returns the whole share in one reply, so a subfolder is a filter over
+ * that reply rather than another request: a folder's `remote_id` is the share
+ * link and the node being listed is the last handle in it. Rows carry a
+ * narrowed `mega://` link, so the importer can act on a row without knowing
+ * anything about MEGA's protocol.
+ */
+async function listMegaFolder(folder, { refresh = false } = {}) {
+  const crypto = require('./mega/crypto');
+  const mega = require('./mega/shared-folder');
+  try {
+    const link = crypto.parseMegaLink(folder.remote_id);
+    const listing = await mega.listNode(folder.remote_id, link.nodeHandle, { refresh });
+
+    const folders = listing.folders.map((entry) => ({
+      type: 'folder',
+      name: entry.name,
+      provider: 'mega',
+      remoteId: entry.id,
+      url: entry.url,
+      path: null
+    }));
+    const files = listing.files.map((entry) => ({
+      type: 'file',
+      name: entry.name,
+      provider: 'mega',
+      remoteId: entry.id,
+      url: entry.url,
+      sizeBytes: entry.sizeBytes,
+      readable: /\.(pdf|epub)$/i.test(entry.name),
+      image: /\.(png|jpe?g|webp|gif|avif)$/i.test(entry.name),
+      ext: entry.ext || ''
+    }));
+
+    return {
+      state: 'ok',
+      message: null,
+      provider: 'mega',
+      remoteId: folder.remote_id,
+      name: listing.name || folder.name,
+      folders,
+      files,
+      empty: folders.length === 0 && files.length === 0
+    };
+  } catch (err) {
+    // MEGA's own words are kept: `-9` (gone) and `-11` (key missing) are the two
+    // states a reader can act on, and until now neither was reachable.
+    return {
+      state: err && err.megaCode === -9 ? 'missing' : 'error',
+      provider: 'mega',
+      remoteId: folder.remote_id,
+      name: folder.name,
+      message: err && err.message ? err.message : 'MEGA could not be read',
+      folders: [],
+      files: []
+    };
+  }
+}
+
+/** Resolve any registered folder, local or cloud, into a listing. */async function resolveFolder(folder, deps = {}) {
   if (!folder) return { state: 'missing', message: 'That folder is not in your library.', folders: [], files: [] };
   const rootNode = {
     id: folder.id || null,
@@ -396,10 +457,21 @@ async function resolveChildFolder(rootFolder, childInfo, deps = {}) {
   const info = childInfo || {};
 
   if (rootFolder.provider) {
+    // A MEGA child is addressed by combining the share link with the child's
+    // node handle: MEGA's listing is per share, not per node, and the key lives
+    // on the share. Without this the child would be listed as a bare handle and
+    // the share (and its key) would be lost on the way down.
+    let childRemoteId = info.remoteId;
+    if (rootFolder.provider === 'mega' && info.remoteId && !/^mega:\/\//i.test(String(info.remoteId))) {
+      const megaCrypto = require('./mega/crypto');
+      const shareLink = megaCrypto.parseMegaLink(rootFolder.remote_id);
+      childRemoteId = `mega://folder/${shareLink.rootHandle}/${info.remoteId}#${megaCrypto.encodeBase64Url(shareLink.key)}`;
+    }
+
     const listing = await listCloudFolder({
       ...rootFolder,
       name: info.name || rootFolder.name,
-      remote_id: info.remoteId
+      remote_id: childRemoteId
     }, deps);
 
     const baseTrail = Array.isArray(info.trail) && info.trail.length > 0
@@ -483,6 +555,7 @@ module.exports = {
   resolveChildFolder,
   listLocalFolder,
   listCloudFolder,
+  listMegaFolder,
   classifyError,
   encodeBookmark,
   decodeBookmark,

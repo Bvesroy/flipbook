@@ -7,27 +7,27 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
 const annas = fs.readFileSync(path.join(root, 'renderer', 'annas.js'), 'utf8');
+const openlibPane = fs.readFileSync(
+  path.join(root, 'renderer', 'discovery-v2', 'components', 'workspaces', 'openlib-pane.js'),
+  'utf8'
+);
+const fdeBundle = fs.readFileSync(path.join(root, 'renderer', 'discovery-v2', 'fde-bundle.js'), 'utf8');
 
-test('OpenlibExtended has a dedicated sidebar section for its native book surfaces', () => {
-  const start = html.indexOf('id="openlibExtendedGroup"');
-  assert.notEqual(start, -1, 'the OpenlibExtended group should be present');
-  const nextGroup = html.indexOf('<div class="navgroup"', start + 1);
-  const section = html.slice(start, nextGroup === -1 ? html.length : nextGroup);
-
-  for (const [surface, label] of [
-    ['annas', 'Search Books'],
-    ['annas-saved', 'Saved Books'],
-    ['annas-downloads', 'Downloads'],
-    ['annas-settings', 'Settings']
-  ]) {
-    const button = new RegExp(
-      `<button class="navitem" data-view="research" data-research="${surface}"[^>]*>[\\s\\S]*?<span class="navitem__label">${label}</span>[\\s\\S]*?<\\/button>`
-    );
-    assert.match(section, button, `${label} should open the ${surface} surface`);
+test('OpenlibExtended is consolidated into Unified Discovery rather than a separate sidebar group', () => {
+  assert.equal(html.indexOf('id="openlibExtendedGroup"'), -1, '#openlibExtendedGroup should no longer be a separate sidebar group');
+  for (const surface of ['annas', 'annas-saved', 'annas-downloads', 'annas-settings']) {
+    assert.equal(html.includes(`data-research="${surface}"`), false, `${surface} should not be a separate sidebar button`);
   }
+
+  for (const label of ['Search Books', 'Saved Books', 'Downloads', 'Settings']) {
+    assert.ok(openlibPane.includes(label), `openlib-pane.js integrates ${label}`);
+    assert.ok(fdeBundle.includes(label), `fde-bundle.js includes ${label}`);
+  }
+  assert.match(openlibPane, /bridges\.annas|\bannas\b/, 'openlib-pane.js uses the annas bridge');
+  assert.match(fdeBundle, /createOpenlibPane/, 'fde-bundle.js includes createOpenlibPane');
 });
 
-test('the sidebar routes use supported Anna’s Archive surfaces and the existing renderer bridge', () => {
+test('the legacy Anna’s Archive module and app.js research routes remain intact', () => {
   assert.match(annas, /const ANNAs_SURFACES = \[[^\]]*'annas'[^\]]*'annas-saved'[^\]]*'annas-downloads'[^\]]*'annas-settings'/);
   assert.match(app, /Store\.openResearch\(surface\)/);
   assert.match(app, /window\.Research\.activate\(surface\)/);

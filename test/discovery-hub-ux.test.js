@@ -133,8 +133,19 @@ test('sidebar active state is announced and the permanent effects stay linked', 
   has(app, /effectiveDiscovery/, 'the sidebar reads the hub subsection when available');
   has(app, /window\.DiscoveryHub\.state/, 'hub state is consulted');
   has(app, /setAttribute\(['"]aria-current['"], ['"]page['"]\)/, 'the active item is announced');
-  const values = Array.from(html.matchAll(/data-discovery="([^"]+)"/g), (m) => m[1]);
-  assert.deepEqual(values, ['search', 'export', 'libgen', 'zlib', 'browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']);
+  const discoveryStart = html.indexOf('id="discoveryGroup"');
+  assert.notEqual(discoveryStart, -1, '#discoveryGroup should be present in renderer/index.html');
+  const nextGroup = html.indexOf('<div class="navgroup"', discoveryStart + 1);
+  const discoverySection = html.slice(discoveryStart, nextGroup === -1 ? html.length : nextGroup);
+  has(discoverySection, /data-view="unified-discovery"/, 'Unified Discovery is present in #discoveryGroup');
+  const values = Array.from(discoverySection.matchAll(/data-discovery="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(values, ['search', 'export', 'libgen', 'zlib']);
+  for (const moved of ['browse', 'engines', 'wiki', 'papers', 'books', 'ai', 'downloads']) {
+    assert.equal(discoverySection.includes(`data-discovery="${moved}"`), false, `moved item ${moved} is no longer a separate sidebar button`);
+  }
+  for (const movedEngine of ['arxiv', 'pubmed', 'semantic-scholar', 'searxng']) {
+    assert.equal(discoverySection.includes(`data-ldr-engine="${movedEngine}"`), false, `moved LDR engine ${movedEngine} is no longer a separate sidebar button`);
+  }
   assert.match(html, /leon-vasari-effects\.css/, 'AGENTS.md invariant: effects stylesheet linked');
   assert.match(html, /leon-vasari-effects\.js/, 'AGENTS.md invariant: effects script linked');
 });

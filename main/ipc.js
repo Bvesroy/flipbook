@@ -2026,6 +2026,31 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
 
     // A pasted https:// Drive folder link becomes a cloud folder entry.
     if (/^https?:\/\//i.test(raw)) {
+      // A MEGA folder link is a folder too, and its own API can list it: the
+      // provider is recorded so the folder view picks the right reader instead
+      // of handing a MEGA handle to Drive.
+      if (/^https?:\/\/(?:[\w-]+\.)*mega\.(?:nz|co\.nz)\//i.test(raw)) {
+        const link = require('./mega/crypto').parseMegaLink(raw);
+        if (link.kind !== 'folder') {
+          throw new Error('That is a file link, not a folder link. Add it from Import → From a Link.');
+        }
+        const { id, created } = store.addFolderLink({
+          name: 'MEGA folder',
+          provider: 'mega',
+          remoteId: `mega://folder/${link.rootHandle}/${link.nodeHandle}#${require('./mega/crypto').encodeBase64Url(link.key)}`,
+          kind: 'cloud'
+        });
+        const listing = await resolveFolder(store.getFolder(id));
+        if (listing.name && listing.name !== 'MEGA folder') store.updateFolder(id, { name: listing.name });
+        return {
+          folder: store.getFolder(id),
+          created,
+          state: listing.state,
+          message: listing.message,
+          itemCount: (listing.folders || []).length + (listing.files || []).length
+        };
+      }
+
       const normalized = normalizeShareUrl(raw);
       if (normalized.kind !== 'folder') {
         throw new Error('That is a file link, not a folder link. Add it from Import → From a Link.');
@@ -2965,11 +2990,73 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
    * reading, so a folder-opened book supports the reader, annotations and the
    * page editor exactly like an imported one.
    */
+  /**
+   * Open a file from a MEGA share.
+   *
+   * MEGA offers no byte-range endpoint worth pushing through the reader, so a
+   * file is brought down once and imported like any other book. From then on it
+   * is a local file, which is also what gets it a real first-page cover instead
+   * of a placeholder.
+   *
+   * Libraries imported from MEGA before this existed already hold rows whose
+   * `path` is the `mega://` link itself. Opening one of those repairs that row
+   * (path, cover, page count, size) rather than adding a second copy of the same
+   * book beside it, so the shelf heals as it is read.
+   */
+  async function openMegaFile(folder, requested) {
+    const megaCrypto = require('./mega/crypto');
+    const mega = require('./mega/shared-folder');
+    const os = require('node:os');
+
+    const shareLink = megaCrypto.parseMegaLink(folder.remote_id);
+    const narrowed = requested.startsWith('mega://') ? megaCrypto.parseMegaLink(requested) : null;
+    const nodeHandle = narrowed ? narrowed.nodeHandle : requested;
+    const sourceUrl = `mega://folder/${shareLink.rootHandle}/${nodeHandle}#${megaCrypto.encodeBase64Url(shareLink.key)}`;
+
+    // Already brought down once: open the copy that is on disk.
+    const known = store.findBookBySourceUrl(sourceUrl);
+    if (known && known.path && fs.existsSync(known.path)) return known;
+
+    const scratch = path.join(os.tmpdir(), `flipbook-mega-${nodeHandle}-${Date.now()}.pdf`);
+    try {
+      await mega.downloadFile(shareLink.url, nodeHandle, scratch, {
+        expectedLength: known && known.size_bytes ? known.size_bytes : null
+      });
+      const imported = await importBookFile(store, scratch, booksDir);
+
+      if (known && imported && imported.id !== known.id) {
+        store.updateBook(known.id, {
+          path: imported.path,
+          coverPath: imported.cover_path || imported.coverPath || null,
+          pageCount: imported.page_count,
+          sizeBytes: imported.size_bytes,
+          source: 'local',
+          origin: 'local',
+          storageStatus: 'cached',
+          modifiedAt: new Date().toISOString()
+        });
+        store.removeBook(imported.id);
+        scheduleAutoOrganize('mega-open');
+        return store.getBook(known.id);
+      }
+      scheduleAutoOrganize('mega-open');
+      return imported;
+    } finally {
+      try {
+        fs.unlinkSync(scratch);
+      } catch (_) {}
+    }
+  }
+
   ipcMain.handle('folders:openFile', async (e, folderId, relativeOrName) => {
     const folder = store.getFolder(folderId);
     if (!folder) throw new Error('That folder is not in your library.');
     const requested = String(relativeOrName || '');
     if (!requested) throw new Error('No file was named.');
+
+    if (folder.provider === 'mega') {
+      return openMegaFile(folder, requested);
+    }
 
     if (folder.provider) {
       const url = `https://drive.google.com/uc?export=download&id=${requested}&confirm=t`;
@@ -3010,8 +3097,7 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
     return imported;
   });
 
-  // ---------- backup & restore ----------
-  let activeBackupController = null;
+  // ---------- backup & restore ----------  let activeBackupController = null;
   let activeRestoreController = null;
 
   const getBookIntelService = () => {
@@ -4395,10 +4481,30 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
   // after the existing hub so a failure here leaves every prior feature intact.
   let unifiedDiscovery = null;
   try {
+    const readSearxngUrl = () => {
+      try {
+        const direct = settingsService && typeof settingsService.get === 'function'
+          ? settingsService.get('ldr.searxng.url')
+          : null;
+        if (typeof direct === 'string' && direct.trim()) return direct.trim();
+        if (typeof ldr !== 'undefined' && ldr && typeof ldr.configGet === 'function') {
+          const cfg = ldr.configGet();
+          if (cfg && typeof cfg === 'object') {
+            const fromLdr = cfg['ldr.searxng.url']
+              || cfg['engines.searxng.instanceUrl']
+              || (cfg.engines && cfg.engines.searxng && cfg.engines.searxng.instanceUrl);
+            if (typeof fromLdr === 'string' && fromLdr.trim()) return fromLdr.trim();
+          }
+        }
+      } catch (_) { /* best-effort */ }
+      return null;
+    };
     unifiedDiscovery = createUnifiedDiscovery({
       db: typeof store.getDb === 'function' ? store.getDb() : store._db,
       researchSources: require('./research/sources'),
       localSearch: searchService || null,
+      annasService: typeof acquisition !== 'undefined' ? acquisition : null,
+      searxngUrl: readSearxngUrl(),
       /* Real transports/resolvers. Without these the engine silently degraded
          to lexical-only results and every import returned not_found. */
       fetch: typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null,
@@ -4424,8 +4530,19 @@ function withThumbUrlsInSnapshot(snapshot, variant) {
         };
       },
       settings: {
-        get: (id) => settingsService.get(id),
-        set: (id, value) => settingsService.set(id, value)
+        get: (id) => {
+          const val = settingsService.get(id);
+          if (val !== undefined && val !== null && val !== '') return val;
+          if (id === 'ldr.searxng.url' || id === 'engines.searxng.instanceUrl') return readSearxngUrl();
+          return val;
+        },
+        set: (id, value) => {
+          const res = settingsService.set(id, value);
+          if (res && res.ok === false && (id === 'ldr.searxng.url' || id === 'engines.searxng.instanceUrl') && typeof ldr !== 'undefined' && ldr && typeof ldr.configSet === 'function') {
+            return ldr.configSet({ engines: { searxng: { instanceUrl: value == null ? '' : String(value) } } });
+          }
+          return res;
+        }
       },
       extract: require('./search/extract'),
       indexer: searchService ? { index: (record) => searchService.indexDoc(record) } : null,

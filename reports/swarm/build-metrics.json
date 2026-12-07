@@ -1,0 +1,33 @@
+{
+  "session_id": "swarm-flipbook-thumbnails",
+  "timestamp": "2026-12-05T03:42:45",
+  "exit_code": 0,
+  "success": true,
+  "total_duration_ms": 103432.28,
+  "uninstrumented_overhead_ms": 0.0,
+  "stages": {
+    "syntax": 103261.81,
+    "main-modules-load": 88.98,
+    "fde-bundle": 81.43
+  },
+  "stage_list": [
+    {
+      "name": "syntax",
+      "status": "PASSED",
+      "duration_ms": 103261.81,
+      "info": "1311 files, 0 failures"
+    },
+    {
+      "name": "main-modules-load",
+      "status": "PASSED",
+      "duration_ms": 88.98,
+      "info": "{\"engine\":\"function\",\"folder\":\"function\",\"mega\":\"function\",\"api\":\"function\",\"crypto\":\"function\"}"
+    },
+    {
+      "name": "fde-bundle",
+      "status": "PASSED",
+      "duration_ms": 81.43,
+      "info": "Bundled 24 modules -> renderer/discovery-v2/fde-bundle.js"
+    }
+  ]
+}

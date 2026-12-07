@@ -46,6 +46,224 @@ define("adapter.js", function (module, exports, require, __filename, __dirname) 
 
   var mounted = null;
   var host = null;
+  var academyStrip = null;
+  var academyDebounceTimer = null;
+  var lastAcademySignature = '';
+
+  function ensureAcademyStyles() {
+    var doc = root.document;
+    if (!doc || !doc.head || doc.getElementById('unified-discovery-academy-styles')) return;
+    var style = doc.createElement('style');
+    style.id = 'unified-discovery-academy-styles';
+    style.textContent = [
+      '.fde-academy-strip { margin: 10px 0 14px; padding: 12px 14px; border-radius: var(--radius-md, 10px); border: 1px solid var(--border-hairline, rgba(128,128,128,0.2)); background: var(--bg-elevated, rgba(255,255,255,0.04)); display: flex; flex-direction: column; gap: 10px; }',
+      '.fde-academy-strip[hidden] { display: none; }',
+      '.fde-academy-strip__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }',
+      '.fde-academy-strip__title { margin: 0; font-size: 13px; font-weight: 600; color: var(--fg-primary, inherit); letter-spacing: -0.01em; }',
+      '.fde-academy-strip__sub { font-size: 11px; color: var(--fg-tertiary, #888); }',
+      '.fde-academy-strip__courses { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }',
+      '.fde-academy-strip__card { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border-radius: var(--radius-sm, 8px); border: 1px solid var(--border-hairline, rgba(128,128,128,0.2)); background: var(--bg-surface, transparent); color: var(--fg-primary, inherit); text-align: left; cursor: pointer; font-family: inherit; transition: border-color 120ms ease, background 120ms ease; }',
+      '.fde-academy-strip__card:hover { background: var(--bg-hover, rgba(128,128,128,0.08)); border-color: var(--border-strong, rgba(128,128,128,0.4)); }',
+      '.fde-academy-strip__code { display: inline-block; align-self: flex-start; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--accent-subtle, rgba(99,102,241,0.14)); color: var(--accent-fg, #6366f1); }',
+      '.fde-academy-strip__name { font-size: 12.5px; font-weight: 600; line-height: 1.3; }',
+      '.fde-academy-strip__meta { font-size: 11px; color: var(--fg-secondary, #888); }',
+      '.fde-academy-strip__prereqs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 4px; border-top: 1px solid var(--border-hairline, rgba(128,128,128,0.16)); }',
+      '.fde-academy-strip__prereq-label { font-size: 11px; font-weight: 600; color: var(--fg-secondary, #888); margin-right: 2px; }',
+      '.fde-academy-strip__prereq { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-hairline, rgba(128,128,128,0.22)); background: var(--bg-input, transparent); color: var(--fg-primary, inherit); font-family: inherit; }',
+      '.fde-academy-strip__prereq--link { cursor: pointer; }',
+      '.fde-academy-strip__prereq--link:hover { border-color: var(--border-strong, rgba(128,128,128,0.45)); background: var(--bg-hover, rgba(128,128,128,0.08)); }'
+    ].join('\n');
+    doc.head.appendChild(style);
+  }
+
+  function openCourseInAcademy(courseId) {
+    if (root.Store && typeof root.Store.navigate === 'function') {
+      root.Store.navigate('academy', { academyCourseId: courseId || null });
+    }
+    if (courseId && root.AcademyView && typeof root.AcademyView.openCourse === 'function') {
+      setTimeout(function () {
+        try {
+          if (root.AcademyView && typeof root.AcademyView.openCourse === 'function') {
+            root.AcademyView.openCourse(courseId);
+          }
+        } catch (_) {}
+      }, 0);
+    }
+  }
+
+  function ensureAcademyStrip(h) {
+    if (!h || !root.document) return null;
+    ensureAcademyStyles();
+    if (academyStrip && academyStrip.isConnected) return academyStrip;
+    academyStrip = root.document.createElement('section');
+    academyStrip.id = 'unified-discovery-academy-strip';
+    academyStrip.className = 'fde-academy-strip';
+    academyStrip.hidden = true;
+    h.appendChild(academyStrip);
+    return academyStrip;
+  }
+
+  function renderAcademyStrip(matches) {
+    var h = ensureHost();
+    var strip = ensureAcademyStrip(h);
+    if (!strip) return;
+    var courses = matches && Array.isArray(matches.courses) ? matches.courses : [];
+    var prerequisites = matches && Array.isArray(matches.prerequisites) ? matches.prerequisites : [];
+    if (courses.length === 0) {
+      strip.hidden = true;
+      strip.replaceChildren();
+      return;
+    }
+
+    var doc = root.document;
+    var frag = doc.createDocumentFragment();
+
+    var head = doc.createElement('div');
+    head.className = 'fde-academy-strip__head';
+    var title = doc.createElement('h4');
+    title.className = 'fde-academy-strip__title';
+    title.textContent = 'Related Academy Courses & Prerequisites';
+    var sub = doc.createElement('span');
+    sub.className = 'fde-academy-strip__sub';
+    sub.textContent = courses.length + (courses.length === 1 ? ' course' : ' courses');
+    head.appendChild(title);
+    head.appendChild(sub);
+    frag.appendChild(head);
+
+    var grid = doc.createElement('div');
+    grid.className = 'fde-academy-strip__courses';
+    courses.slice(0, 6).forEach(function (c) {
+      var card = doc.createElement('button');
+      card.type = 'button';
+      card.className = 'fde-academy-strip__card';
+      card.addEventListener('click', function () { openCourseInAcademy(c.id); });
+
+      var code = doc.createElement('span');
+      code.className = 'fde-academy-strip__code';
+      code.textContent = c.code || (c.category ? String(c.category).toUpperCase() : 'COURSE');
+
+      var name = doc.createElement('div');
+      name.className = 'fde-academy-strip__name';
+      name.textContent = c.title || 'Course';
+
+      var meta = doc.createElement('div');
+      meta.className = 'fde-academy-strip__meta';
+      var parts = [];
+      if (c.institution) parts.push(c.institution);
+      if (c.difficulty) parts.push(c.difficulty);
+      if (c.lectureCount) parts.push(c.lectureCount + ' lectures');
+      meta.textContent = parts.join(' · ');
+
+      card.appendChild(code);
+      card.appendChild(name);
+      card.appendChild(meta);
+      grid.appendChild(card);
+    });
+    frag.appendChild(grid);
+
+    if (prerequisites.length > 0) {
+      var prereqBar = doc.createElement('div');
+      prereqBar.className = 'fde-academy-strip__prereqs';
+      var pLabel = doc.createElement('span');
+      pLabel.className = 'fde-academy-strip__prereq-label';
+      pLabel.textContent = 'Prerequisites:';
+      prereqBar.appendChild(pLabel);
+
+      prerequisites.slice(0, 8).forEach(function (p) {
+        if (p.courseId) {
+          var btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'fde-academy-strip__prereq fde-academy-strip__prereq--link';
+          btn.textContent = p.code ? (p.code + ': ' + p.label) : p.label;
+          btn.title = 'Open prerequisite course in Academy';
+          btn.addEventListener('click', function () { openCourseInAcademy(p.courseId); });
+          prereqBar.appendChild(btn);
+        } else {
+          var pill = doc.createElement('span');
+          pill.className = 'fde-academy-strip__prereq';
+          pill.textContent = p.label;
+          prereqBar.appendChild(pill);
+        }
+      });
+      frag.appendChild(prereqBar);
+    }
+
+    strip.replaceChildren(frag);
+    strip.hidden = false;
+  }
+
+  function refreshAcademyMatches(params) {
+    var query = (params && params.query) ? String(params.query).trim() : '';
+    var keywords = (params && Array.isArray(params.keywords)) ? params.keywords : [];
+    var subject = (params && params.subject) ? String(params.subject).trim() : '';
+    var paper = (params && params.paper) ? params.paper : null;
+    if (!query && keywords.length === 0 && !subject && !paper) {
+      renderAcademyStrip(null);
+      return Promise.resolve(null);
+    }
+    var sig = query + '|' + keywords.slice(0, 6).join(',') + '|' + subject + '|' + (paper && paper.title || '');
+    if (sig === lastAcademySignature) return Promise.resolve(null);
+    lastAcademySignature = sig;
+
+    var ud = root.flipbook && root.flipbook.unifiedDiscovery;
+    if (ud && typeof ud.recommendations === 'function') {
+      return Promise.resolve(ud.recommendations({
+        query: query,
+        keywords: keywords,
+        subject: subject,
+        paper: paper,
+        limit: 6
+      })).then(function (res) {
+        var matches = res && res.ok && res.data && res.data.academyMatches ? res.data.academyMatches : null;
+        if (matches && Array.isArray(matches.courses) && matches.courses.length > 0) {
+          renderAcademyStrip(matches);
+          return matches;
+        }
+        renderAcademyStrip(null);
+        return matches;
+      }).catch(function () {
+        renderAcademyStrip(null);
+        return null;
+      });
+    }
+
+    var ac = root.flipbook && root.flipbook.academy;
+    if (ac && typeof ac.listCourses === 'function' && query) {
+      return Promise.resolve(ac.listCourses({ search: query })).then(function (courses) {
+        var list = Array.isArray(courses) ? courses.slice(0, 6) : [];
+        var matches = { courses: list, prerequisites: [] };
+        renderAcademyStrip(matches);
+        return matches;
+      }).catch(function () {
+        renderAcademyStrip(null);
+        return null;
+      });
+    }
+    return Promise.resolve(null);
+  }
+
+  function scheduleAcademyMatchFromHost(h, docs) {
+    if (academyDebounceTimer) clearTimeout(academyDebounceTimer);
+    academyDebounceTimer = setTimeout(function () {
+      var input = h && h.querySelector ? h.querySelector('input[type="search"], input[type="text"]') : null;
+      var query = input && input.value ? String(input.value).trim() : '';
+      if (!query && mounted && mounted.state && mounted.state.query) {
+        var mq = mounted.state.query;
+        query = String(typeof mq === 'string' ? mq : (mq.text || '')).trim();
+      }
+      var keywords = [];
+      if (Array.isArray(docs)) {
+        for (var i = 0; i < Math.min(4, docs.length); i++) {
+          var d = docs[i];
+          if (d && d.title) keywords.push(d.title);
+          if (d && Array.isArray(d.keywords)) {
+            for (var j = 0; j < Math.min(3, d.keywords.length); j++) keywords.push(d.keywords[j]);
+          }
+        }
+      }
+      void refreshAcademyMatches({ query: query, keywords: keywords });
+    }, 180);
+  }
 
   function settingsBridge() {
     var s = root.flipbook && root.flipbook.settings;
@@ -65,15 +283,33 @@ define("adapter.js", function (module, exports, require, __filename, __dirname) 
   }
 
   function bridges() {
+    var fb = root.flipbook || {};
     return {
-      ipc: root.flipbook && root.flipbook.unifiedDiscovery,
+      ipc: fb.unifiedDiscovery || null,
+      discoveryHub: fb.discoveryHub || null,
+      wikipedia: fb.wikipedia || null,
+      ldr: fb.ldr || null,
+      annas: fb.annas || null,
       store: root.Store || null,
+      reader: root.Reader || null,
+      library: root.Library || null,
       settings: settingsBridge(),
       telemetry: {
         track: function (event, fields) {
-          if (root.flipbook && root.flipbook.unifiedDiscovery && root.flipbook.unifiedDiscovery.telemetry) {
-            return root.flipbook.unifiedDiscovery.telemetry(event, fields);
+          if (fb.unifiedDiscovery && fb.unifiedDiscovery.telemetry) {
+            return fb.unifiedDiscovery.telemetry(event, fields);
           }
+        }
+      },
+      shell: {
+        openExternal: function (url) {
+          if (fb.annas && typeof fb.annas.openExternal === 'function') {
+            return fb.annas.openExternal(url);
+          }
+          if (typeof root.open === 'function') {
+            return root.open(url, '_blank', 'noopener,noreferrer');
+          }
+          return null;
         }
       }
     };
@@ -120,11 +356,18 @@ define("adapter.js", function (module, exports, require, __filename, __dirname) 
         // while showing the child, leaving an empty screen, so visibility is
         // owned here instead and the switcher only reports the chosen mode.
         function showMode(mode) {
+          var activeWs = mounted && mounted.state ? mounted.state.workspace : 'feed';
+          var effective = activeWs && activeWs !== 'feed' ? 'standard' : mode;
+          if (typeof hybridView.setMode === 'function') {
+            hybridView.setMode(effective);
+            if (hybridView && hybridView.el && hybridView.el.style) hybridView.el.style.display = '';
+            return;
+          }
           if (graphView && graphView.el && graphView.el.style) {
-            graphView.el.style.display = mode === 'graph' ? '' : 'none';
+            graphView.el.style.display = effective === 'graph' ? '' : 'none';
           }
           if (hybridView && hybridView.el && hybridView.el.style) {
-            hybridView.el.style.display = mode === 'graph' ? 'none' : '';
+            hybridView.el.style.display = effective === 'graph' ? 'none' : '';
           }
         }
         var switcher = root.FDE.createViewSwitcher({
@@ -134,6 +377,20 @@ define("adapter.js", function (module, exports, require, __filename, __dirname) 
           actions: mounted.actions
         });
         showMode(switcher.getActive());
+        if (typeof mounted.on === 'function') {
+          mounted.on('workspace', function (payload) {
+            var ws = payload && payload.workspace ? payload.workspace : payload;
+            if (ws && ws !== 'feed') showMode('standard');
+            else showMode(switcher.getActive());
+          });
+          mounted.on('workspaceChanged', function (ws) {
+            if (ws && ws !== 'feed') showMode('standard');
+            else showMode(switcher.getActive());
+          });
+          mounted.on('exploreConnections', function () {
+            if (switcher.getActive() === 'standard') switcher.setActive('hybrid');
+          });
+        }
         if (h && h.insertBefore && h.firstChild) h.insertBefore(switcher.el, h.firstChild);
         else if (h && h.appendChild) h.appendChild(switcher.el);
         mounted.__viewSwitcher = switcher;
@@ -141,25 +398,76 @@ define("adapter.js", function (module, exports, require, __filename, __dirname) 
     } catch (_) { /* advanced views are additive; the standard view survives */ }
   }
 
+  function wireHostAcademyListeners(h) {
+    if (!h || h.__academyListenersWired) return;
+    h.__academyListenersWired = true;
+    ensureAcademyStrip(h);
+    h.addEventListener('input', function (e) {
+      var target = e && e.target;
+      if (target && (target.type === 'search' || target.type === 'text')) {
+        scheduleAcademyMatchFromHost(h, mounted && mounted.state && mounted.state.results);
+      }
+    });
+    h.addEventListener('submit', function () {
+      scheduleAcademyMatchFromHost(h, mounted && mounted.state && mounted.state.results);
+    });
+  }
+
   function activate() {
     var h = ensureHost();
     if (!h) return null;
     if (!mounted) mounted = root.FDE.mount(h, bridges());
     attachAdvancedViews(h);
+    wireHostAcademyListeners(h);
     h.hidden = false;
     return mounted;
   }
 
   function deactivate() {
     if (host) host.hidden = true;
+    try {
+      var browse = root.flipbook && root.flipbook.discoveryHub && root.flipbook.discoveryHub.browse;
+      if (browse && typeof browse.hide === 'function') {
+        Promise.resolve(browse.hide()).catch(function () {});
+      }
+    } catch (_) {}
+  }
+
+  function openWorkspace(workspaceId, optionalQuery) {
+    if (root.Store && typeof root.Store.navigate === 'function'
+        && (!root.Store.state || root.Store.state.view !== 'unified-discovery')) {
+      try { root.Store.navigate('unified-discovery'); } catch (_) {}
+    }
+    var instance = activate();
+    if (!instance) return null;
+    var target = workspaceId ? String(workspaceId) : 'feed';
+    if (instance.actions && typeof instance.actions.setWorkspace === 'function') {
+      instance.actions.setWorkspace(target);
+    } else if (typeof instance.setState === 'function') {
+      instance.setState({ workspace: target });
+    }
+    if (optionalQuery !== undefined && optionalQuery !== null) {
+      var text = String(optionalQuery).trim();
+      if (text) {
+        if (instance.actions && typeof instance.actions.setQueryText === 'function') {
+          instance.actions.setQueryText(text);
+        }
+        if (instance.actions && typeof instance.actions.search === 'function') {
+          void instance.actions.search({ text: text });
+        }
+      }
+    }
+    return instance;
   }
 
   root.UnifiedDiscovery = {
     activate: activate,
     deactivate: deactivate,
+    openWorkspace: openWorkspace,
     isMounted: function () { return Boolean(mounted); },
     instance: function () { return mounted; },
-    bridge: bridges
+    bridge: bridges,
+    matchAcademy: refreshAcademyMatches
   };
 
   // Progressive engine events -> mounted UI. Only subscribes; never replaces.
@@ -168,6 +476,13 @@ define("adapter.js", function (module, exports, require, __filename, __dirname) 
     if (ipc && typeof ipc.subscribe === 'function') {
       ipc.subscribe(function (event) {
         if (mounted && typeof mounted.ingest === 'function') mounted.ingest(event);
+        var payload = event && event.data ? event.data : event;
+        if (payload && (payload.type === 'results' || payload.type === 'ranked' || payload.type === 'done')) {
+          var docs = Array.isArray(payload.documents)
+            ? payload.documents
+            : (mounted && mounted.state && mounted.state.results) || [];
+          scheduleAcademyMatchFromHost(host, docs);
+        }
       });
     }
   } catch (_) { /* bridge subscription is best-effort */ }
@@ -192,12 +507,13 @@ define("components/graph-panel.js", function (module, exports, require, __filena
   const SR_ONLY = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0';
   let serial = 0;
 
+  const CHIP_SECTIONS = new Set(['topics', 'authors']);
   const SECTIONS = [
     ['topics', 'Related topics'],
-    ['books', 'Related books'],
-    ['papers', 'Related papers'],
     ['authors', 'Authors'],
     ['references', 'References'],
+    ['books', 'Related books'],
+    ['papers', 'Related papers'],
     ['externalSources', 'External sources'],
     ['collections', 'Collections']
   ];
@@ -214,30 +530,88 @@ define("components/graph-panel.js", function (module, exports, require, __filena
     if (!item) return '';
     return item.name || item.label || item.title || item.id || '';
   }
+  function dedupeItems(list) {
+    const seen = new Set();
+    const out = [];
+    for (const item of list || []) {
+      const label = textOf(item);
+      if (!label || seen.has(label.toLowerCase())) continue;
+      seen.add(label.toLowerCase());
+      out.push(item);
+    }
+    return out;
+  }
+  function canDownloadDoc(doc) {
+    return Boolean(doc && doc.downloadUrl && (doc.openAccess === true || doc.availability === 'open_access'));
+  }
+
+  function extractIdentifiers(input, props) {
+    const ids = Object.assign({}, props.identifiers || {}, input.identifiers || {});
+    const list = [];
+    const doi = input.doi || props.doi || ids.doi;
+    const arxiv = ids.arxiv || input.arxivId || props.arxivId;
+    const pmid = ids.pmid || props.pmid;
+    const md5 = ids.md5 || props.md5;
+    const isbn = input.isbn || props.isbn || ids.isbn;
+    if (doi) list.push({ label: 'DOI', value: String(doi) });
+    if (arxiv) list.push({ label: 'arXiv', value: String(arxiv) });
+    if (pmid) list.push({ label: 'PMID', value: String(pmid) });
+    if (md5) list.push({ label: 'MD5', value: String(md5) });
+    if (isbn) list.push({ label: 'ISBN', value: String(isbn) });
+    return list;
+  }
+
   function normalize(input) {
     if (!input || typeof input !== 'object') return null;
     const props = input.props || {};
-    const isDoc = typeof input.sourceName === 'string' || Array.isArray(input.authors);
+    const isDoc = typeof input.sourceName === 'string' || Array.isArray(input.authors) || typeof input.abstract === 'string';
     const related = Object.assign({}, props.related || {}, input.related || {});
     if (isDoc) {
       (input.entities || []).forEach((entity) => {
         const key = entity && entity.type === 'author' ? 'authors' : 'topics';
         related[key] = (related[key] || []).concat([entity]);
       });
-      related.topics = (related.topics || []).concat(input.keywords || input.subjects || []);
-      related.authors = (related.authors || []).concat(input.authors || []);
-      related.references = (related.references || []).concat(input.references || []);
-      if (input.sourceUrl || input.url) related.externalSources = (related.externalSources || []).concat([input.sourceUrl || input.url]);
+      related.topics = dedupeItems((related.topics || []).concat(input.keywords || [], input.subjects || []));
+      related.authors = dedupeItems((related.authors || []).concat(input.authors || []));
+      related.references = dedupeItems((related.references || []).concat(input.references || []));
+      const extUrl = input.sourceUrl || input.url;
+      if (extUrl) related.externalSources = dedupeItems((related.externalSources || []).concat([extUrl]));
     }
+    const url = input.url || input.sourceUrl || props.url || props.sourceUrl || null;
+    const previewUrl = input.previewUrl || props.previewUrl || null;
+    const downloadUrl = input.downloadUrl || props.downloadUrl || null;
     return {
-      id: input.id || null,
+      id: input.id || props.id || null,
       kind: input.kind || (isDoc ? 'document' : 'topic'),
       label: input.label || input.title || 'Untitled node',
-      source: input.sourceName || input.source || null,
-      description: input.description || input.abstract || input.evidence || null,
+      subtitle: input.subtitle || props.subtitle || null,
+      source: input.sourceName || input.source || props.sourceName || props.source || null,
+      year: input.year != null ? input.year : (props.year != null ? props.year : null),
+      citationCount: Number.isFinite(input.citationCount) ? input.citationCount : (Number.isFinite(props.citationCount) ? props.citationCount : null),
+      fileFormats: Array.isArray(input.fileFormats) ? input.fileFormats.filter(Boolean) : (Array.isArray(props.fileFormats) ? props.fileFormats.filter(Boolean) : []),
+      openAccess: input.openAccess === true || input.availability === 'open_access',
+      availability: input.availability || props.availability || null,
+      identifiers: extractIdentifiers(input, props),
+      url,
+      previewUrl,
+      downloadUrl,
+      description: input.abstract || input.description || input.evidence || props.description || null,
       related,
-      concepts: related.concepts || input.concepts || []
+      concepts: related.concepts || input.concepts || [],
+      raw: input
     };
+  }
+
+  function closestAttr(target, rootEl, attr) {
+    let node = target;
+    while (node && node !== rootEl) {
+      if (node.getAttribute) {
+        const val = node.getAttribute(attr);
+        if (val !== null) return { el: node, value: val };
+      }
+      node = node.parentNode;
+    }
+    return null;
   }
 
   function createGraphPanel(opts) {
@@ -261,6 +635,19 @@ define("components/graph-panel.js", function (module, exports, require, __filena
       if (actions && typeof actions.emit === 'function') actions.emit(name, payload);
     }
     function heading(text) { return make('h3', 'fde-panel__section-title', text); }
+
+    function renderChip(parent, item, key) {
+      const label = textOf(item);
+      if (!label) return;
+      const chip = make('button', 'fde-panel__chip', label);
+      chip.setAttribute('type', 'button');
+      chip.setAttribute('data-fde-target', label);
+      chip.setAttribute('data-fde-target-key', key);
+      if (item && item.affiliation) chip.setAttribute('title', String(item.affiliation));
+      else if (item && item.source) chip.setAttribute('title', String(item.source));
+      parent.appendChild(chip);
+    }
+
     function renderRow(parent, item, key) {
       const label = textOf(item);
       if (!label) return;
@@ -271,32 +658,100 @@ define("components/graph-panel.js", function (module, exports, require, __filena
       if (item && item.source) row.setAttribute('title', String(item.source));
       parent.appendChild(row);
     }
+
     function render() {
       clear(body);
       if (!node) {
-        body.appendChild(make('p', 'fde-panel__empty', 'Select a result or graph node to inspect its context.'));
+        const empty = make('div', 'fde-panel__empty-wrap');
+        empty.appendChild(make('p', 'fde-panel__empty', 'Select a result or graph node to inspect its metadata, abstract, identifiers, and connections.'));
+        body.appendChild(empty);
         return;
       }
       live.textContent = 'Inspecting ' + node.label + '.';
+
       const head = make('div', 'fde-panel__head');
-      head.appendChild(make('span', 'fde-panel__kind', node.kind));
+      const eyebrow = make('div', 'fde-panel__eyebrow');
+      if (node.source) eyebrow.appendChild(make('span', 'fde-panel__source-badge', node.source));
+      eyebrow.appendChild(make('span', 'fde-panel__kind', node.kind));
+      if (node.year != null) eyebrow.appendChild(make('span', 'fde-panel__year', String(node.year)));
+      if (node.openAccess) eyebrow.appendChild(make('span', 'fde-panel__oa', 'Open access'));
+      head.appendChild(eyebrow);
+
       head.appendChild(make('h2', 'fde-panel__title', node.label));
-      if (node.source) head.appendChild(make('p', 'fde-panel__source', 'Source: ' + node.source));
+      if (node.subtitle) head.appendChild(make('p', 'fde-panel__subtitle', node.subtitle));
+
+      if (node.identifiers.length || node.citationCount != null || node.fileFormats.length) {
+        const idList = make('div', 'fde-panel__identifiers');
+        node.identifiers.forEach((entry) => {
+          const pill = make('span', 'fde-panel__id-pill', entry.label + ': ' + entry.value);
+          pill.setAttribute('title', entry.label + ' ' + entry.value);
+          idList.appendChild(pill);
+        });
+        if (node.citationCount != null) {
+          idList.appendChild(make('span', 'fde-panel__id-pill', String(node.citationCount) + ' citations'));
+        }
+        if (node.fileFormats.length) {
+          idList.appendChild(make('span', 'fde-panel__id-pill', node.fileFormats.map((f) => String(f).toUpperCase()).join(' · ')));
+        }
+        head.appendChild(idList);
+      }
       body.appendChild(head);
-      if (node.description) body.appendChild(make('p', 'fde-panel__description', node.description));
+
+      if (node.description) {
+        const absSection = make('section', 'fde-panel__section fde-panel__section--abstract');
+        absSection.appendChild(heading('Abstract'));
+        absSection.appendChild(make('p', 'fde-panel__description', node.description));
+        body.appendChild(absSection);
+      }
+
+      const actionsBar = make('div', 'fde-panel__actions');
+      actionsBar.setAttribute('role', 'group');
+      actionsBar.setAttribute('aria-label', 'Node actions');
+      const targetUrl = node.url || node.previewUrl || ((node.related.externalSources || [])[0] && textOf(node.related.externalSources[0])) || null;
+      const dlAvailable = canDownloadDoc(node.raw);
+
+      const actionSpecs = [
+        { id: 'openInBrowser', label: 'Open in Web Browser', disabled: !targetUrl, reason: 'No URL reported.', primary: true },
+        dlAvailable
+          ? { id: 'download', label: 'Download', disabled: false }
+          : { id: 'import', label: 'Import', disabled: node.source === 'My Library' || (node.raw && node.raw.source === 'library'), reason: 'Already in library.' },
+        { id: 'askAssistant', label: 'Ask Assistant', disabled: false },
+        { id: 'exploreConnections', label: 'Explore Graph', disabled: false },
+        { id: 'findSimilar', label: 'Find Similar', disabled: false }
+      ];
+
+      actionSpecs.forEach((spec) => {
+        const button = make('button', 'fde-panel__action' + (spec.primary ? ' fde-panel__action--primary' : ''), spec.label);
+        button.setAttribute('type', 'button');
+        button.setAttribute('data-fde-panel-action', spec.id);
+        if (spec.disabled) {
+          button.setAttribute('disabled', 'disabled');
+          button.setAttribute('title', spec.reason || 'Unavailable');
+          button.setAttribute('aria-label', spec.label + '. Unavailable: ' + (spec.reason || ''));
+        }
+        actionsBar.appendChild(button);
+      });
+      body.appendChild(actionsBar);
 
       SECTIONS.forEach(([key, label]) => {
         const items = node.related[key] || [];
         if (!Array.isArray(items) || !items.length) return;
         const section = make('section', 'fde-panel__section');
         section.appendChild(heading(label));
-        items.slice(0, 12).forEach((item) => renderRow(section, item, key));
-        if (items.length > 12) section.appendChild(make('p', 'fde-panel__more-count', '+' + (items.length - 12) + ' more'));
+        if (CHIP_SECTIONS.has(key)) {
+          const chipsWrap = make('div', 'fde-panel__chips');
+          items.slice(0, 14).forEach((item) => renderChip(chipsWrap, item, key));
+          section.appendChild(chipsWrap);
+          if (items.length > 14) section.appendChild(make('p', 'fde-panel__more-count', '+' + (items.length - 14) + ' more'));
+        } else {
+          items.slice(0, 10).forEach((item) => renderRow(section, item, key));
+          if (items.length > 10) section.appendChild(make('p', 'fde-panel__more-count', '+' + (items.length - 10) + ' more'));
+        }
         body.appendChild(section);
       });
 
       const concepts = Array.isArray(node.concepts) ? node.concepts.map(textOf).filter(Boolean) : [];
-      if (concepts.length || (node.related && Array.isArray(node.related.concepts))) {
+      if (concepts.length || (node.related && Array.isArray(node.related.concepts) && node.related.concepts.length)) {
         const conceptSection = make('section', 'fde-panel__section');
         const conceptsId = 'fde-panel-concepts-' + (++serial);
         const toggle = make('button', 'fde-panel__expand', expanded ? 'Hide related concepts' : 'Expand related concepts');
@@ -319,43 +774,67 @@ define("components/graph-panel.js", function (module, exports, require, __filena
         }
         body.appendChild(conceptSection);
       }
-
-      const actionsBar = make('div', 'fde-panel__actions');
-      actionsBar.setAttribute('role', 'group');
-      actionsBar.setAttribute('aria-label', 'Node actions');
-      [['exploreConnections', 'Explore connections'], ['findSimilar', 'Find similar'], ['readOnline', 'Open source'], ['expandConcept', 'Expand related concepts']]
-        .forEach(([id, label]) => {
-          const button = make('button', 'fde-panel__action', label);
-          button.setAttribute('type', 'button');
-          button.setAttribute('data-fde-panel-action', id);
-          if (id === 'readOnline' && !(node.related.externalSources || []).length && !node.source) {
-            button.setAttribute('disabled', 'disabled');
-            button.setAttribute('title', 'No source link reported.');
-            button.setAttribute('aria-label', 'Open source. Unavailable: no source link reported.');
-          }
-          actionsBar.appendChild(button);
-        });
-      body.appendChild(actionsBar);
     }
 
     function onClick(event) {
       const target = event && event.target;
-      if (!target || !target.getAttribute) return;
-      if (target.disabled === true || target.getAttribute('disabled') !== null) return;
-      const panelAction = target.getAttribute('data-fde-panel-action');
-      if (panelAction) {
+      if (!target) return;
+
+      const actionHit = closestAttr(target, el, 'data-fde-panel-action');
+      if (actionHit) {
+        const hitEl = actionHit.el;
+        if (hitEl.disabled === true || (hitEl.getAttribute && hitEl.getAttribute('disabled') !== null)) return;
+        const panelAction = actionHit.value;
+        const payload = (node && node.raw) || node;
         if (panelAction === 'expandConcept') {
           expanded = !expanded;
-          emit('expandConcept', node);
+          if (typeof actions.emit === 'function') emit('expandConcept', node);
+          else if (typeof actions.expandConcept === 'function') actions.expandConcept(node);
           render();
-        } else {
-          emit(panelAction, node);
+          return;
         }
+        if (panelAction === 'openInBrowser') {
+          const targetUrl = (node && (node.url || node.previewUrl || ((node.related.externalSources || [])[0] && textOf(node.related.externalSources[0])))) || null;
+          if (typeof actions.openInBrowser === 'function' && targetUrl) actions.openInBrowser(targetUrl);
+          else if (typeof actions.readOnline === 'function') actions.readOnline(payload);
+          emit('openInBrowser', payload);
+          return;
+        }
+        if (panelAction === 'download') {
+          if (typeof actions.enqueueDownload === 'function') actions.enqueueDownload(payload);
+          else if (typeof actions.download === 'function') actions.download(payload);
+          emit('download', payload);
+          return;
+        }
+        if (panelAction === 'import') {
+          if (typeof actions.importDocument === 'function') actions.importDocument(payload);
+          emit('import', payload);
+          return;
+        }
+        if (panelAction === 'askAssistant') {
+          if (typeof actions.askAssistant === 'function') actions.askAssistant(payload);
+          emit('askAssistant', payload);
+          return;
+        }
+        if (panelAction === 'exploreConnections' || panelAction === 'findSimilar') {
+          if (typeof actions.emit === 'function') emit(panelAction, payload);
+          else if (typeof actions[panelAction] === 'function') actions[panelAction](payload);
+          return;
+        }
+        emit(panelAction, payload);
         return;
       }
-      const label = target.getAttribute('data-fde-target');
-      if (label) emit('selectNode', { label, key: target.getAttribute('data-fde-target-key'), from: node });
+
+      const targetHit = closestAttr(target, el, 'data-fde-target');
+      if (targetHit) {
+        emit('selectNode', {
+          label: targetHit.value,
+          key: targetHit.el.getAttribute ? targetHit.el.getAttribute('data-fde-target-key') : null,
+          from: node
+        });
+      }
     }
+
     el.addEventListener('click', onClick);
     render();
 
@@ -380,8 +859,8 @@ define("components/result-card.js", function (module, exports, require, __filena
 
    Pure presentation of one UnifiedDocument (contract section 1). All text goes
    through textContent; nothing is interpolated into HTML. Availability is
-   reported from the document, never inferred or fabricated: a download button
-   is enabled only when a legal download URL exists.
+   reported from the document, never inferred or fabricated.
+   Supports opts.variant: 'card' (default editorial card) | 'compact' (dense row).
    ========================================================================== */
 (function (root, factory) {
   const api = factory();
@@ -396,24 +875,12 @@ define("components/result-card.js", function (module, exports, require, __filena
 
   let serial = 0;
 
-  const ACTIONS = [
-    { id: 'preview', label: 'Preview' },
-    { id: 'readOnline', label: 'Read online' },
-    { id: 'import', label: 'Import' },
-    { id: 'download', label: 'Download' },
-    { id: 'bookmark', label: 'Bookmark' },
-    { id: 'addToCollection', label: 'Add to collection' },
-    { id: 'addToReadingList', label: 'Add to reading list' },
-    { id: 'exploreConnections', label: 'Explore connections' },
-    { id: 'findSimilar', label: 'Find similar' }
-  ];
-
   const AVAILABILITY = {
     open_access: 'Open access',
-    preview: 'Preview available',
-    licensed: 'Licensed access',
-    restricted: 'Restricted access',
-    unknown: 'Availability unknown'
+    preview: 'Preview',
+    licensed: 'Licensed',
+    restricted: 'Restricted',
+    unknown: 'External'
   };
 
   function make(tag, className, text) {
@@ -436,18 +903,40 @@ define("components/result-card.js", function (module, exports, require, __filena
     return null;
   }
 
-  function names(authors) {
-    if (!Array.isArray(authors) || !authors.length) return 'Authors not listed';
-    return authors.map((a) => (a && a.name) || (typeof a === 'string' ? a : '')).filter(Boolean).join(', ') || 'Authors not listed';
+  function sourceCategoryOf(doc) {
+    const src = String((doc && doc.source) || '').toLowerCase();
+    const cat = String((doc && doc.sourceCategory) || '').toLowerCase();
+    if (src === 'library' || src === 'local' || src === 'flipbook' || cat === 'library' || cat === 'local') return 'library';
+    if (src === 'wikipedia' || src === 'wikisource' || src === 'wikinews' || cat === 'encyclopedia' || cat === 'reference' || cat === 'wiki') return 'wiki';
+    if (src.includes('annas') || src.includes('openlib') || src === 'gutenberg' || src === 'openlibrary' || src === 'libgen' || src === 'zlib' || cat === 'books') return 'books';
+    if (src === 'arxiv' || src === 'arxiv-papers' || src === 'pubmed' || src === 'semanticscholar' || src === 'semantic-scholar' || src === 'openalex' || src === 'crossref' || src === 'europepmc' || src === 'doaj' || cat === 'scientific' || cat === 'academic') return 'academic';
+    return 'web';
+  }
+
+  function formatAuthors(authors, maxCount) {
+    if (!Array.isArray(authors) || !authors.length) return { text: '', full: '' };
+    const list = authors.map((a) => (a && a.name) || (typeof a === 'string' ? a : '')).filter(Boolean);
+    if (!list.length) return { text: '', full: '' };
+    const full = list.join(', ');
+    if (maxCount && list.length > maxCount) {
+      return { text: list.slice(0, maxCount).join(', ') + ' +' + (list.length - maxCount) + ' more', full };
+    }
+    return { text: full, full };
   }
 
   function formatsOf(doc) {
-    return Array.isArray(doc.fileFormats) ? doc.fileFormats.filter(Boolean) : [];
+    return Array.isArray(doc && doc.fileFormats) ? doc.fileFormats.filter(Boolean).map((f) => String(f).toUpperCase()) : [];
+  }
+
+  function availabilityKeyOf(doc) {
+    if (!doc) return 'unknown';
+    if (doc.openAccess === true || doc.availability === 'open_access') return 'open_access';
+    if (doc.availability && AVAILABILITY[doc.availability]) return doc.availability;
+    return 'unknown';
   }
 
   function availabilityOf(doc) {
-    const key = doc.availability || 'unknown';
-    return AVAILABILITY[key] || (doc.openAccess ? AVAILABILITY.open_access : AVAILABILITY.unknown);
+    return AVAILABILITY[availabilityKeyOf(doc)] || AVAILABILITY.unknown;
   }
 
   function canDownload(doc) {
@@ -458,39 +947,69 @@ define("components/result-card.js", function (module, exports, require, __filena
     return Boolean(doc && (doc.previewUrl || (doc.availability === 'preview' && doc.url)));
   }
 
-  function buildCover(doc, title) {
-    const wrap = make('div', 'fde-card__cover');
-    const url = doc.thumbnailUrl;
+  function identifierOf(doc) {
+    if (!doc) return null;
+    const ids = doc.identifiers || {};
+    if (doc.doi || ids.doi) return 'DOI: ' + (doc.doi || ids.doi);
+    if (ids.arxiv || doc.arxivId) return 'arXiv: ' + (ids.arxiv || doc.arxivId);
+    if (ids.pmid) return 'PMID: ' + ids.pmid;
+    if (ids.md5) return 'MD5: ' + String(ids.md5).slice(0, 10);
+    if (doc.isbn || ids.isbn) return 'ISBN: ' + (doc.isbn || ids.isbn);
+    return null;
+  }
+
+  function urlOf(doc) {
+    return (doc && (doc.url || doc.sourceUrl || doc.previewUrl)) || null;
+  }
+
+  function buildCover(doc, title, category) {
+    const wrap = make('div', 'fde-card__cover fde-card__cover--' + category);
+    const url = doc && doc.thumbnailUrl;
+    const monogram = (title || '?').trim().charAt(0).toUpperCase() || '?';
     if (url && typeof url === 'string' && /^(https?:|data:image\/)/i.test(url)) {
       const img = make('img', 'fde-card__cover-img');
       img.setAttribute('src', url);
       img.setAttribute('alt', 'Cover for ' + title);
       img.setAttribute('loading', 'lazy');
       img.setAttribute('referrerpolicy', 'no-referrer');
-      const fallback = make('span', 'fde-card__cover-letter', (title || '?').trim().charAt(0).toUpperCase() || '?');
+      const fallback = make('span', 'fde-card__cover-letter', monogram);
       img.addEventListener('error', () => {
         if (img.parentNode === wrap) wrap.removeChild(img);
         if (!wrap.firstChild) wrap.appendChild(fallback);
       });
       wrap.appendChild(img);
     } else {
-      wrap.appendChild(make('span', 'fde-card__cover-letter', (title || '?').trim().charAt(0).toUpperCase() || '?'));
+      wrap.appendChild(make('span', 'fde-card__cover-letter', monogram));
+      const plateTag = make('span', 'fde-card__cover-kind', (doc && (doc.kind || doc.source)) || 'doc');
+      wrap.appendChild(plateTag);
     }
     return wrap;
+  }
+
+  function makeActionBtn(actionId, label, variantClass) {
+    const button = make('button', 'fde-card__action' + (variantClass ? ' ' + variantClass : ''), label);
+    button.setAttribute('type', 'button');
+    button.setAttribute('data-fde-action', actionId);
+    return button;
   }
 
   /**
    * @param {object} opts
    * @param {object} opts.doc             UnifiedDocument
-   * @param {object} [opts.actions]       event sink; emits action id -> document
+   * @param {string} [opts.variant]       'card' | 'compact'
+   * @param {object} [opts.actions]       event sink / actions object
    */
   function createResultCard(opts) {
     const options = opts || {};
     let current = options.doc || options.document || {};
+    let variant = options.variant === 'compact' ? 'compact' : 'card';
     const actions = options.actions || {};
     const uid = 'fde-card-title-' + (++serial);
     const abstractId = 'fde-card-abstract-' + serial;
-    const el = make('article', 'fde-card');
+    let saved = false;
+    let abstractExpanded = false;
+
+    const el = make('article', variant === 'compact' ? 'fde-card fde-card--compact' : 'fde-card');
     el.setAttribute('aria-labelledby', uid);
     const content = make('div', 'fde-card__content');
     el.appendChild(content);
@@ -499,22 +1018,78 @@ define("components/result-card.js", function (module, exports, require, __filena
       if (actions && typeof actions.emit === 'function') actions.emit(name, payload);
     }
 
-    function render() {
-      const doc = current || {};
-      const title = doc.title || 'Untitled result';
-      clear(content);
-      el.setAttribute('data-fde-id', String(doc.id || doc.fingerprint || ''));
+    function renderCompact(doc, category, title) {
+      el.className = 'fde-card fde-card--compact';
+      const row = make('div', 'fde-card__compact-row');
 
+      const sourceBadge = make('span', 'fde-card__source fde-card__source--' + category, doc.sourceName || doc.source || 'Source');
+      row.appendChild(sourceBadge);
+
+      const main = make('div', 'fde-card__compact-main');
+      const heading = make('h3', 'fde-card__title fde-card__title--compact');
+      const titleButton = make('button', 'fde-card__title-btn', title);
+      titleButton.setAttribute('id', uid);
+      titleButton.setAttribute('type', 'button');
+      titleButton.setAttribute('data-fde-action', 'selectResult');
+      heading.appendChild(titleButton);
+      main.appendChild(heading);
+
+      const authors = formatAuthors(doc.authors, 3);
+      if (authors.text) {
+        const authEl = make('span', 'fde-card__authors fde-card__authors--inline', authors.text);
+        authEl.setAttribute('title', authors.full);
+        main.appendChild(authEl);
+      }
+      row.appendChild(main);
+
+      const stats = make('div', 'fde-card__compact-stats');
+      if (doc.year != null) stats.appendChild(make('span', 'fde-card__year', String(doc.year)));
+      if (Number.isFinite(doc.citationCount)) {
+        stats.appendChild(make('span', 'fde-card__citations', String(doc.citationCount) + ' cit.'));
+      }
+      const availKey = availabilityKeyOf(doc);
+      if (availKey !== 'unknown') {
+        const badge = make('span', 'fde-card__badge fde-card__badge--' + availKey, availabilityOf(doc));
+        stats.appendChild(badge);
+      }
+      row.appendChild(stats);
+
+      const bar = make('div', 'fde-card__actions fde-card__actions--compact');
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Result actions');
+      const openUrl = urlOf(doc);
+      if (openUrl) bar.appendChild(makeActionBtn('openInBrowser', 'Browser', 'fde-card__action--primary'));
+      else if (canPreview(doc)) bar.appendChild(makeActionBtn('preview', 'Preview', 'fde-card__action--primary'));
+      if (canDownload(doc)) bar.appendChild(makeActionBtn('download', 'Download', ''));
+      else if (doc.source !== 'library') bar.appendChild(makeActionBtn('import', 'Import', ''));
+      const saveBtn = makeActionBtn('bookmark', saved ? 'Saved' : 'Save', saved ? 'is-saved' : '');
+      saveBtn.setAttribute('aria-pressed', String(saved));
+      bar.appendChild(saveBtn);
+      bar.appendChild(makeActionBtn('askAssistant', 'Ask AI', ''));
+      bar.appendChild(makeActionBtn('exploreConnections', 'Graph', ''));
+      row.appendChild(bar);
+
+      content.appendChild(row);
+    }
+
+    function renderCard(doc, category, title) {
+      el.className = 'fde-card';
       const body = make('div', 'fde-card__body');
-      content.appendChild(buildCover(doc, title));
+      content.appendChild(buildCover(doc, title, category));
       content.appendChild(body);
 
       const eyebrow = make('div', 'fde-card__eyebrow');
-      eyebrow.appendChild(make('span', 'fde-card__source', doc.sourceName || doc.source || 'Unknown source'));
-      eyebrow.appendChild(make('span', 'fde-card__sep', '·'));
+      const sourceBadge = make('span', 'fde-card__source fde-card__source--' + category, doc.sourceName || doc.source || 'Unknown source');
+      eyebrow.appendChild(sourceBadge);
       eyebrow.appendChild(make('span', 'fde-card__kind', doc.kind || 'document'));
-      eyebrow.appendChild(make('span', 'fde-card__sep', '·'));
-      eyebrow.appendChild(make('span', 'fde-card__year', doc.year == null ? 'Year unknown' : String(doc.year)));
+      if (doc.year != null) eyebrow.appendChild(make('span', 'fde-card__year', String(doc.year)));
+      const availKey = availabilityKeyOf(doc);
+      if (availKey !== 'unknown') {
+        const badge = make('span', 'fde-card__badge fde-card__badge--' + availKey, availabilityOf(doc));
+        badge.setAttribute('role', 'status');
+        badge.setAttribute('aria-label', 'Availability: ' + availabilityOf(doc));
+        eyebrow.appendChild(badge);
+      }
       body.appendChild(eyebrow);
 
       const heading = make('h3', 'fde-card__title');
@@ -526,65 +1101,163 @@ define("components/result-card.js", function (module, exports, require, __filena
       body.appendChild(heading);
 
       if (doc.subtitle) body.appendChild(make('p', 'fde-card__subtitle', doc.subtitle));
-      body.appendChild(make('p', 'fde-card__authors', names(doc.authors)));
 
-      const abstractText = doc.abstract || doc.description || 'No abstract available.';
-      const abstract = make('p', 'fde-card__abstract', abstractText);
-      abstract.setAttribute('id', abstractId);
-      body.appendChild(abstract);
-      if (abstractText.length > 320) {
-        const more = make('button', 'fde-card__more', 'Show full abstract');
-        more.setAttribute('type', 'button');
-        more.setAttribute('data-fde-action', 'toggleAbstract');
-        more.setAttribute('aria-expanded', 'false');
-        more.setAttribute('aria-controls', abstractId);
-        body.appendChild(more);
+      const authors = formatAuthors(doc.authors, 4);
+      if (authors.text) {
+        const authorsEl = make('p', 'fde-card__authors', authors.text);
+        if (authors.full !== authors.text) authorsEl.setAttribute('title', authors.full);
+        body.appendChild(authorsEl);
       }
 
-      const keywords = Array.isArray(doc.keywords) ? doc.keywords.filter(Boolean) : [];
+      const abstractText = doc.abstract || doc.description || '';
+      if (abstractText) {
+        const abstract = make('p', abstractExpanded ? 'fde-card__abstract is-expanded' : 'fde-card__abstract', abstractText);
+        abstract.setAttribute('id', abstractId);
+        body.appendChild(abstract);
+        if (abstractText.length > 180) {
+          const more = make('button', 'fde-card__more', abstractExpanded ? 'Show less' : 'Expand abstract');
+          more.setAttribute('type', 'button');
+          more.setAttribute('data-fde-action', 'toggleAbstract');
+          more.setAttribute('aria-expanded', String(abstractExpanded));
+          more.setAttribute('aria-controls', abstractId);
+          body.appendChild(more);
+        }
+      }
+
+      const rawKeywords = Array.isArray(doc.keywords) && doc.keywords.length ? doc.keywords : (Array.isArray(doc.subjects) ? doc.subjects : []);
+      const keywords = rawKeywords.filter(Boolean);
       if (keywords.length) {
         const list = make('ul', 'fde-card__keywords');
-        list.setAttribute('aria-label', 'Keywords');
-        keywords.slice(0, 8).forEach((word) => list.appendChild(make('li', 'fde-card__chip', word)));
-        if (keywords.length > 8) list.appendChild(make('li', 'fde-card__chip', '+' + (keywords.length - 8)));
+        list.setAttribute('aria-label', 'Topics');
+        keywords.slice(0, 5).forEach((word) => list.appendChild(make('li', 'fde-card__chip', word)));
+        if (keywords.length > 5) list.appendChild(make('li', 'fde-card__chip fde-card__chip--more', '+' + (keywords.length - 5)));
         body.appendChild(list);
       }
 
-      const meta = make('div', 'fde-card__meta');
+      const metaItems = [];
+      if (Number.isFinite(doc.citationCount)) metaItems.push(String(doc.citationCount) + ' citations');
       const fmts = formatsOf(doc);
-      meta.appendChild(make('span', 'fde-card__meta-item', fmts.length ? 'Formats: ' + fmts.join(', ') : 'Format not listed'));
-      const citations = Number.isFinite(doc.citationCount) ? String(doc.citationCount) + ' citations' : 'Citations not reported';
-      meta.appendChild(make('span', 'fde-card__meta-item', citations));
-      meta.appendChild(make('span', 'fde-card__meta-item', availabilityOf(doc)));
-      body.appendChild(meta);
+      if (fmts.length) metaItems.push(fmts.join(' · '));
+      const ident = identifierOf(doc);
+      if (ident) metaItems.push(ident);
+      if (doc.license) metaItems.push(String(doc.license));
 
-      if (doc.openAccess === true || doc.availability === 'open_access') {
-        const badge = make('span', 'fde-card__badge', 'Open access');
-        badge.setAttribute('role', 'status');
-        badge.setAttribute('aria-label', 'Availability: Open access');
-        body.appendChild(badge);
+      if (metaItems.length) {
+        const meta = make('div', 'fde-card__meta');
+        metaItems.forEach((item) => meta.appendChild(make('span', 'fde-card__meta-item', item)));
+        body.appendChild(meta);
       }
 
       const bar = make('div', 'fde-card__actions');
       bar.setAttribute('role', 'group');
       bar.setAttribute('aria-label', 'Result actions');
-      for (const action of ACTIONS) {
-        const button = make('button', 'fde-card__action', action.label);
-        button.setAttribute('type', 'button');
-        button.setAttribute('data-fde-action', action.id);
-        let enabled = true;
-        let reason = '';
-        if (action.id === 'preview' && !canPreview(doc)) { enabled = false; reason = 'No preview URL reported.'; }
-        if (action.id === 'readOnline' && !(doc.url || doc.sourceUrl)) { enabled = false; reason = 'No source link reported.'; }
-        if (action.id === 'download' && !canDownload(doc)) { enabled = false; reason = 'No authorized download is available.'; }
-        if (!enabled) {
-          button.setAttribute('disabled', 'disabled');
-          button.setAttribute('title', reason);
-          button.setAttribute('aria-label', action.label + '. Unavailable: ' + reason);
-        }
-        bar.appendChild(button);
+
+      const openUrl = urlOf(doc);
+      if (canPreview(doc)) {
+        bar.appendChild(makeActionBtn('preview', 'Preview', openUrl ? '' : 'fde-card__action--primary'));
       }
+      if (openUrl) {
+        bar.appendChild(makeActionBtn('openInBrowser', 'Open in Browser', 'fde-card__action--primary'));
+      }
+      if (doc.url || doc.sourceUrl) {
+        bar.appendChild(makeActionBtn('readOnline', 'External', ''));
+      }
+      if (canDownload(doc)) {
+        bar.appendChild(makeActionBtn('download', 'Download', ''));
+      }
+      if (doc.source !== 'library') {
+        bar.appendChild(makeActionBtn('import', 'Import', ''));
+      }
+      const saveBtn = makeActionBtn('bookmark', saved ? 'Saved' : 'Save', saved ? 'is-saved' : '');
+      saveBtn.setAttribute('aria-pressed', String(saved));
+      bar.appendChild(saveBtn);
+      bar.appendChild(makeActionBtn('askAssistant', 'Ask AI', ''));
+      bar.appendChild(makeActionBtn('exploreConnections', 'Graph', ''));
+      bar.appendChild(makeActionBtn('findSimilar', 'Similar', ''));
+
       body.appendChild(bar);
+    }
+
+    function render() {
+      const doc = current || {};
+      const title = doc.title || 'Untitled result';
+      const category = sourceCategoryOf(doc);
+      clear(content);
+      el.setAttribute('data-fde-id', String(doc.id || doc.fingerprint || ''));
+      el.setAttribute('data-fde-category', category);
+      el.setAttribute('data-fde-variant', variant);
+
+      if (variant === 'compact') renderCompact(doc, category, title);
+      else renderCard(doc, category, title);
+    }
+
+    function dispatchAction(name, hitEl) {
+      const doc = current || {};
+      if (name === 'toggleAbstract') {
+        abstractExpanded = !abstractExpanded;
+        const abstract = el.querySelector ? el.querySelector('.fde-card__abstract') : null;
+        if (abstract) {
+          hitEl.setAttribute('aria-expanded', String(abstractExpanded));
+          hitEl.textContent = abstractExpanded ? 'Show less' : 'Expand abstract';
+          abstract.className = abstractExpanded ? 'fde-card__abstract is-expanded' : 'fde-card__abstract';
+        } else {
+          render();
+        }
+        return;
+      }
+
+      if (name === 'selectResult') {
+        if (typeof actions.selectResult === 'function') actions.selectResult(doc.id || doc.fingerprint || doc.title || null, doc);
+        emit('selectResult', doc);
+        return;
+      }
+      if (name === 'openInBrowser') {
+        const targetUrl = urlOf(doc);
+        if (typeof actions.openInBrowser === 'function' && targetUrl) actions.openInBrowser(targetUrl);
+        emit('openInBrowser', doc);
+        return;
+      }
+      if (name === 'readOnline') {
+        if (typeof actions.readOnline === 'function') actions.readOnline(doc);
+        emit('readOnline', doc);
+        return;
+      }
+      if (name === 'preview') {
+        if (typeof actions.preview === 'function') actions.preview(doc);
+        emit('preview', doc);
+        return;
+      }
+      if (name === 'import') {
+        if (typeof actions.importDocument === 'function') actions.importDocument(doc);
+        emit('import', doc);
+        return;
+      }
+      if (name === 'download') {
+        if (typeof actions.enqueueDownload === 'function') actions.enqueueDownload(doc);
+        else if (typeof actions.download === 'function') actions.download(doc);
+        emit('download', doc);
+        return;
+      }
+      if (name === 'bookmark') {
+        saved = !saved;
+        hitEl.setAttribute('aria-pressed', String(saved));
+        hitEl.textContent = saved ? 'Saved' : 'Save';
+        hitEl.className = 'fde-card__action' + (saved ? ' is-saved' : '');
+        if (typeof actions.bookmark === 'function') actions.bookmark(doc);
+        emit('bookmark', doc);
+        return;
+      }
+      if (name === 'askAssistant') {
+        if (typeof actions.askAssistant === 'function') actions.askAssistant(doc);
+        emit('askAssistant', doc);
+        return;
+      }
+      if (name === 'exploreConnections' || name === 'findSimilar') {
+        if (typeof actions.emit === 'function') emit(name, doc);
+        else if (typeof actions[name] === 'function') actions[name](doc);
+        return;
+      }
+      emit(name, doc);
     }
 
     function onClick(event) {
@@ -592,17 +1265,7 @@ define("components/result-card.js", function (module, exports, require, __filena
       if (!hit) return;
       const disabled = hit.el.disabled === true || (hit.el.getAttribute && hit.el.getAttribute('disabled') !== null);
       if (disabled && hit.name !== 'toggleAbstract') return;
-      if (hit.name === 'toggleAbstract') {
-        const abstract = el.querySelector ? el.querySelector('.fde-card__abstract') : null;
-        if (abstract && abstract.parentNode) {
-          const expanded = hit.el.getAttribute('aria-expanded') === 'true';
-          hit.el.setAttribute('aria-expanded', String(!expanded));
-          hit.el.textContent = expanded ? 'Show full abstract' : 'Show less';
-          abstract.className = expanded ? 'fde-card__abstract' : 'fde-card__abstract is-expanded';
-        }
-        return;
-      }
-      emit(hit.name, current);
+      dispatchAction(hit.name, hit.el);
     }
 
     el.addEventListener('click', onClick);
@@ -612,7 +1275,12 @@ define("components/result-card.js", function (module, exports, require, __filena
       el,
       get document() { return current; },
       update(next) {
-        current = (next && (next.doc || next.document)) || next || {};
+        if (next && typeof next === 'object' && (next.doc || next.document || next.variant)) {
+          if (next.variant === 'compact' || next.variant === 'card') variant = next.variant;
+          current = next.doc || next.document || current;
+        } else {
+          current = next || {};
+        }
         render();
       },
       destroy() {
@@ -622,13 +1290,15 @@ define("components/result-card.js", function (module, exports, require, __filena
     };
   }
 
-  return { createResultCard, AVAILABILITY, canDownload };
+  return { createResultCard, AVAILABILITY, canDownload, sourceCategoryOf };
 });
 
 });
 define("components/search-bar.js", function (module, exports, require, __filename, __dirname) {
-/* Universal search bar: debounced input, suggestions, recent searches/history,
-   filters, source selection, sorting, scope switch and advanced operators. */
+/* Universal search bar: authoritative single-bar command header with
+   source group pills, presentation mode switcher, debounced suggestions,
+   recent searches/history, filters, sorting, scope switch, cancel, and
+   advanced operators. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -643,8 +1313,30 @@ define("components/search-bar.js", function (module, exports, require, __filenam
   const SR_ONLY = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0';
   let serial = 0;
 
-  const SCOPES = [{ id: 'all', label: 'All' }, { id: 'external', label: 'External' }, { id: 'library', label: 'Library' }];
-  const SORTS = [{ id: 'relevance', label: 'Relevance' }, { id: 'date', label: 'Newest' }, { id: 'citations', label: 'Most cited' }, { id: 'title', label: 'Title A–Z' }];
+  const SCOPES = [
+    { id: 'all', label: 'All' },
+    { id: 'external', label: 'External' },
+    { id: 'library', label: 'Library' }
+  ];
+  const SORTS = [
+    { id: 'relevance', label: 'Relevance' },
+    { id: 'date', label: 'Newest' },
+    { id: 'citations', label: 'Most cited' },
+    { id: 'title', label: 'Title A–Z' }
+  ];
+  const SOURCE_GROUPS = [
+    { id: 'all', label: 'All Sources' },
+    { id: 'academic', label: 'Academic' },
+    { id: 'wikipedia', label: 'Wikipedia' },
+    { id: 'books', label: 'Books & OpenlibExtended' },
+    { id: 'web', label: 'Web & Free Engines' },
+    { id: 'library', label: 'My Library' }
+  ];
+  const LAYOUTS = [
+    { id: 'cards', label: 'Cards' },
+    { id: 'compact', label: 'Compact' },
+    { id: 'grouped', label: 'Grouped' }
+  ];
   const KINDS = ['', 'book', 'paper', 'article', 'dataset', 'code', 'webpage', 'document'];
   const AVAILABILITY = ['', 'open_access', 'preview', 'licensed', 'restricted'];
 
@@ -661,6 +1353,21 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     return el;
   }
   function asString(entry) { return typeof entry === 'string' ? entry : (entry && (entry.text || entry.query || entry.label)) || ''; }
+  function closestAttr(target, rootEl, attr) {
+    let node = target;
+    while (node && node !== rootEl) {
+      if (node.getAttribute) {
+        const value = node.getAttribute(attr);
+        if (value !== null) return { el: node, value };
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function removeAttr(node, attr) {
+    if (node && typeof node.removeAttribute === 'function') node.removeAttribute(attr);
+    else if (node && attr === 'hidden') node.hidden = false;
+  }
 
   function createSearchBar(opts) {
     const options = opts || {};
@@ -696,7 +1403,7 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     const row = make('div', 'fde-search__row');
     const input = make('input', 'fde-search__input');
     input.setAttribute('type', 'search');
-    input.setAttribute('placeholder', 'Search books, papers, authors, topics…');
+    input.setAttribute('placeholder', "Search Wikipedia, arXiv, PubMed, Semantic Scholar, SearXNG, Anna's Archive, OpenlibExtended, Free Engines & Library…");
     input.setAttribute('aria-label', 'Discovery search');
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
@@ -732,9 +1439,44 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     const submitButton = make('button', 'fde-search__submit', 'Search');
     submitButton.setAttribute('type', 'submit');
     row.appendChild(submitButton);
+
+    const cancelButton = make('button', 'fde-search__cancel', 'Cancel');
+    cancelButton.setAttribute('type', 'button');
+    cancelButton.setAttribute('data-fde-cancel', 'true');
+    cancelButton.setAttribute('hidden', 'hidden');
+    row.appendChild(cancelButton);
     el.appendChild(row);
 
+    const subBar = make('div', 'fde-search__subbar');
+    const groupBar = make('div', 'fde-search__groups');
+    groupBar.setAttribute('role', 'group');
+    groupBar.setAttribute('aria-label', 'Source groups');
+    const groupButtons = {};
+    SOURCE_GROUPS.forEach((group) => {
+      const pill = make('button', 'fde-search__group-pill', group.label);
+      pill.setAttribute('type', 'button');
+      pill.setAttribute('data-fde-source-group', group.id);
+      pill.setAttribute('aria-pressed', String(group.id === 'all'));
+      groupButtons[group.id] = pill;
+      groupBar.appendChild(pill);
+    });
+    subBar.appendChild(groupBar);
+
     const tools = make('div', 'fde-search__tools');
+    const layouts = make('div', 'fde-search__layouts');
+    layouts.setAttribute('role', 'group');
+    layouts.setAttribute('aria-label', 'Presentation mode');
+    const layoutButtons = {};
+    LAYOUTS.forEach((layout) => {
+      const btn = make('button', 'fde-search__layout-btn', layout.label);
+      btn.setAttribute('type', 'button');
+      btn.setAttribute('data-fde-layout', layout.id);
+      btn.setAttribute('aria-pressed', String(layout.id === 'cards'));
+      layoutButtons[layout.id] = btn;
+      layouts.appendChild(btn);
+    });
+    tools.appendChild(layouts);
+
     const filterToggle = make('button', 'fde-search__toggle', 'Filters');
     filterToggle.setAttribute('type', 'button');
     filterToggle.setAttribute('aria-expanded', 'false');
@@ -748,7 +1490,8 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     tools.appendChild(filterToggle);
     tools.appendChild(advancedToggle);
     tools.appendChild(clearButton);
-    el.appendChild(tools);
+    subBar.appendChild(tools);
+    el.appendChild(subBar);
 
     const filters = make('div', 'fde-search__panel');
     filters.setAttribute('id', filtersId);
@@ -811,11 +1554,18 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     }
     function currentQuery() {
       const query = (state && typeof state.select === 'function') ? (state.select((s) => s.query) || {}) : (view.query || {});
-      const operators = Object.assign({}, query.operators || {});
+      const operators = {};
       for (const key of Object.keys(fields)) {
         const value = fields[key].value.trim();
-        if (value) operators[key] = key === 'exclude' ? value.split(/\s+/) : value;
+        if (!value) continue;
+        if (key === 'exact') operators.exact = [value];
+        else if (key === 'exclude' || key === 'site') operators[key] = value.split(/[\s,]+/).filter(Boolean);
+        else operators[key] = value;
       }
+      const existingSources = Array.isArray(query.sources) ? query.sources : [];
+      const nextSources = sourceSelect.value
+        ? [sourceSelect.value]
+        : (existingSources.length > 1 ? existingSources.slice() : []);
       return Object.assign({}, query, {
         text: input.value.trim(),
         operators,
@@ -826,7 +1576,7 @@ define("components/search-bar.js", function (module, exports, require, __filenam
           openAccess: oaCheck.checked ? true : undefined,
           availability: availabilitySelect.value || undefined
         }),
-        sources: sourceSelect.value ? [sourceSelect.value] : [],
+        sources: nextSources,
         sort: sortSelect.value || 'relevance'
       });
     }
@@ -836,7 +1586,8 @@ define("components/search-bar.js", function (module, exports, require, __filenam
       patchQuery({ text: query.text, operators: query.operators, filters: query.filters, sources: query.sources, sort: query.sort });
       closeSuggestions();
       live.textContent = 'Search submitted for ' + (query.text || 'all results') + '.';
-      emit('search', query);
+      if (actions && typeof actions.emit === 'function') emit('search', query);
+      else if (actions && typeof actions.search === 'function') actions.search(query);
     }
 
     function renderSuggestions(items) {
@@ -856,17 +1607,17 @@ define("components/search-bar.js", function (module, exports, require, __filenam
         item.setAttribute('data-fde-index', String(index));
         suggestions.appendChild(item);
       });
-      suggestions.removeAttribute('hidden');
+      removeAttr(suggestions, 'hidden');
       suggestionsOpen = true;
       input.setAttribute('aria-expanded', 'true');
-      input.removeAttribute('aria-activedescendant');
+      removeAttr(input, 'aria-activedescendant');
       live.textContent = list.length + ' suggestion' + (list.length === 1 ? '' : 's') + ' available. Use the up and down arrow keys to browse, Enter to select, Escape to close.';
     }
     function closeSuggestions() {
       suggestions.setAttribute('hidden', 'hidden');
       suggestionsOpen = false;
       input.setAttribute('aria-expanded', 'false');
-      input.removeAttribute('aria-activedescendant');
+      removeAttr(input, 'aria-activedescendant');
     }
     function suggestionItems() {
       const items = [];
@@ -881,13 +1632,13 @@ define("components/search-bar.js", function (module, exports, require, __filenam
       suggestionItems().forEach((item) => {
         item.setAttribute('aria-selected', String(item === node));
         if (item === node) item.setAttribute('data-fde-active', 'true');
-        else item.removeAttribute('data-fde-active');
+        else removeAttr(item, 'data-fde-active');
       });
       if (node) {
         input.setAttribute('aria-activedescendant', node.id || '');
         if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
       } else {
-        input.removeAttribute('aria-activedescendant');
+        removeAttr(input, 'aria-activedescendant');
       }
     }
     function requestSuggestions() {
@@ -948,31 +1699,86 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     }
     function onClick(event) {
       const target = event && event.target;
-      if (!target || !target.getAttribute) return;
-      const scope = target.getAttribute('data-fde-scope');
-      if (scope) {
+      if (!target) return;
+
+      const cancelHit = closestAttr(target, el, 'data-fde-cancel');
+      if (cancelHit) {
+        if (typeof actions.cancel === 'function') actions.cancel();
+        live.textContent = 'Search cancelled.';
+        emit('cancel', null);
+        return;
+      }
+
+      const scopeHit = closestAttr(target, el, 'data-fde-scope');
+      if (scopeHit) {
+        const scope = scopeHit.value;
         patchQuery({ scope });
+        Object.keys(scopeButtons).forEach((id) => scopeButtons[id].setAttribute('aria-pressed', String(scope === id)));
+        if (typeof actions.setScope === 'function') actions.setScope(scope);
         emit('scope', scope);
         return;
       }
-      const suggestion = target.getAttribute('data-fde-suggestion');
-      if (suggestion) { input.value = suggestion; closeSuggestions(); submit(); }
+
+      const groupHit = closestAttr(target, el, 'data-fde-source-group');
+      if (groupHit) {
+        const groupId = groupHit.value;
+        view.sourceGroup = groupId;
+        Object.keys(groupButtons).forEach((id) => groupButtons[id].setAttribute('aria-pressed', String(groupId === id)));
+        if (typeof actions.setSourceGroup === 'function') actions.setSourceGroup(groupId);
+        else if (state && typeof state.set === 'function') state.set({ sourceGroup: groupId });
+        emit('sourceGroupChanged', groupId);
+        return;
+      }
+
+      const layoutHit = closestAttr(target, el, 'data-fde-layout');
+      if (layoutHit) {
+        const mode = layoutHit.value;
+        view.preferences = Object.assign({}, view.preferences || {}, { layout: mode });
+        Object.keys(layoutButtons).forEach((id) => layoutButtons[id].setAttribute('aria-pressed', String(mode === id)));
+        if (typeof actions.setLayout === 'function') actions.setLayout(mode);
+        else if (state && typeof state.set === 'function') {
+          const prefs = (typeof state.select === 'function' ? state.select((s) => s.preferences) : view.preferences) || {};
+          state.set({ preferences: Object.assign({}, prefs, { layout: mode }) });
+        }
+        emit('layoutChanged', mode);
+        return;
+      }
+
+      const suggestionHit = closestAttr(target, el, 'data-fde-suggestion');
+      if (suggestionHit) {
+        input.value = suggestionHit.value;
+        closeSuggestions();
+        submit();
+      }
     }
     function onSuggestionPointer(event) {
       if (targetHasSuggestion(event)) onClick(event);
     }
     function targetHasSuggestion(event) {
-      return Boolean(event && event.target && event.target.getAttribute && event.target.getAttribute('data-fde-suggestion'));
+      return Boolean(event && closestAttr(event.target, suggestions, 'data-fde-suggestion'));
     }
     function onFilterChange() {
       const query = currentQuery();
       patchQuery({ filters: query.filters, sort: query.sort, sources: query.sources });
+      if (typeof actions.setFilters === 'function') actions.setFilters(query.filters);
+      if (typeof actions.setSort === 'function') actions.setSort(query.sort);
       emit('filters', query.filters);
+      updateFilterBadge(query.filters);
+    }
+    function updateFilterBadge(f) {
+      const active = f || {};
+      let count = 0;
+      if (active.kind) count += 1;
+      if (active.yearFrom != null && active.yearFrom !== '') count += 1;
+      if (active.yearTo != null && active.yearTo !== '') count += 1;
+      if (active.openAccess) count += 1;
+      if (active.availability) count += 1;
+      filterToggle.textContent = count > 0 ? 'Filters (' + count + ')' : 'Filters';
     }
     function onPanelToggle(which, button, panel) {
       const open = button.getAttribute('aria-expanded') !== 'true';
       button.setAttribute('aria-expanded', String(open));
-      if (open) panel.removeAttribute('hidden'); else panel.setAttribute('hidden', 'hidden');
+      if (open) removeAttr(panel, 'hidden'); else panel.setAttribute('hidden', 'hidden');
       if (which === 'advanced') advancedOpen = open; else filtersOpen = open;
     }
     function onFocus() {
@@ -989,6 +1795,23 @@ define("components/search-bar.js", function (module, exports, require, __filenam
       Object.keys(scopeButtons).forEach((id) => scopeButtons[id].setAttribute('aria-pressed', String((query.scope || 'all') === id)));
       sortSelect.value = query.sort || 'relevance';
 
+      const searching = view.status === 'searching';
+      if (searching) {
+        removeAttr(cancelButton, 'hidden');
+        submitButton.setAttribute('aria-busy', 'true');
+        submitButton.textContent = 'Searching…';
+      } else {
+        cancelButton.setAttribute('hidden', 'hidden');
+        removeAttr(submitButton, 'aria-busy');
+        submitButton.textContent = 'Search';
+      }
+
+      const activeGroup = view.sourceGroup || 'all';
+      Object.keys(groupButtons).forEach((id) => groupButtons[id].setAttribute('aria-pressed', String(activeGroup === id)));
+
+      const activeLayout = (view.preferences && view.preferences.layout) || 'cards';
+      Object.keys(layoutButtons).forEach((id) => layoutButtons[id].setAttribute('aria-pressed', String(activeLayout === id)));
+
       const sources = (view.sources || []).map((source) => (typeof source === 'string'
         ? { id: source, name: source } : { id: source.id, name: source.name || source.id }));
       clear(sourceSelect);
@@ -1003,6 +1826,8 @@ define("components/search-bar.js", function (module, exports, require, __filenam
       yearTo.value = f.yearTo == null ? '' : String(f.yearTo);
       oaCheck.checked = Boolean(f.openAccess);
       availabilitySelect.value = f.availability || '';
+      updateFilterBadge(f);
+
       const operators = query.operators || {};
       Object.keys(fields).forEach((key) => {
         const value = operators[key];
@@ -1025,6 +1850,7 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     advancedToggle.addEventListener('click', () => onPanelToggle('advanced', advancedToggle, advanced));
     clearButton.addEventListener('click', () => {
       input.value = '';
+      Object.keys(fields).forEach((key) => { fields[key].value = ''; });
       patchQuery({ text: '', operators: {} });
       closeSuggestions();
       live.textContent = 'Search cleared.';
@@ -1049,13 +1875,14 @@ define("components/search-bar.js", function (module, exports, require, __filenam
     };
   }
 
-  return { createSearchBar, SCOPES, SORTS };
+  return { createSearchBar, SCOPES, SORTS, SOURCE_GROUPS, LAYOUTS };
 });
 
 });
 define("components/source-filter.js", function (module, exports, require, __filename, __dirname) {
 /* Compact multi-source selector. Sources are supplied by the injected state;
-   selection is emitted, never mutated in place. */
+   supports ordering by activity/category, count badges, active highlight,
+   search filtering, and collapse toggle when many sources exist. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -1067,6 +1894,21 @@ define("components/source-filter.js", function (module, exports, require, __file
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
   'use strict';
 
+  const COLLAPSE_THRESHOLD = 8;
+  const CATEGORY_ORDER = {
+    academic: 0,
+    scientific: 0,
+    wikipedia: 1,
+    encyclopedia: 1,
+    reference: 1,
+    books: 2,
+    library: 3,
+    local: 3,
+    general: 4,
+    web: 4,
+    news: 5
+  };
+
   function make(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -1075,9 +1917,31 @@ define("components/source-filter.js", function (module, exports, require, __file
   }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
   function normalize(source) {
-    return typeof source === 'string'
-      ? { id: source, name: source, category: 'general' }
-      : { id: source && (source.id || source.name), name: (source && (source.name || source.id)) || 'Unknown', category: (source && source.category) || 'general', count: source && source.count };
+    if (typeof source === 'string') return { id: source, name: source, category: 'general', enabled: true };
+    const s = source || {};
+    return {
+      id: s.id || s.name,
+      name: s.name || s.id || 'Unknown',
+      category: s.category || 'general',
+      count: s.count,
+      enabled: s.enabled !== false,
+      availabilityNote: s.availabilityNote || null
+    };
+  }
+  function closestAttr(target, rootEl, attr) {
+    let node = target;
+    while (node && node !== rootEl) {
+      if (node.getAttribute) {
+        const val = node.getAttribute(attr);
+        if (val !== null) return { el: node, value: val };
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function removeAttr(node, attr) {
+    if (node && typeof node.removeAttribute === 'function') node.removeAttribute(attr);
+    else if (node && attr === 'hidden') node.hidden = false;
   }
 
   function createSourceFilter(opts) {
@@ -1086,16 +1950,39 @@ define("components/source-filter.js", function (module, exports, require, __file
     const actions = options.actions || {};
     let sources = (options.sources || []).map(normalize);
     let selected = (options.selected || []).slice();
+    let filterText = '';
+    let expanded = false;
     let destroyed = false;
+
     const el = make('div', 'fde-sources');
     const head = make('div', 'fde-sources__head');
+    const titleWrap = make('div', 'fde-sources__title-wrap');
     const title = make('span', 'fde-sources__title', 'Sources');
     const all = make('button', 'fde-sources__all', 'All sources');
     all.setAttribute('type', 'button');
     all.setAttribute('data-fde-source-all', '');
-    head.appendChild(title);
-    head.appendChild(all);
+    titleWrap.appendChild(title);
+    titleWrap.appendChild(all);
+
+    const controls = make('div', 'fde-sources__controls');
+    const filterInput = make('input', 'fde-sources__filter-input');
+    filterInput.setAttribute('type', 'search');
+    filterInput.setAttribute('placeholder', 'Filter sources…');
+    filterInput.setAttribute('aria-label', 'Filter source list');
+    filterInput.setAttribute('hidden', 'hidden');
+
+    const toggleBtn = make('button', 'fde-sources__toggle', 'Show all');
+    toggleBtn.setAttribute('type', 'button');
+    toggleBtn.setAttribute('data-fde-sources-toggle', 'true');
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.setAttribute('hidden', 'hidden');
+
+    controls.appendChild(filterInput);
+    controls.appendChild(toggleBtn);
+    head.appendChild(titleWrap);
+    head.appendChild(controls);
     el.appendChild(head);
+
     const list = make('div', 'fde-sources__list');
     list.setAttribute('role', 'group');
     list.setAttribute('aria-label', 'Filter by source');
@@ -1107,38 +1994,112 @@ define("components/source-filter.js", function (module, exports, require, __file
         const query = (typeof state.select === 'function' ? state.select((s) => s.query) : null) || {};
         state.set({ query: Object.assign({}, query, { sources: selected }) });
       }
+      if (actions && typeof actions.setSources === 'function') actions.setSources(selected);
       if (actions && typeof actions.emit === 'function') actions.emit('sourcesChanged', selected);
       render();
     }
+
+    function orderedSources() {
+      const needle = filterText.trim().toLowerCase();
+      const filtered = needle
+        ? sources.filter((s) => s.name.toLowerCase().includes(needle) || s.category.toLowerCase().includes(needle) || String(s.id).toLowerCase().includes(needle))
+        : sources.slice();
+      filtered.sort((a, b) => {
+        const aSel = selected.indexOf(a.id) !== -1 ? 1 : 0;
+        const bSel = selected.indexOf(b.id) !== -1 ? 1 : 0;
+        if (aSel !== bSel) return bSel - aSel;
+        const aHas = Number.isFinite(a.count) && a.count > 0 ? 1 : 0;
+        const bHas = Number.isFinite(b.count) && b.count > 0 ? 1 : 0;
+        if (aHas !== bHas) return bHas - aHas;
+        if (aHas && bHas && a.count !== b.count) return b.count - a.count;
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        const ca = CATEGORY_ORDER[String(a.category || '').toLowerCase()] ?? 9;
+        const cb = CATEGORY_ORDER[String(b.category || '').toLowerCase()] ?? 9;
+        if (ca !== cb) return ca - cb;
+        return a.name.localeCompare(b.name);
+      });
+      return filtered;
+    }
+
     function render() {
       clear(list);
       all.setAttribute('aria-pressed', String(selected.length === 0));
+      all.className = 'fde-sources__all' + (selected.length === 0 ? ' is-active' : '');
+
+      const many = sources.length > COLLAPSE_THRESHOLD;
+      if (many) {
+        removeAttr(filterInput, 'hidden');
+        removeAttr(toggleBtn, 'hidden');
+      } else {
+        filterInput.setAttribute('hidden', 'hidden');
+        toggleBtn.setAttribute('hidden', 'hidden');
+      }
+
       if (!sources.length) {
         list.appendChild(make('p', 'fde-sources__empty', 'No sources reported yet.'));
         return;
       }
-      sources.forEach((source) => {
-        const button = make('button', 'fde-sources__item', source.name);
+
+      const ordered = orderedSources();
+      const visible = (!expanded && !filterText.trim() && ordered.length > COLLAPSE_THRESHOLD)
+        ? ordered.slice(0, COLLAPSE_THRESHOLD)
+        : ordered;
+
+      if (many) {
+        const hiddenCount = Math.max(0, ordered.length - COLLAPSE_THRESHOLD);
+        toggleBtn.setAttribute('aria-expanded', String(expanded));
+        toggleBtn.textContent = expanded ? 'Collapse' : ('+' + hiddenCount + ' more');
+        if (filterText.trim() || hiddenCount === 0) toggleBtn.setAttribute('hidden', 'hidden');
+      }
+
+      if (!visible.length) {
+        list.appendChild(make('p', 'fde-sources__empty', 'No matching sources.'));
+        return;
+      }
+
+      visible.forEach((source) => {
+        const isActive = selected.indexOf(source.id) !== -1;
+        const button = make('button', 'fde-sources__item' + (isActive ? ' is-active' : '') + (!source.enabled ? ' is-disabled-source' : ''));
         button.setAttribute('type', 'button');
         button.setAttribute('data-fde-source', source.id);
-        button.setAttribute('aria-pressed', String(selected.indexOf(source.id) !== -1));
-        button.setAttribute('title', source.category);
+        button.setAttribute('data-fde-category', String(source.category || 'general').toLowerCase());
+        button.setAttribute('aria-pressed', String(isActive));
+        const tip = source.availabilityNote ? (source.category + ' — ' + source.availabilityNote) : source.category;
+        button.setAttribute('title', tip);
         button.setAttribute('aria-label', source.name + (Number.isFinite(source.count) ? ', ' + source.count + ' results' : '') + ', ' + source.category);
+        button.appendChild(make('span', 'fde-sources__name', source.name));
         if (Number.isFinite(source.count)) button.appendChild(make('span', 'fde-sources__count', String(source.count)));
         list.appendChild(button);
       });
     }
+
     function onClick(event) {
       const target = event && event.target;
-      if (!target || !target.getAttribute) return;
-      const allAttr = target.getAttribute('data-fde-source-all');
-      if (allAttr !== null) { selected = []; emitSelection(); return; }
-      const id = target.getAttribute('data-fde-source');
-      if (!id) return;
+      if (!target) return;
+      if (closestAttr(target, el, 'data-fde-source-all')) {
+        selected = [];
+        emitSelection();
+        return;
+      }
+      if (closestAttr(target, el, 'data-fde-sources-toggle')) {
+        expanded = !expanded;
+        render();
+        return;
+      }
+      const sourceHit = closestAttr(target, el, 'data-fde-source');
+      if (!sourceHit || !sourceHit.value) return;
+      const id = sourceHit.value;
       selected = selected.indexOf(id) === -1 ? selected.concat([id]) : selected.filter((entry) => entry !== id);
       emitSelection();
     }
+
+    function onFilterInput() {
+      filterText = filterInput.value || '';
+      render();
+    }
+
     el.addEventListener('click', onClick);
+    filterInput.addEventListener('input', onFilterInput);
     render();
 
     return {
@@ -1149,11 +2110,4805 @@ define("components/source-filter.js", function (module, exports, require, __file
         if (Array.isArray(nextSelected)) selected = nextSelected.slice();
         render();
       },
-      destroy() { destroyed = true; el.removeEventListener('click', onClick); clear(list); }
+      destroy() {
+        destroyed = true;
+        el.removeEventListener('click', onClick);
+        filterInput.removeEventListener('input', onFilterInput);
+        clear(list);
+      }
     };
   }
 
   return { createSourceFilter };
+});
+
+});
+define("components/telemetry-strip.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — live source telemetry strip.
+
+   Renders a compact horizontal pill bar showing active/reported `progress`
+   sources (`Searching…`, `12 · 140ms`, `Needs setup`, `Failed`). Clicking a
+   pill toggles filtering by that source.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.components = root.FDE.components || {};
+    root.FDE.components.createTelemetryStrip = api.createTelemetryStrip;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  const FRIENDLY_NAMES = {
+    library: 'My Library',
+    wikipedia: 'Wikipedia',
+    wikinews: 'Wikinews',
+    wikisource: 'Wikisource',
+    arxiv: 'arXiv',
+    'arxiv-papers': 'arXiv Papers',
+    pubmed: 'PubMed',
+    semanticscholar: 'Semantic Scholar',
+    'semantic-scholar': 'Semantic Scholar',
+    searxng: 'SearXNG',
+    wayback: 'Wayback Machine',
+    'annas-openlib': "Anna's Archive / OpenlibExtended",
+    openalex: 'OpenAlex',
+    crossref: 'CrossRef',
+    europepmc: 'Europe PMC',
+    doaj: 'DOAJ',
+    gutenberg: 'Project Gutenberg',
+    openlibrary: 'Open Library'
+  };
+
+  function make(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+
+  function clear(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function closestSource(target, rootEl) {
+    let node = target;
+    while (node && node !== rootEl) {
+      if (node.getAttribute) {
+        const id = node.getAttribute('data-fde-telemetry-source');
+        if (id) return id;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function isSetupIssue(entry) {
+    if (!entry) return false;
+    const status = String(entry.status || '').toLowerCase();
+    if (status === 'unavailable' || status === 'unconfigured' || status === 'needs_setup') return true;
+    const msg = String(entry.error || '').toLowerCase();
+    return msg.includes('not configured') || msg.includes('needs setup') || msg.includes('api key') || msg.includes('unauthorized') || msg.includes('url');
+  }
+
+  function formatMeta(entry) {
+    const status = String((entry && entry.status) || '').toLowerCase();
+    if (status === 'searching' || status === 'pending' || status === 'running') {
+      return { text: 'Searching…', kind: 'searching' };
+    }
+    if (isSetupIssue(entry)) {
+      return { text: 'Needs setup', kind: 'unavailable' };
+    }
+    if (status === 'failed' || status === 'error') {
+      return { text: 'Failed', kind: 'failed' };
+    }
+    const parts = [];
+    if (Number.isFinite(entry && entry.count)) parts.push(String(entry.count));
+    if (Number.isFinite(entry && entry.ms)) parts.push(Math.round(entry.ms) + 'ms');
+    if (!parts.length) parts.push(status === 'cancelled' ? 'Cancelled' : 'Done');
+    return { text: parts.join(' · '), kind: 'complete' };
+  }
+
+  function resolveName(sourceId, entry, sourceList) {
+    if (entry && entry.sourceName) return String(entry.sourceName);
+    if (Array.isArray(sourceList)) {
+      const match = sourceList.find((s) => s && (s.id === sourceId || s.name === sourceId));
+      if (match && match.name) return String(match.name);
+    }
+    return FRIENDLY_NAMES[sourceId] || sourceId;
+  }
+
+  function createTelemetryStrip(opts) {
+    const options = opts || {};
+    const state = options.state || null;
+    const actions = options.actions || {};
+    let view = (state && typeof state.get === 'function') ? state.get() : (options.initial || {});
+    let destroyed = false;
+
+    const el = make('div', 'fde-telemetry');
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', 'Live source telemetry');
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('hidden', 'hidden');
+
+    const label = make('span', 'fde-telemetry__label', 'Sources');
+    const pills = make('div', 'fde-telemetry__pills');
+    const summaryEl = make('span', 'fde-telemetry__summary');
+    el.appendChild(label);
+    el.appendChild(pills);
+    el.appendChild(summaryEl);
+
+    function emit(name, payload) {
+      if (actions && typeof actions.emit === 'function') actions.emit(name, payload);
+    }
+
+    function toggleSource(sourceId) {
+      if (!sourceId) return;
+      const query = (state && typeof state.select === 'function' ? state.select((s) => s.query) : view.query) || {};
+      const current = Array.isArray(query.sources) ? query.sources.slice() : [];
+      const next = current.indexOf(sourceId) === -1
+        ? current.concat([sourceId])
+        : current.filter((id) => id !== sourceId);
+      if (state && typeof state.set === 'function') {
+        state.set({ query: Object.assign({}, query, { sources: next }) });
+      } else {
+        view = Object.assign({}, view, { query: Object.assign({}, query, { sources: next }) });
+      }
+      if (actions && typeof actions.setSources === 'function') actions.setSources(next);
+      emit('sourcesChanged', next);
+      render();
+    }
+
+    function render() {
+      clear(pills);
+      const progress = (view && view.progress) || {};
+      const query = (view && view.query) || {};
+      const selected = Array.isArray(query.sources) ? query.sources : [];
+      const keys = Object.keys(progress).filter((key) => key !== 'summary' && progress[key] && typeof progress[key] === 'object');
+
+      if (!keys.length) {
+        summaryEl.textContent = '';
+        el.setAttribute('hidden', 'hidden');
+        return;
+      }
+
+      if (typeof el.removeAttribute === 'function') el.removeAttribute('hidden');
+      else el.hidden = false;
+
+      const order = { searching: 0, complete: 1, unavailable: 2, failed: 3 };
+      keys.sort((a, b) => {
+        const ka = formatMeta(progress[a]).kind;
+        const kb = formatMeta(progress[b]).kind;
+        if ((order[ka] ?? 9) !== (order[kb] ?? 9)) return (order[ka] ?? 9) - (order[kb] ?? 9);
+        return a.localeCompare(b);
+      });
+
+      keys.forEach((sourceId) => {
+        const entry = progress[sourceId];
+        const meta = formatMeta(entry);
+        const name = resolveName(sourceId, entry, view.sources);
+        const active = selected.indexOf(sourceId) !== -1;
+
+        const pill = make('button', 'fde-telemetry__pill fde-telemetry__pill--' + meta.kind + (active ? ' is-active' : ''));
+        pill.setAttribute('type', 'button');
+        pill.setAttribute('data-fde-telemetry-source', sourceId);
+        pill.setAttribute('aria-pressed', String(active));
+        pill.setAttribute('aria-label', name + ': ' + meta.text + (active ? ' (filtered)' : '. Click to filter by source'));
+        if (entry.error) pill.setAttribute('title', String(entry.error));
+        else pill.setAttribute('title', name + ' — ' + meta.text);
+
+        pill.appendChild(make('span', 'fde-telemetry__dot'));
+        pill.appendChild(make('span', 'fde-telemetry__source', name));
+        pill.appendChild(make('span', 'fde-telemetry__meta', meta.text));
+        pills.appendChild(pill);
+      });
+
+      const sum = progress.summary;
+      if (sum && Number.isFinite(sum.total)) {
+        const elapsed = Number.isFinite(sum.elapsedMs) ? ' · ' + Math.round(sum.elapsedMs) + 'ms' : '';
+        summaryEl.textContent = sum.total + ' total' + elapsed;
+      } else if (view.status === 'searching') {
+        summaryEl.textContent = 'Streaming…';
+      } else {
+        summaryEl.textContent = '';
+      }
+    }
+
+    function onClick(event) {
+      const id = closestSource(event && event.target, el);
+      if (id) toggleSource(id);
+    }
+
+    el.addEventListener('click', onClick);
+    render();
+
+    return {
+      el,
+      update(next) {
+        if (destroyed) return;
+        view = Object.assign({}, view, next || {});
+        render();
+      },
+      destroy() {
+        destroyed = true;
+        el.removeEventListener('click', onClick);
+        clear(pills);
+      }
+    };
+  }
+
+  return { createTelemetryStrip, formatMeta };
+});
+
+});
+define("components/workspaces/academic-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — Academic workspace pane.
+
+   Unifies arXiv (LDR), arXiv Papers (discoveryHub.papers), PubMed (LDR), and
+   Semantic Scholar (LDR) into one cohesive scholarly workspace with sub-tabs,
+   TLDR/abstracts, citation counts, DOI/arXiv/PMID badges, PDF queue actions,
+   and in-app browser opening.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createAcademicPane = api.createAcademicPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  const TABS = [
+    { id: 'all', label: 'All Academic', desc: 'Combined stream from arXiv, arXiv Papers, PubMed & Semantic Scholar' },
+    { id: 'arxiv', label: 'arXiv', desc: 'Preprints via arXiv Atom API' },
+    { id: 'arxiv-papers', label: 'arXiv Papers', desc: 'Rich paper metadata, PDFs & categories via Discovery Hub' },
+    { id: 'pubmed', label: 'PubMed', desc: 'Biomedical & life-sciences abstracts (NCBI E-utilities)' },
+    { id: 'semantic-scholar', label: 'Semantic Scholar', desc: 'Papers with TLDR summaries & citation counts' }
+  ];
+
+  const SORTS = [
+    { id: 'relevance', label: 'Relevance' },
+    { id: 'newest', label: 'Newest' },
+    { id: 'citations', label: 'Most cited' },
+    { id: 'title', label: 'Title A–Z' }
+  ];
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+  }
+
+  function extractArxivId(str) {
+    const m = /(?:arxiv\.org\/(?:abs|pdf)\/|arXiv:)([a-z-]+\.[A-Z]{2}\/\d{7}|\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(String(str || ''));
+    return m ? m[1] : null;
+  }
+
+  function extractDoi(str) {
+    const m = /(?:doi\.org\/|doi:\s*)(10\.\d{4,9}\/[^\s—,;]+)/i.exec(String(str || ''));
+    return m ? m[1].replace(/[.)]+$/, '') : null;
+  }
+
+  function extractPmid(url) {
+    const m = /pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)/i.exec(String(url || ''));
+    return m ? m[1] : null;
+  }
+
+  function extractCitationCount(str) {
+    const m = /cited by (\d+)/i.exec(String(str || ''));
+    return m ? Number(m[1]) : null;
+  }
+
+  function extractYear(raw) {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
+    const m = /\b(19\d{2}|20\d{2})\b/.exec(String(raw || ''));
+    return m ? Number(m[1]) : null;
+  }
+
+  function formatAuthors(authors) {
+    if (!Array.isArray(authors) || !authors.length) return '';
+    const list = authors.map((a) => (typeof a === 'string' ? a : (a && a.name) || '')).filter(Boolean);
+    if (!list.length) return '';
+    return list.length > 4 ? list.slice(0, 4).join(', ') + ' et al.' : list.join(', ');
+  }
+
+  function normalizeLdrItem(row, engineId) {
+    if (!row || typeof row !== 'object') return null;
+    const url = safeHttpUrl(row.url);
+    const snippet = String(row.snippet || '').trim();
+    const arxivId = engineId === 'arxiv' ? extractArxivId(url || snippet) : extractArxivId(snippet);
+    const doi = extractDoi(url) || extractDoi(snippet);
+    const pmid = engineId === 'pubmed' ? extractPmid(url) : null;
+    const citationCount = extractCitationCount(snippet);
+    const pdfUrl = arxivId ? ('https://arxiv.org/pdf/' + arxivId + '.pdf') : null;
+    const labelMap = { arxiv: 'arXiv', pubmed: 'PubMed', 'semantic-scholar': 'Semantic Scholar' };
+
+    return {
+      id: (engineId || 'ldr') + ':' + (arxivId || doi || pmid || url || row.title || Math.random().toString(36).slice(2)),
+      kind: 'paper',
+      source: engineId,
+      sourceLabel: labelMap[engineId] || engineId,
+      title: String(row.title || url || 'Untitled paper').trim(),
+      authors: [],
+      year: extractYear(row.publishedAt),
+      publishedAt: row.publishedAt || null,
+      abstract: snippet,
+      tldr: engineId === 'semantic-scholar' && snippet ? snippet.split(' — ')[0] : null,
+      citationCount,
+      doi,
+      arxivId,
+      pmid,
+      pdfUrl,
+      url: url || (arxivId ? 'https://arxiv.org/abs/' + arxivId : (doi ? 'https://doi.org/' + doi : '')),
+      categories: [],
+      raw: { arxivId, pdfUrl, landingUrl: url, doi }
+    };
+  }
+
+  function normalizeHubPaper(item) {
+    if (!item || typeof item !== 'object') return null;
+    const arxivId = item.arxivId || extractArxivId(item.landingUrl || item.pdfUrl || item.id);
+    const pdfUrl = safeHttpUrl(item.pdfUrl) || (arxivId ? ('https://arxiv.org/pdf/' + arxivId + '.pdf') : null);
+    const url = safeHttpUrl(item.landingUrl || item.url) || (arxivId ? 'https://arxiv.org/abs/' + arxivId : '');
+    return {
+      id: item.id || ('arxiv-papers:' + (arxivId || item.title)),
+      kind: 'paper',
+      source: 'arxiv-papers',
+      sourceLabel: 'arXiv Papers',
+      title: String(item.title || 'Untitled paper').trim(),
+      authors: Array.isArray(item.authors) ? item.authors : [],
+      year: item.year || extractYear(item.published),
+      publishedAt: item.published || null,
+      abstract: String(item.abstract || item.description || '').trim(),
+      tldr: item.tldr && item.tldr.text ? String(item.tldr.text) : (typeof item.tldr === 'string' ? item.tldr : null),
+      citationCount: Number.isFinite(Number(item.citationCount)) ? Number(item.citationCount) : null,
+      doi: item.doi || null,
+      arxivId: arxivId || null,
+      pmid: null,
+      venue: item.venue || item.journal || null,
+      pdfUrl,
+      url,
+      categories: Array.isArray(item.categories) ? item.categories : [],
+      openAccess: Boolean(item.openAccess || pdfUrl),
+      raw: item.raw || item
+    };
+  }
+
+  function dedupeItems(items) {
+    const seen = new Set();
+    const out = [];
+    for (const item of items) {
+      if (!item) continue;
+      const key = item.arxivId
+        ? ('arxiv:' + item.arxivId.replace(/v\d+$/i, '').toLowerCase())
+        : (item.doi
+          ? ('doi:' + item.doi.toLowerCase())
+          : (item.pmid
+            ? ('pmid:' + item.pmid)
+            : ('title:' + item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())));
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }
+
+  function sortItems(items, sortId) {
+    const list = items.slice();
+    if (sortId === 'newest') {
+      list.sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0));
+    } else if (sortId === 'citations') {
+      list.sort((a, b) => (Number(b.citationCount) || -1) - (Number(a.citationCount) || -1));
+    } else if (sortId === 'title') {
+      list.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    }
+    return list;
+  }
+
+  /**
+   * Create the Academic workspace pane.
+   * @param {object} opts
+   */
+  function createAcademicPane(opts) {
+    const options = opts || {};
+    const stateStore = options.state || null;
+    const actions = options.actions || {};
+    const bridges = options.bridges || actions.bridges || {};
+
+    let destroyed = false;
+    let searchSeq = 0;
+    let lastGlobalQuery = '';
+    let lastAutoSearched = '';
+
+    const local = {
+      query: '',
+      tab: 'all',
+      sort: 'relevance',
+      loading: false,
+      error: null,
+      sourceErrors: [],
+      tookMs: 0,
+      results: null,
+      expandedIds: new Set(),
+      queuedIds: new Set(),
+      statusNotice: ''
+    };
+
+    const el = make('section', 'fde-ws fde-academic');
+    el.setAttribute('aria-label', 'Academic search workspace');
+
+    const head = make('header', 'fde-ws__head');
+    const headText = make('div', 'fde-ws__head-text');
+    headText.appendChild(make('h2', 'fde-ws__title', 'Academic Research'));
+    headText.appendChild(make('p', 'fde-ws__sub', 'Unified search across arXiv, arXiv Papers, PubMed, and Semantic Scholar — with TLDRs, citations, and PDF queueing.'));
+    head.appendChild(headText);
+    const metaLabel = make('span', 'fde-ws__meta', '');
+    head.appendChild(metaLabel);
+    el.appendChild(head);
+
+    // Sub-tabs / engine chips
+    const tabsBar = make('div', 'fde-academic__tabs');
+    tabsBar.setAttribute('role', 'tablist');
+    tabsBar.setAttribute('aria-label', 'Academic sources');
+    const tabButtons = Object.create(null);
+    for (const tab of TABS) {
+      const btn = make('button', 'fde-academic__tab', tab.label);
+      btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', tab.id === local.tab ? 'true' : 'false');
+      btn.title = tab.desc;
+      btn.addEventListener('click', () => {
+        if (local.tab === tab.id) return;
+        local.tab = tab.id;
+        if (local.query.trim().length >= 2) void runSearch(local.query);
+        else render();
+      });
+      tabButtons[tab.id] = btn;
+      tabsBar.appendChild(btn);
+    }
+    el.appendChild(tabsBar);
+
+    // Search form
+    const form = make('form', 'fde-ws__bar fde-academic__bar');
+    form.setAttribute('role', 'search');
+    form.setAttribute('aria-label', 'Search academic papers');
+    const input = make('input', 'fde-search__input');
+    input.type = 'search';
+    input.placeholder = 'Search papers, arXiv IDs, DOIs, authors, biomedical terms…';
+    input.setAttribute('aria-label', 'Academic search query');
+
+    const sortSelect = make('select', 'fde-search__sort');
+    sortSelect.setAttribute('aria-label', 'Sort academic results');
+    for (const s of SORTS) {
+      const opt = make('option', null, s.label);
+      opt.value = s.id;
+      sortSelect.appendChild(opt);
+    }
+
+    const searchBtn = make('button', 'fde-search__submit', 'Search');
+    searchBtn.type = 'submit';
+    form.appendChild(input);
+    form.appendChild(sortSelect);
+    form.appendChild(searchBtn);
+    el.appendChild(form);
+
+    const statusLine = make('div', 'fde-ws__status');
+    statusLine.setAttribute('role', 'status');
+    statusLine.setAttribute('aria-live', 'polite');
+    el.appendChild(statusLine);
+
+    const resultsWrap = make('div', 'fde-academic__results');
+    el.appendChild(resultsWrap);
+
+    function ldrBridge() {
+      return bridges.ldr || (typeof window !== 'undefined' && window.flipbook && window.flipbook.ldr) || null;
+    }
+
+    function hubBridge() {
+      return bridges.discoveryHub || (typeof window !== 'undefined' && window.flipbook && window.flipbook.discoveryHub) || null;
+    }
+
+    function openInBrowser(url) {
+      const safe = safeHttpUrl(url);
+      if (!safe) return;
+      if (typeof actions.openInBrowser === 'function') actions.openInBrowser(safe);
+      else if (typeof actions.openExternal === 'function') actions.openExternal(safe);
+    }
+
+    async function queuePdf(item) {
+      if (!item || local.queuedIds.has(item.id)) return;
+      const payload = {
+        id: item.arxivId || item.id,
+        kind: 'paper',
+        title: item.title,
+        arxivId: item.arxivId || null,
+        pdfUrl: item.pdfUrl || null,
+        landingUrl: item.url || null,
+        raw: item.raw || { arxivId: item.arxivId, pdfUrl: item.pdfUrl, landingUrl: item.url }
+      };
+
+      local.statusNotice = 'Adding “' + item.title + '” to download queue…';
+      render();
+
+      let res = null;
+      try {
+        if (typeof actions.enqueueDownload === 'function') {
+          res = await actions.enqueueDownload(payload);
+        } else {
+          const hub = hubBridge();
+          if (hub && typeof hub.download === 'function') {
+            res = await hub.download([payload]);
+          } else {
+            res = { ok: false, error: 'Download queue bridge is unavailable.' };
+          }
+        }
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Could not queue PDF.' };
+      }
+
+      if (destroyed) return;
+      if (res && res.ok === false) {
+        local.statusNotice = (res.error && res.error.message) || res.error || 'Could not queue PDF.';
+      } else {
+        local.queuedIds.add(item.id);
+        local.statusNotice = 'Added “' + item.title + '” to the Downloads queue.';
+      }
+      render();
+    }
+
+    async function queryLdrEngine(engine, query) {
+      const ldr = ldrBridge();
+      if (!ldr || typeof ldr.search !== 'function') {
+        return { items: [], error: engine + ': LDR bridge unavailable' };
+      }
+      try {
+        const res = await ldr.search({ engine, query, limit: 15 });
+        if (!res || res.ok === false) {
+          return { items: [], error: engine + ': ' + ((res && res.error) || 'request failed') };
+        }
+        const val = res.value || res.data || res;
+        const rows = Array.isArray(val.results) ? val.results : [];
+        if (val.degraded && !rows.length) {
+          return { items: [], error: engine + ': ' + (val.reason || 'degraded') };
+        }
+        return { items: rows.map((r) => normalizeLdrItem(r, engine)).filter(Boolean), error: null };
+      } catch (err) {
+        return { items: [], error: engine + ': ' + ((err && err.message) || 'failed') };
+      }
+    }
+
+    async function queryHubPapers(query) {
+      const hub = hubBridge();
+      if (!hub || typeof hub.papers !== 'function') {
+        return { items: [], error: 'arXiv Papers: Discovery Hub bridge unavailable' };
+      }
+      const sortMap = { relevance: 'relevance', newest: 'newest', citations: 'citations', title: 'title' };
+      try {
+        const res = await hub.papers({ query, sources: ['arxiv'], sort: sortMap[local.sort] || 'relevance', limit: 20 });
+        if (!res || res.ok === false) {
+          return { items: [], error: 'arXiv Papers: ' + ((res && res.error) || 'request failed') };
+        }
+        const val = res.value || res.data || res;
+        const rows = Array.isArray(val.items) ? val.items : [];
+        return { items: rows.map(normalizeHubPaper).filter(Boolean), error: null };
+      } catch (err) {
+        return { items: [], error: 'arXiv Papers: ' + ((err && err.message) || 'failed') };
+      }
+    }
+
+    async function runSearch(overrideQuery) {
+      if (destroyed) return;
+      const query = String(overrideQuery !== undefined ? overrideQuery : input.value).trim();
+      local.query = query;
+      input.value = query;
+
+      if (query.length < 2) {
+        local.error = 'Type at least two characters to search academic literature.';
+        local.results = null;
+        render();
+        return;
+      }
+
+      if (typeof actions.setQueryText === 'function' && query !== lastGlobalQuery) {
+        lastGlobalQuery = query;
+        actions.setQueryText(query);
+      }
+
+      const token = ++searchSeq;
+      local.loading = true;
+      local.error = null;
+      local.sourceErrors = [];
+      local.statusNotice = '';
+      render();
+
+      const started = Date.now();
+      let tasks = [];
+      if (local.tab === 'all') {
+        tasks = [
+          queryHubPapers(query),
+          queryLdrEngine('semantic-scholar', query),
+          queryLdrEngine('pubmed', query),
+          queryLdrEngine('arxiv', query)
+        ];
+      } else if (local.tab === 'arxiv-papers') {
+        tasks = [queryHubPapers(query)];
+      } else {
+        tasks = [queryLdrEngine(local.tab, query)];
+      }
+
+      const settled = await Promise.all(tasks);
+      if (destroyed || token !== searchSeq) return;
+
+      local.loading = false;
+      local.tookMs = Date.now() - started;
+      lastAutoSearched = query;
+
+      const combined = [];
+      const errors = [];
+      for (const leg of settled) {
+        if (leg.error) errors.push(leg.error);
+        if (Array.isArray(leg.items)) combined.push(...leg.items);
+      }
+      local.sourceErrors = errors;
+      const deduped = local.tab === 'all' ? dedupeItems(combined) : combined;
+      local.results = sortItems(deduped, local.sort);
+      if (!local.results.length && errors.length === tasks.length) {
+        local.error = errors.join(' · ');
+      }
+      render();
+    }
+
+    function renderPaperCard(item) {
+      const card = make('article', 'fde-card fde-academic__card');
+      const body = make('div', 'fde-card__body fde-academic__card-body');
+
+      // Eyebrow: source badge + year + identifiers
+      const eyebrow = make('div', 'fde-card__eyebrow');
+      eyebrow.appendChild(make('span', 'fde-card__source fde-academic__source--' + item.source, item.sourceLabel));
+      if (item.year) {
+        eyebrow.appendChild(make('span', 'fde-card__sep', '·'));
+        eyebrow.appendChild(make('span', null, String(item.year)));
+      }
+      if (item.venue) {
+        eyebrow.appendChild(make('span', 'fde-card__sep', '·'));
+        eyebrow.appendChild(make('span', null, item.venue));
+      }
+      body.appendChild(eyebrow);
+
+      // Title
+      const h3 = make('h3', 'fde-card__title');
+      const titleBtn = make('button', 'fde-card__title-btn', item.title);
+      titleBtn.type = 'button';
+      if (item.url) titleBtn.addEventListener('click', () => openInBrowser(item.url));
+      h3.appendChild(titleBtn);
+      body.appendChild(h3);
+
+      // Authors
+      const authorStr = formatAuthors(item.authors);
+      if (authorStr) body.appendChild(make('p', 'fde-card__authors', authorStr));
+
+      // TLDR callout (when distinct from abstract)
+      if (item.tldr && item.tldr !== item.abstract) {
+        const tldrBox = make('p', 'fde-academic__tldr');
+        tldrBox.appendChild(make('strong', null, 'TLDR: '));
+        tldrBox.appendChild(document.createTextNode(item.tldr));
+        body.appendChild(tldrBox);
+      }
+
+      // Abstract
+      if (item.abstract) {
+        const isExpanded = local.expandedIds.has(item.id);
+        const abs = make('p', 'fde-card__abstract' + (isExpanded ? ' is-expanded' : ''), item.abstract);
+        body.appendChild(abs);
+        if (item.abstract.length > 260) {
+          const toggle = make('button', 'fde-card__more', isExpanded ? 'Collapse abstract' : 'Show full abstract');
+          toggle.type = 'button';
+          toggle.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+          toggle.addEventListener('click', () => {
+            if (local.expandedIds.has(item.id)) local.expandedIds.delete(item.id);
+            else local.expandedIds.add(item.id);
+            render();
+          });
+          body.appendChild(toggle);
+        }
+      }
+
+      // Badges: citations, DOI, arXiv, PMID, categories
+      const badges = make('div', 'fde-academic__badges');
+      if (Number.isFinite(item.citationCount)) {
+        badges.appendChild(make('span', 'fde-card__chip fde-academic__badge--cite', item.citationCount.toLocaleString('en-US') + ' citations'));
+      }
+      if (item.arxivId) {
+        badges.appendChild(make('span', 'fde-card__chip fde-academic__badge--id', 'arXiv:' + item.arxivId));
+      }
+      if (item.doi) {
+        badges.appendChild(make('span', 'fde-card__chip fde-academic__badge--id', 'DOI:' + item.doi));
+      }
+      if (item.pmid) {
+        badges.appendChild(make('span', 'fde-card__chip fde-academic__badge--id', 'PMID:' + item.pmid));
+      }
+      for (const cat of (item.categories || []).slice(0, 4)) {
+        badges.appendChild(make('span', 'fde-card__chip', cat));
+      }
+      if (badges.childNodes.length) body.appendChild(badges);
+
+      // Actions
+      const actionsBar = make('div', 'fde-card__actions');
+      if (item.pdfUrl || item.arxivId) {
+        const queued = local.queuedIds.has(item.id);
+        const queueBtn = make('button', 'fde-card__action fde-card__action--primary', queued ? 'Queued for PDF' : 'Add PDF to Queue');
+        queueBtn.type = 'button';
+        queueBtn.disabled = queued;
+        queueBtn.addEventListener('click', () => void queuePdf(item));
+        actionsBar.appendChild(queueBtn);
+      }
+      if (item.url) {
+        const openBtn = make('button', 'fde-card__action', 'Open in Browser');
+        openBtn.type = 'button';
+        openBtn.addEventListener('click', () => openInBrowser(item.url));
+        actionsBar.appendChild(openBtn);
+      }
+      if (typeof actions.askAssistant === 'function') {
+        const askBtn = make('button', 'fde-card__action', 'Ask Assistant');
+        askBtn.type = 'button';
+        askBtn.addEventListener('click', () => actions.askAssistant(item));
+        actionsBar.appendChild(askBtn);
+      }
+      body.appendChild(actionsBar);
+      card.appendChild(body);
+      return card;
+    }
+
+    function render() {
+      if (destroyed) return;
+      if (document.activeElement !== input && input.value !== local.query) {
+        input.value = local.query;
+      }
+      sortSelect.value = local.sort;
+
+      for (const tab of TABS) {
+        const btn = tabButtons[tab.id];
+        const active = tab.id === local.tab;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      }
+
+      if (local.results) {
+        metaLabel.textContent = local.results.length + ' paper' + (local.results.length === 1 ? '' : 's')
+          + (local.tookMs ? ' · ' + local.tookMs + ' ms' : '');
+      } else {
+        const activeTab = TABS.find((t) => t.id === local.tab);
+        metaLabel.textContent = activeTab ? activeTab.label : '';
+      }
+
+      statusLine.textContent = local.loading
+        ? 'Querying academic sources…'
+        : (local.statusNotice || (local.sourceErrors.length && local.results && local.results.length
+          ? 'Partial notes: ' + local.sourceErrors.join(' · ')
+          : ''));
+      statusLine.className = local.error ? 'fde-ws__status is-error' : 'fde-ws__status';
+
+      clear(resultsWrap);
+      if (local.error) {
+        resultsWrap.appendChild(make('p', 'fde-ws__error', local.error));
+      } else if (local.loading) {
+        resultsWrap.appendChild(make('p', 'fde-ws__note', 'Searching academic repositories…'));
+      } else if (Array.isArray(local.results)) {
+        if (!local.results.length) {
+          resultsWrap.appendChild(make('p', 'fde-ws__note', 'No academic papers matched “' + local.query + '”.'));
+        } else {
+          const list = make('div', 'fde-academic__list');
+          for (const item of local.results) list.appendChild(renderPaperCard(item));
+          resultsWrap.appendChild(list);
+        }
+      } else {
+        resultsWrap.appendChild(make('p', 'fde-ws__note', 'Search across arXiv preprints, arXiv Papers, PubMed biomedical literature, and Semantic Scholar citation summaries from one workspace.'));
+      }
+    }
+
+    input.addEventListener('input', () => { local.query = input.value; });
+    sortSelect.addEventListener('change', () => {
+      local.sort = sortSelect.value || 'relevance';
+      if (local.tab === 'arxiv-papers' && local.query.trim().length >= 2) {
+        void runSearch(local.query);
+      } else if (Array.isArray(local.results)) {
+        local.results = sortItems(local.results, local.sort);
+        render();
+      }
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void runSearch();
+    });
+
+    function update(view) {
+      if (destroyed) return;
+      const snapshot = view || (stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {}) || {};
+      const globalText = snapshot.query && typeof snapshot.query.text === 'string' ? snapshot.query.text : '';
+      if (globalText !== lastGlobalQuery) {
+        lastGlobalQuery = globalText;
+        local.query = globalText;
+        if (document.activeElement !== input) input.value = globalText;
+      }
+      if (snapshot.workspace === 'academic') {
+        const trimmed = local.query.trim();
+        if (trimmed.length >= 2 && trimmed !== lastAutoSearched && !local.loading) {
+          void runSearch(trimmed);
+          return;
+        }
+      }
+      render();
+    }
+
+    update(stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {});
+
+    return {
+      el,
+      update,
+      search: (q) => runSearch(q),
+      destroy() {
+        destroyed = true;
+        searchSeq += 1;
+      }
+    };
+  }
+
+  return { createAcademicPane, TABS };
+});
+
+});
+define("components/workspaces/assistant-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — AI Assistant workspace pane.
+
+   Uses bridges.discoveryHub.assistantStatus(), ask(), cancelAsk(), and
+   onAssistant() to answer questions grounded in the current Unified Discovery
+   query, results, selected document, and captured browser page context.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createAssistantPane = api.createAssistantPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  const DEFAULT_MODES = [
+    { id: 'summarize', label: 'Summarize results' },
+    { id: 'explain', label: 'Explain selection' },
+    { id: 'compare', label: 'Compare sources' },
+    { id: 'suggest', label: 'Suggest next queries' }
+  ];
+
+  function make(doc, tag, className, text) {
+    const node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function btn(doc, label, className, onClick, attrs) {
+    const b = make(doc, 'button', className || 'fde-ws__btn', label);
+    b.setAttribute('type', 'button');
+    if (attrs) {
+      Object.keys(attrs).forEach((k) => {
+        if (attrs[k] != null) b.setAttribute(k, String(attrs[k]));
+      });
+    }
+    if (typeof onClick === 'function') b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function resultsOf(view) {
+    if (!view) return [];
+    if (Array.isArray(view.results)) return view.results;
+    return [];
+  }
+
+  function selectedDocOf(view) {
+    const results = resultsOf(view);
+    const id = view && view.selection && view.selection.resultId;
+    if (!id) return null;
+    return results.find((doc) => (doc.id || doc.fingerprint || doc.title) === id) || null;
+  }
+
+  function createAssistantPane(opts) {
+    const options = opts || {};
+    const doc = options.document || (typeof document !== 'undefined' ? document : null);
+    const actions = options.actions || {};
+    const bridges = options.bridges || (actions && actions.bridges) || {};
+    let view = (options.state && typeof options.state.get === 'function') ? options.state.get() : {};
+
+    let destroyed = false;
+    let status = null;
+    let conversation = [];
+    let streaming = false;
+    let streamText = '';
+    let activeAskId = null;
+    let activeMode = 'summarize';
+    let questionDraft = '';
+    let error = null;
+    const unsubs = [];
+
+    const el = make(doc, 'section', 'fde-ws fde-assistant');
+    el.setAttribute('aria-label', 'AI Assistant');
+
+    const header = make(doc, 'header', 'fde-ws__head');
+    const headText = make(doc, 'div', 'fde-ws__head-text');
+    headText.appendChild(make(doc, 'h2', 'fde-ws__title', 'Assistant'));
+    headText.appendChild(make(doc, 'p', 'fde-ws__sub', 'Ask questions grounded in your Unified Discovery results, selected document, and captured web page.'));
+    header.appendChild(headText);
+
+    const headMeta = make(doc, 'div', 'fde-assistant__status-wrap');
+    const statusBadge = make(doc, 'span', 'fde-assistant__status', 'Checking provider…');
+    const refreshBtn = btn(doc, 'Refresh', 'fde-ws__btn fde-ws__btn--sm', () => void refreshStatus());
+    const clearBtn = btn(doc, 'Clear chat', 'fde-ws__btn fde-ws__btn--sm', () => {
+      conversation = [];
+      streamText = '';
+      error = null;
+      renderLog();
+    });
+    headMeta.appendChild(statusBadge);
+    headMeta.appendChild(refreshBtn);
+    headMeta.appendChild(clearBtn);
+    header.appendChild(headMeta);
+    el.appendChild(header);
+
+    const contextBar = make(doc, 'div', 'fde-assistant__context');
+    el.appendChild(contextBar);
+
+    const modesBar = make(doc, 'div', 'fde-assistant__modes');
+    el.appendChild(modesBar);
+
+    const log = make(doc, 'div', 'fde-assistant__log');
+    log.setAttribute('aria-live', 'polite');
+    el.appendChild(log);
+
+    const form = make(doc, 'form', 'fde-ws__bar fde-assistant__form');
+    const input = make(doc, 'input', 'fde-ws__input');
+    input.type = 'text';
+    input.placeholder = 'Ask about these results, the selected paper, or the open web page…';
+    input.setAttribute('aria-label', 'Ask assistant');
+    input.addEventListener('input', () => { questionDraft = input.value; });
+
+    const askBtn = make(doc, 'button', 'fde-ws__btn fde-ws__btn--primary', 'Ask');
+    askBtn.type = 'submit';
+
+    const cancelBtn = btn(doc, 'Cancel', 'fde-ws__btn fde-ws__btn--danger', () => void cancelCurrentAsk());
+    cancelBtn.hidden = true;
+
+    form.appendChild(input);
+    form.appendChild(askBtn);
+    form.appendChild(cancelBtn);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void runAsk(activeMode, input.value.trim());
+    });
+    el.appendChild(form);
+
+    function hubApi() {
+      return bridges.discoveryHub || null;
+    }
+
+    function renderStatus() {
+      if (!status) {
+        statusBadge.textContent = 'Assistant status unavailable';
+        statusBadge.className = 'fde-assistant__status';
+        return;
+      }
+      if (status.configured) {
+        const provider = status.label || status.provider || 'Configured';
+        statusBadge.textContent = status.model ? provider + ' · ' + status.model : provider;
+        statusBadge.className = 'fde-assistant__status is-ready';
+      } else {
+        statusBadge.textContent = 'No provider configured';
+        statusBadge.className = 'fde-assistant__status is-unconfigured';
+      }
+    }
+
+    function renderContextChips() {
+      clear(contextBar);
+      const q = (view.query && view.query.text) || '';
+      const results = resultsOf(view);
+      const selected = selectedDocOf(view);
+      const page = view.browserContext || null;
+
+      if (q) contextBar.appendChild(make(doc, 'span', 'fde-assistant__chip', 'Query: ' + q));
+      if (results.length) contextBar.appendChild(make(doc, 'span', 'fde-assistant__chip', results.length + ' result' + (results.length === 1 ? '' : 's')));
+      if (selected) contextBar.appendChild(make(doc, 'span', 'fde-assistant__chip is-highlight', 'Selected: ' + (selected.title || selected.id || 'Document')));
+      if (page && (page.title || page.url)) contextBar.appendChild(make(doc, 'span', 'fde-assistant__chip is-highlight', 'Page: ' + (page.title || page.url)));
+      if (!contextBar.firstChild) {
+        contextBar.appendChild(make(doc, 'span', 'fde-assistant__chip', 'No search or page in context yet'));
+      }
+    }
+
+    function renderModes() {
+      clear(modesBar);
+      const modes = (status && Array.isArray(status.modes) && status.modes.length) ? status.modes : DEFAULT_MODES;
+      modes.forEach((mode) => {
+        const isCurrent = activeMode === mode.id;
+        const mBtn = btn(doc, mode.label || mode.id, 'fde-ws__chip' + (isCurrent ? ' is-active' : ''), () => {
+          activeMode = mode.id;
+          renderModes();
+          void runAsk(mode.id, input.value.trim());
+        });
+        modesBar.appendChild(mBtn);
+      });
+    }
+
+    function updateStreamBubble() {
+      const bubble = log.querySelector ? log.querySelector('[data-assistant-streaming="true"] .fde-assistant__text') : null;
+      if (bubble) {
+        bubble.textContent = streamText || 'Thinking…';
+        return true;
+      }
+      return false;
+    }
+
+    function renderLog() {
+      clear(log);
+      conversation.forEach((turn) => {
+        const bubble = make(doc, 'div', 'fde-assistant__turn fde-assistant__turn--' + turn.role);
+        bubble.appendChild(make(doc, 'div', 'fde-assistant__role', turn.role === 'assistant' ? 'Assistant' : 'You'));
+        bubble.appendChild(make(doc, 'div', 'fde-assistant__text', turn.content));
+        log.appendChild(bubble);
+      });
+
+      if (streaming) {
+        const bubble = make(doc, 'div', 'fde-assistant__turn fde-assistant__turn--assistant');
+        bubble.setAttribute('data-assistant-streaming', 'true');
+        bubble.appendChild(make(doc, 'div', 'fde-assistant__role', 'Assistant'));
+        bubble.appendChild(make(doc, 'div', 'fde-assistant__text', streamText || 'Thinking…'));
+        log.appendChild(bubble);
+      }
+
+      if (error) {
+        log.appendChild(make(doc, 'p', 'fde-ws__error', error));
+      }
+
+      if (!conversation.length && !streaming && !error) {
+        const hint = status && status.configured === false
+          ? (status.hint || 'Add an AI provider in Settings to ask questions.')
+          : 'Pick a quick mode above or ask a question about your results below.';
+        log.appendChild(make(doc, 'p', 'fde-ws__empty', hint));
+      }
+
+      askBtn.disabled = streaming;
+      askBtn.textContent = streaming ? 'Answering…' : 'Ask';
+      cancelBtn.hidden = !streaming;
+    }
+
+    async function refreshStatus() {
+      const hub = hubApi();
+      if (!hub || typeof hub.assistantStatus !== 'function') {
+        status = { configured: false, hint: 'Assistant bridge is unavailable.' };
+        renderStatus();
+        renderModes();
+        renderLog();
+        return;
+      }
+      try {
+        const res = await hub.assistantStatus();
+        if (destroyed) return;
+        if (res && res.ok === false) {
+          status = { configured: false, hint: res.error || 'Assistant is unavailable.' };
+        } else {
+          status = (res && (res.value || res.data)) || res;
+        }
+      } catch (err) {
+        if (!destroyed) status = { configured: false, hint: (err && err.message) || 'Assistant is unavailable.' };
+      }
+      if (!destroyed) {
+        renderStatus();
+        renderModes();
+        if (!conversation.length && !streaming) renderLog();
+      }
+    }
+
+    async function cancelCurrentAsk() {
+      const hub = hubApi();
+      const id = activeAskId;
+      streaming = false;
+      activeAskId = null;
+      if (streamText) {
+        conversation.push({ role: 'assistant', content: streamText + ' [cancelled]' });
+        streamText = '';
+      }
+      renderLog();
+      if (hub && typeof hub.cancelAsk === 'function' && id) {
+        try { await hub.cancelAsk(id); } catch (_) { /* ignore */ }
+      }
+    }
+
+    async function runAsk(mode, question) {
+      if (streaming) return;
+      const hub = hubApi();
+      if (!hub || typeof hub.ask !== 'function') {
+        error = 'Assistant bridge is unavailable.';
+        renderLog();
+        return;
+      }
+
+      const results = resultsOf(view);
+      const selected = selectedDocOf(view);
+      const contextItems = (selected ? [selected] : results.slice(0, 10)).map((item) => ({
+        title: item.title,
+        authors: Array.isArray(item.authors) ? item.authors.map((a) => (a && a.name) || a).filter(Boolean) : item.authors,
+        year: item.year,
+        source: item.sourceName || item.source,
+        abstract: item.abstract || item.description,
+        extension: Array.isArray(item.fileFormats) ? item.fileFormats[0] : item.extension,
+        categories: item.keywords || item.subjects
+      }));
+
+      const payload = {
+        question: question || '',
+        mode: mode || activeMode || 'summarize',
+        context: {
+          query: (view.query && view.query.text) || '',
+          pane: view.workspace || 'feed',
+          items: contextItems,
+          page: view.browserContext || null
+        },
+        conversation: conversation.slice(-4)
+      };
+
+      if (question) {
+        conversation.push({ role: 'user', content: question });
+        input.value = '';
+        questionDraft = '';
+      }
+
+      streaming = true;
+      streamText = '';
+      error = null;
+      activeMode = payload.mode;
+      renderModes();
+      renderLog();
+
+      try {
+        const res = await hub.ask(payload);
+        if (destroyed) return;
+        streaming = false;
+        activeAskId = null;
+        if (!res || res.ok === false) {
+          error = (res && res.error) || 'The assistant could not answer.';
+        } else {
+          const val = res.value || res.data || res;
+          const answer = (val && val.answer) || streamText || 'No answer returned.';
+          conversation.push({ role: 'assistant', content: answer });
+        }
+        streamText = '';
+        renderLog();
+      } catch (err) {
+        if (destroyed) return;
+        streaming = false;
+        activeAskId = null;
+        streamText = '';
+        error = (err && err.message) || 'The assistant could not answer.';
+        renderLog();
+      }
+    }
+
+    const hub = hubApi();
+    if (hub && typeof hub.onAssistant === 'function') {
+      unsubs.push(hub.onAssistant((payload) => {
+        if (destroyed || !payload) return;
+        if (payload.phase === 'start' && payload.id) {
+          activeAskId = payload.id;
+        } else if (payload.phase === 'delta') {
+          if (payload.id) activeAskId = payload.id;
+          streamText += payload.piece || '';
+          if (!updateStreamBubble()) renderLog();
+        } else if (payload.phase === 'error' && payload.error && streaming) {
+          error = String(payload.error);
+        }
+      }));
+    }
+
+    renderStatus();
+    renderContextChips();
+    renderModes();
+    renderLog();
+    void refreshStatus();
+
+    return {
+      el,
+      update(nextView) {
+        if (destroyed || !nextView) return;
+        view = nextView;
+        renderContextChips();
+      },
+      destroy() {
+        destroyed = true;
+        while (unsubs.length) {
+          const off = unsubs.pop();
+          if (typeof off === 'function') try { off(); } catch (_) { /* ignore */ }
+        }
+        clear(el);
+      }
+    };
+  }
+
+  return { createAssistantPane };
+});
+
+});
+define("components/workspaces/browser-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — Sandboxed Web Browser workspace pane.
+
+   Embeds Flipbook's hardened Chromium WebContentsView via
+   bridges.discoveryHub.browse. Tracks #fdeBrowseSlot geometry with
+   ResizeObserver only while visible and connected, hides cleanly on workspace
+   switch or destroy, and exposes Read Page (role="dialog"), Ask Assistant,
+   and Open in System Browser tools.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createBrowserPane = api.createBrowserPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+  }
+
+  /**
+   * Create the Sandboxed Web Browser workspace pane.
+   * @param {object} opts
+   */
+  function createBrowserPane(opts) {
+    const options = opts || {};
+    const stateStore = options.state || null;
+    const actions = options.actions || {};
+    const bridges = options.bridges || actions.bridges || {};
+
+    let destroyed = false;
+    let workspaceActive = true;
+    let resizeObserver = null;
+    let windowResizeHandler = null;
+    let unsubBrowse = null;
+    let activeDialog = null;
+    let activeDialogKeyHandler = null;
+    let showingView = false;
+
+    const local = {
+      address: '',
+      browseState: {
+        open: false,
+        visible: false,
+        url: '',
+        title: '',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null
+      },
+      capturedPage: null,
+      notice: ''
+    };
+
+    const el = make('section', 'fde-ws fde-browser');
+    el.setAttribute('aria-label', 'Sandboxed Web Browser');
+
+    // Header
+    const head = make('header', 'fde-ws__head');
+    const headText = make('div', 'fde-ws__head-text');
+    headText.appendChild(make('h2', 'fde-ws__title', 'Sandboxed Web Browser'));
+    headText.appendChild(make('p', 'fde-ws__sub', 'Isolated Chromium session with no library access. Open links, read extracted text, or send pages to the Assistant.'));
+    head.appendChild(headText);
+    el.appendChild(head);
+
+    // Navigation & address bar
+    const bar = make('form', 'fde-browser__bar');
+    bar.setAttribute('role', 'search');
+    bar.setAttribute('aria-label', 'Browser navigation');
+
+    const backBtn = make('button', 'fde-browser__nav-btn', 'Back');
+    backBtn.type = 'button';
+    backBtn.setAttribute('aria-label', 'Back');
+
+    const fwdBtn = make('button', 'fde-browser__nav-btn', 'Forward');
+    fwdBtn.type = 'button';
+    fwdBtn.setAttribute('aria-label', 'Forward');
+
+    const reloadBtn = make('button', 'fde-browser__nav-btn', 'Reload');
+    reloadBtn.type = 'button';
+    reloadBtn.setAttribute('aria-label', 'Reload');
+
+    const addressInput = make('input', 'fde-search__input fde-browser__address');
+    addressInput.type = 'text';
+    addressInput.placeholder = 'Enter https:// address or search query…';
+    addressInput.setAttribute('aria-label', 'Browser address');
+
+    const goBtn = make('button', 'fde-search__submit fde-browser__go', 'Go');
+    goBtn.type = 'submit';
+
+    bar.appendChild(backBtn);
+    bar.appendChild(fwdBtn);
+    bar.appendChild(reloadBtn);
+    bar.appendChild(addressInput);
+    bar.appendChild(goBtn);
+    el.appendChild(bar);
+
+    // Status bar
+    const statusBar = make('div', 'fde-browser__status', 'Nothing open yet. Enter a URL or click any link in Discovery.');
+    statusBar.setAttribute('role', 'status');
+    statusBar.setAttribute('aria-live', 'polite');
+    el.appendChild(statusBar);
+
+    // Host slot for Electron WebContentsView
+    const slot = make('div', 'fde-browse-slot');
+    slot.id = 'fdeBrowseSlot';
+    slot.setAttribute('aria-label', 'Embedded browser viewport');
+    const slotPlaceholder = make('p', 'fde-browse-slot__empty', 'The embedded web page renders inside this viewport when navigated.');
+    slot.appendChild(slotPlaceholder);
+    el.appendChild(slot);
+
+    // Tools footer
+    const tools = make('div', 'fde-browser__tools');
+    const readPageBtn = make('button', 'fde-card__action fde-card__action--primary', 'Read Page');
+    readPageBtn.type = 'button';
+
+    const askBtn = make('button', 'fde-card__action', 'Ask Assistant');
+    askBtn.type = 'button';
+
+    const sysBtn = make('button', 'fde-card__action', 'Open in System Browser');
+    sysBtn.type = 'button';
+
+    const captureMeta = make('span', 'fde-browser__capture-meta', '');
+    tools.appendChild(readPageBtn);
+    tools.appendChild(askBtn);
+    tools.appendChild(sysBtn);
+    tools.appendChild(captureMeta);
+    el.appendChild(tools);
+
+    function hubBridge() {
+      return bridges.discoveryHub || (typeof window !== 'undefined' && window.flipbook && window.flipbook.discoveryHub) || null;
+    }
+
+    function browseBridge() {
+      const hub = hubBridge();
+      return (hub && hub.browse) || null;
+    }
+
+    function isSlotVisibleAndConnected() {
+      if (destroyed || !workspaceActive) return false;
+      if (!el.isConnected || !slot.isConnected) return false;
+      if (el.hidden || el.style.display === 'none') return false;
+      const rect = slot.getBoundingClientRect ? slot.getBoundingClientRect() : null;
+      if (!rect || rect.width < 8 || rect.height < 8) return false;
+      return true;
+    }
+
+    function syncBoundsAndShow() {
+      const browse = browseBridge();
+      if (!browse) return;
+      if (!isSlotVisibleAndConnected()) {
+        if (showingView && typeof browse.hide === 'function') {
+          showingView = false;
+          void Promise.resolve(browse.hide()).catch(() => {});
+        }
+        return;
+      }
+      const rect = slot.getBoundingClientRect();
+      const payload = {
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height)
+      };
+      if (typeof browse.bounds === 'function') {
+        void Promise.resolve(browse.bounds(payload))
+          .then(() => {
+            if (!destroyed && isSlotVisibleAndConnected() && typeof browse.show === 'function') {
+              showingView = true;
+              return browse.show();
+            }
+            return null;
+          })
+          .catch(() => {});
+      } else if (typeof browse.show === 'function') {
+        showingView = true;
+        void Promise.resolve(browse.show()).catch(() => {});
+      }
+    }
+
+    function hideBrowserView() {
+      const browse = browseBridge();
+      showingView = false;
+      if (browse && typeof browse.hide === 'function') {
+        void Promise.resolve(browse.hide()).catch(() => {});
+      }
+    }
+
+    function closeReaderDialog() {
+      if (activeDialogKeyHandler && typeof document !== 'undefined') {
+        document.removeEventListener('keydown', activeDialogKeyHandler, true);
+        activeDialogKeyHandler = null;
+      }
+      if (activeDialog && activeDialog.parentNode) {
+        activeDialog.parentNode.removeChild(activeDialog);
+      }
+      activeDialog = null;
+      // Restore native BrowserView overlay after modal closes if still visible
+      if (!destroyed && workspaceActive) syncBoundsAndShow();
+    }
+
+    function openReaderDialog(page) {
+      if (typeof document === 'undefined' || !document.body) return;
+      closeReaderDialog();
+      // Hide native WebContentsView while HTML modal is open so it doesn't occlude the dialog
+      hideBrowserView();
+
+      const overlay = make('div', 'fde-modal-backdrop');
+      const dialog = make('div', 'fde-modal');
+      dialog.id = 'fdeReaderDialog';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-label', 'Page reader');
+
+      const dHead = make('header', 'fde-modal__head');
+      dHead.appendChild(make('h3', 'fde-modal__title', page.title || page.url || 'Captured page'));
+      const closeBtn = make('button', 'fde-card__action', 'Close');
+      closeBtn.type = 'button';
+      closeBtn.setAttribute('aria-label', 'Close');
+      closeBtn.addEventListener('click', closeReaderDialog);
+      dHead.appendChild(closeBtn);
+      dialog.appendChild(dHead);
+
+      if (page.url) {
+        dialog.appendChild(make('p', 'fde-modal__meta', page.url));
+      }
+
+      const dBody = make('div', 'fde-modal__body');
+      dBody.appendChild(make('pre', 'fde-modal__text', page.text || 'No readable text was found on that page.'));
+      dialog.appendChild(dBody);
+
+      const dFoot = make('footer', 'fde-modal__foot');
+      const copyBtn = make('button', 'fde-card__action', 'Copy Text');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', () => {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          void navigator.clipboard.writeText(page.text || '').then(() => {
+            local.notice = 'Page text copied to clipboard.';
+            render();
+          }).catch(() => {});
+        }
+      });
+      dFoot.appendChild(copyBtn);
+
+      const modalAskBtn = make('button', 'fde-card__action fde-card__action--primary', 'Ask Assistant');
+      modalAskBtn.type = 'button';
+      modalAskBtn.addEventListener('click', () => {
+        closeReaderDialog();
+        sendToAssistant(page);
+      });
+      dFoot.appendChild(modalAskBtn);
+      dialog.appendChild(dFoot);
+
+      overlay.appendChild(dialog);
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeReaderDialog();
+      });
+
+      activeDialogKeyHandler = (e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          closeReaderDialog();
+        }
+      };
+      document.addEventListener('keydown', activeDialogKeyHandler, true);
+      document.body.appendChild(overlay);
+      activeDialog = overlay;
+      if (typeof closeBtn.focus === 'function') closeBtn.focus({ preventScroll: true });
+    }
+
+    function sendToAssistant(page) {
+      if (!page) return;
+      if (stateStore && typeof stateStore.set === 'function') {
+        stateStore.set({ browserContext: page });
+      }
+      if (typeof actions.askAssistant === 'function') {
+        actions.askAssistant(page);
+      } else if (typeof actions.emit === 'function') {
+        actions.emit('askAssistant', page);
+      }
+    }
+
+    function applyBrowseState(next) {
+      if (!next || typeof next !== 'object') return;
+      local.browseState = Object.assign({}, local.browseState, next);
+      if (next.url && typeof document !== 'undefined' && document.activeElement !== addressInput) {
+        local.address = next.url;
+        addressInput.value = next.url;
+      }
+      render();
+    }
+
+    async function navigateTo(target) {
+      if (destroyed) return;
+      const addr = String(target !== undefined ? target : addressInput.value).trim();
+      if (!addr) return;
+      local.address = addr;
+      addressInput.value = addr;
+      local.notice = '';
+      local.browseState.error = null;
+      local.browseState.loading = true;
+      render();
+
+      const browse = browseBridge();
+      if (!browse || typeof browse.navigate !== 'function') {
+        local.browseState.loading = false;
+        local.browseState.error = 'Sandboxed browser bridge is unavailable in this build.';
+        render();
+        return;
+      }
+
+      let res = null;
+      try {
+        res = await browse.navigate(addr);
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Navigation failed.' };
+      }
+
+      if (destroyed) return;
+      local.browseState.loading = false;
+      if (res && res.ok === false) {
+        local.browseState.error = res.error || 'That page could not be opened.';
+      } else {
+        const next = (res && res.state) || (res && res.value && res.value.state) || null;
+        if (next) applyBrowseState(next);
+      }
+      render();
+      syncBoundsAndShow();
+    }
+
+    async function captureCurrentPage() {
+      const browse = browseBridge();
+      if (!browse || typeof browse.capture !== 'function') {
+        local.notice = 'Page capture is unavailable.';
+        render();
+        return null;
+      }
+      let res = null;
+      try {
+        res = await browse.capture();
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Could not read this page.' };
+      }
+      if (destroyed) return null;
+      if (!res || res.ok === false) {
+        local.notice = (res && res.error) || 'No page is open to read.';
+        render();
+        return null;
+      }
+      const val = res.value || res.data || res;
+      const page = {
+        url: val.url || local.browseState.url || local.address || '',
+        title: val.title || local.browseState.title || 'Web Page',
+        text: val.text || '',
+        chars: val.chars || (val.text ? val.text.length : 0)
+      };
+      local.capturedPage = page;
+      if (stateStore && typeof stateStore.set === 'function') {
+        stateStore.set({ browserContext: page });
+      }
+      render();
+      return page;
+    }
+
+    function render() {
+      if (destroyed) return;
+      const st = local.browseState;
+      const hasUrl = Boolean(safeHttpUrl(st.url));
+
+      backBtn.disabled = !st.canGoBack;
+      fwdBtn.disabled = !st.canGoForward;
+      reloadBtn.textContent = st.loading ? 'Stop' : 'Reload';
+      reloadBtn.setAttribute('aria-label', st.loading ? 'Stop loading' : 'Reload');
+      sysBtn.disabled = !hasUrl && !safeHttpUrl(local.address);
+
+      if (typeof document !== 'undefined' && document.activeElement !== addressInput && addressInput.value !== local.address) {
+        addressInput.value = local.address;
+      }
+
+      if (st.error) {
+        statusBar.textContent = st.error;
+        statusBar.className = 'fde-browser__status is-error';
+      } else if (st.loading) {
+        statusBar.textContent = 'Loading ' + (local.address || st.url || '') + '…';
+        statusBar.className = 'fde-browser__status';
+      } else if (local.notice) {
+        statusBar.textContent = local.notice;
+        statusBar.className = 'fde-browser__status';
+      } else if (st.title || st.url) {
+        statusBar.textContent = st.title ? (st.title + ' — ' + (st.url || '')) : st.url;
+        statusBar.className = 'fde-browser__status';
+      } else {
+        statusBar.textContent = 'Nothing open yet. Enter a URL or click any link in Discovery.';
+        statusBar.className = 'fde-browser__status';
+      }
+
+      slotPlaceholder.hidden = Boolean(st.open || st.url);
+
+      if (local.capturedPage) {
+        captureMeta.textContent = 'Captured: ' + (local.capturedPage.title || local.capturedPage.url)
+          + ' (' + Number(local.capturedPage.chars || 0).toLocaleString('en-US') + ' chars)';
+      } else {
+        captureMeta.textContent = '';
+      }
+    }
+
+    // Event bindings
+    bar.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void navigateTo();
+    });
+    addressInput.addEventListener('input', () => { local.address = addressInput.value; });
+    backBtn.addEventListener('click', () => {
+      const browse = browseBridge();
+      if (browse && typeof browse.back === 'function') void browse.back();
+    });
+    fwdBtn.addEventListener('click', () => {
+      const browse = browseBridge();
+      if (browse && typeof browse.forward === 'function') void browse.forward();
+    });
+    reloadBtn.addEventListener('click', () => {
+      const browse = browseBridge();
+      if (!browse) return;
+      if (local.browseState.loading && typeof browse.stop === 'function') {
+        void browse.stop();
+      } else if (typeof browse.reload === 'function') {
+        void browse.reload();
+      }
+    });
+    readPageBtn.addEventListener('click', async () => {
+      const page = await captureCurrentPage();
+      if (page && !destroyed) openReaderDialog(page);
+    });
+    askBtn.addEventListener('click', async () => {
+      const captured = await captureCurrentPage();
+      const page = captured || local.capturedPage || (local.browseState.url ? {
+        url: local.browseState.url,
+        title: local.browseState.title || local.browseState.url,
+        text: ''
+      } : null);
+      if (page) sendToAssistant(page);
+    });
+    sysBtn.addEventListener('click', () => {
+      const url = safeHttpUrl(local.browseState.url) || safeHttpUrl(local.address);
+      if (!url) return;
+      if (typeof actions.openExternal === 'function') {
+        void actions.openExternal(url);
+      } else if (bridges.shell && typeof bridges.shell.openExternal === 'function') {
+        void bridges.shell.openExternal(url);
+      }
+    });
+
+    // Observe slot geometry
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(() => {
+        if (!destroyed && workspaceActive) syncBoundsAndShow();
+      });
+      resizeObserver.observe(slot);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      windowResizeHandler = () => {
+        if (!destroyed && workspaceActive) syncBoundsAndShow();
+      };
+      window.addEventListener('resize', windowResizeHandler);
+    }
+
+    // Subscribe to browse events & hydrate initial state
+    const hub = hubBridge();
+    if (hub && typeof hub.onBrowse === 'function') {
+      unsubBrowse = hub.onBrowse((payload) => {
+        if (!destroyed) applyBrowseState(payload);
+      });
+    }
+    const initBrowse = browseBridge();
+    if (initBrowse && typeof initBrowse.state === 'function') {
+      void Promise.resolve(initBrowse.state()).then((res) => {
+        if (destroyed) return;
+        const st = res && res.ok !== false ? (res.value || res.data || res) : null;
+        if (st && typeof st === 'object') applyBrowseState(st);
+      }).catch(() => {});
+    }
+
+    function setVisible(visible) {
+      workspaceActive = Boolean(visible);
+      if (workspaceActive) {
+        syncBoundsAndShow();
+      } else {
+        closeReaderDialog();
+        hideBrowserView();
+      }
+    }
+
+    function update(view) {
+      if (destroyed) return;
+      const snapshot = view || (stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {}) || {};
+      if (snapshot.workspace !== undefined) {
+        const nextActive = snapshot.workspace === 'browser';
+        if (nextActive !== workspaceActive) {
+          setVisible(nextActive);
+        } else if (nextActive) {
+          syncBoundsAndShow();
+        }
+      }
+      render();
+    }
+
+    render();
+
+    return {
+      el,
+      update,
+      navigate: (url) => navigateTo(url),
+      setVisible,
+      hide: () => setVisible(false),
+      destroy() {
+        destroyed = true;
+        workspaceActive = false;
+        closeReaderDialog();
+        hideBrowserView();
+        if (resizeObserver) {
+          resizeObserver.disconnect();
+          resizeObserver = null;
+        }
+        if (windowResizeHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('resize', windowResizeHandler);
+          windowResizeHandler = null;
+        }
+        if (typeof unsubBrowse === 'function') {
+          try { unsubBrowse(); } catch (_) { /* ignore */ }
+          unsubBrowse = null;
+        }
+      }
+    };
+  }
+
+  return { createBrowserPane };
+});
+
+});
+define("components/workspaces/downloads-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — Parallel Downloads & OpenlibExtended Downloads workspace pane.
+
+   Manages the parallel discovery download queue (bridges.discoveryHub) with
+   pause/resume, cancel, retry, clear, concurrency (1-8), and live byte rate,
+   alongside OpenlibExtended download status & history (bridges.annas).
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createDownloadsPane = api.createDownloadsPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  function make(doc, tag, className, text) {
+    const node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function btn(doc, label, className, onClick) {
+    const b = make(doc, 'button', className || 'fde-ws__btn', label);
+    b.setAttribute('type', 'button');
+    if (typeof onClick === 'function') b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0 B';
+    if (n < 1024) return n + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let v = n / 1024;
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+    return v.toFixed(v >= 10 ? 0 : 1) + ' ' + units[i];
+  }
+
+  function formatRate(bytesPerSecond) {
+    const n = Number(bytesPerSecond) || 0;
+    if (n <= 0) return '—';
+    return formatBytes(n) + '/s';
+  }
+
+  function createDownloadsPane(opts) {
+    const options = opts || {};
+    const doc = options.document || (typeof document !== 'undefined' ? document : null);
+    const actions = options.actions || {};
+    const bridges = options.bridges || (actions && actions.bridges) || {};
+
+    let destroyed = false;
+    let queueItems = [];
+    let queueStats = {
+      running: 0, queued: 0, done: 0, failed: 0,
+      bytes: 0, bytesPerSecond: 0, concurrency: 4, paused: false
+    };
+    let annasItems = [];
+    let annasStatus = null;
+    const annasProgress = new Map();
+    const unsubs = [];
+
+    const el = make(doc, 'section', 'fde-ws fde-downloads');
+    el.setAttribute('aria-label', 'Downloads');
+
+    function hubApi() {
+      return bridges.discoveryHub || null;
+    }
+
+    function annasApi() {
+      return bridges.annas || null;
+    }
+
+    async function refreshHubDownloads() {
+      const hub = hubApi();
+      if (!hub || typeof hub.downloads !== 'function') return;
+      try {
+        const res = await hub.downloads();
+        if (destroyed || !res || res.ok === false) return;
+        const val = res.value || res.data || res;
+        if (Array.isArray(val.items)) queueItems = val.items;
+        if (val.stats && typeof val.stats === 'object') {
+          queueStats = Object.assign({}, queueStats, val.stats);
+        }
+        render();
+      } catch (_) { /* non-fatal */ }
+    }
+
+    async function refreshAnnasDownloads() {
+      const a = annasApi();
+      if (!a || typeof a.downloads !== 'function') return;
+      try {
+        const [dlRes, stRes] = await Promise.all([
+          a.downloads({ limit: 50 }).catch(() => null),
+          typeof a.downloadStatus === 'function' ? a.downloadStatus().catch(() => null) : Promise.resolve(null)
+        ]);
+        if (destroyed) return;
+        if (dlRes && dlRes.ok !== false) {
+          annasItems = dlRes.items || [];
+        }
+        if (stRes && stRes.ok !== false) {
+          annasStatus = stRes;
+        }
+        render();
+      } catch (_) { /* non-fatal */ }
+    }
+
+    async function runHubAction(fn) {
+      if (typeof fn !== 'function') return;
+      try { await fn(); } catch (_) { /* ignore */ }
+      void refreshHubDownloads();
+    }
+
+    function renderQueueRow(item) {
+      const row = make(doc, 'article', 'fde-downloads__row is-' + (item.state || 'queued'));
+      const top = make(doc, 'div', 'fde-downloads__row-top');
+      const info = make(doc, 'div', 'fde-downloads__row-info');
+      info.appendChild(make(doc, 'strong', 'fde-downloads__row-title', item.label || item.title || item.id || 'Download'));
+      const metaBits = [
+        item.detail,
+        item.state,
+        item.state === 'running'
+          ? formatBytes(item.bytes) + (item.total ? ' / ' + formatBytes(item.total) : '')
+          : null,
+        item.error
+      ].filter(Boolean);
+      if (metaBits.length) info.appendChild(make(doc, 'span', 'fde-downloads__row-meta', metaBits.join(' · ')));
+      top.appendChild(info);
+
+      const rowActs = make(doc, 'div', 'fde-downloads__row-actions');
+      const hub = hubApi();
+      if (item.bookId && actions && typeof actions.openBook === 'function') {
+        rowActs.appendChild(btn(doc, 'Open Book', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--xs', () => actions.openBook(item.bookId)));
+      }
+      if ((item.state === 'queued' || item.state === 'running') && hub && typeof hub.cancelDownload === 'function') {
+        rowActs.appendChild(btn(doc, 'Cancel', 'fde-ws__btn fde-ws__btn--xs', () => void runHubAction(() => hub.cancelDownload(item.id))));
+      }
+      if (item.state === 'failed' && hub && typeof hub.retryDownloads === 'function') {
+        rowActs.appendChild(btn(doc, 'Retry', 'fde-ws__btn fde-ws__btn--xs', () => void runHubAction(() => hub.retryDownloads())));
+      }
+      top.appendChild(rowActs);
+      row.appendChild(top);
+
+      const bar = make(doc, 'div', 'fde-downloads__bar');
+      const fill = make(doc, 'div', 'fde-downloads__fill');
+      const pct = item.percent != null ? Math.max(0, Math.min(100, Number(item.percent))) : (item.state === 'done' ? 100 : 0);
+      fill.style.width = (item.state === 'running' && item.percent == null ? 24 : pct) + '%';
+      if (item.state === 'running' && item.percent == null) bar.classList.add('is-indeterminate');
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      return row;
+    }
+
+    function renderAnnasSection(host) {
+      const a = annasApi();
+      if (!a) return;
+      const sec = make(doc, 'section', 'fde-downloads__section');
+      const secHead = make(doc, 'div', 'fde-downloads__section-head');
+      const activeList = Array.from(annasProgress.entries()).filter(([, st]) => !['done', 'error', 'cancelled'].includes(st.phase));
+      const statusLabel = annasStatus && annasStatus.activeCount != null
+        ? ' (' + annasStatus.activeCount + ' active)'
+        : (activeList.length ? ' (' + activeList.length + ' active)' : '');
+      secHead.appendChild(make(doc, 'h3', 'fde-downloads__section-title', 'OpenlibExtended / Anna’s Archive Downloads' + statusLabel));
+      if (typeof a.revealLibrary === 'function') {
+        secHead.appendChild(btn(doc, 'Reveal Library', 'fde-ws__btn fde-ws__btn--xs', () => void a.revealLibrary()));
+      }
+      sec.appendChild(secHead);
+
+      activeList.forEach(([md5, st]) => {
+        const row = make(doc, 'article', 'fde-downloads__row is-running');
+        const top = make(doc, 'div', 'fde-downloads__row-top');
+        const info = make(doc, 'div', 'fde-downloads__row-info');
+        info.appendChild(make(doc, 'strong', 'fde-downloads__row-title', st.title || md5));
+        const pct = st.percent == null ? null : Math.max(0, Math.min(100, Number(st.percent)));
+        const meta = st.phase === 'download'
+          ? (pct == null ? formatBytes(st.received) : formatBytes(st.received) + ' / ' + formatBytes(st.total || 0) + ' · ' + pct + '%')
+          : String(st.phase || 'active');
+        info.appendChild(make(doc, 'span', 'fde-downloads__row-meta', meta));
+        top.appendChild(info);
+        if (typeof a.cancelDownload === 'function') {
+          const acts = make(doc, 'div', 'fde-downloads__row-actions');
+          acts.appendChild(btn(doc, 'Cancel', 'fde-ws__btn fde-ws__btn--xs', () => void a.cancelDownload(md5)));
+          top.appendChild(acts);
+        }
+        row.appendChild(top);
+        const bar = make(doc, 'div', 'fde-downloads__bar');
+        const fill = make(doc, 'div', 'fde-downloads__fill');
+        fill.style.width = (pct == null ? 20 : pct) + '%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        sec.appendChild(row);
+      });
+
+      if (!annasItems.length && !activeList.length) {
+        sec.appendChild(make(doc, 'p', 'fde-ws__muted', 'No OpenlibExtended downloads recorded yet.'));
+      } else {
+        annasItems.slice(0, 12).forEach((item) => {
+          const row = make(doc, 'article', 'fde-downloads__row is-' + (item.state || 'done'));
+          const top = make(doc, 'div', 'fde-downloads__row-top');
+          const info = make(doc, 'div', 'fde-downloads__row-info');
+          info.appendChild(make(doc, 'strong', 'fde-downloads__row-title', item.title || item.md5));
+          const bits = [item.format ? String(item.format).toUpperCase() : null, item.bytes ? formatBytes(item.bytes) : null, item.mirror, item.state, item.error].filter(Boolean);
+          info.appendChild(make(doc, 'span', 'fde-downloads__row-meta', bits.join(' · ')));
+          top.appendChild(info);
+          const acts = make(doc, 'div', 'fde-downloads__row-actions');
+          if (item.bookId && actions && typeof actions.openBook === 'function') {
+            acts.appendChild(btn(doc, 'Open Book', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--xs', () => actions.openBook(item.bookId)));
+          }
+          if (typeof a.removeDownload === 'function') {
+            acts.appendChild(btn(doc, 'Remove', 'fde-ws__btn fde-ws__btn--xs', async () => {
+              await a.removeDownload(item.id || item.md5);
+              void refreshAnnasDownloads();
+            }));
+          }
+          top.appendChild(acts);
+          row.appendChild(top);
+          sec.appendChild(row);
+        });
+      }
+      host.appendChild(sec);
+    }
+
+    function render() {
+      if (destroyed || !doc) return;
+      clear(el);
+
+      const hub = hubApi();
+      const head = make(doc, 'header', 'fde-ws__head');
+      const headText = make(doc, 'div', 'fde-ws__head-text');
+      headText.appendChild(make(doc, 'h2', 'fde-ws__title', 'Downloads'));
+      const statsText = [
+        (queueStats.running || 0) + ' running',
+        (queueStats.queued || 0) + ' queued',
+        formatRate(queueStats.bytesPerSecond),
+        formatBytes(queueStats.bytes) + ' written'
+      ].join(' · ');
+      headText.appendChild(make(doc, 'p', 'fde-ws__sub', statsText));
+      head.appendChild(headText);
+
+      const controls = make(doc, 'div', 'fde-downloads__controls');
+      if (hub) {
+        controls.appendChild(btn(
+          doc,
+          queueStats.paused ? 'Resume' : 'Pause',
+          'fde-ws__btn fde-ws__btn--sm',
+          () => void runHubAction(() => (queueStats.paused ? hub.resumeDownloads() : hub.pauseDownloads()))
+        ));
+        controls.appendChild(btn(doc, 'Cancel All', 'fde-ws__btn fde-ws__btn--sm', () => void runHubAction(() => hub.cancelAllDownloads())));
+        controls.appendChild(btn(doc, 'Retry Failed', 'fde-ws__btn fde-ws__btn--sm', () => void runHubAction(() => hub.retryDownloads())));
+        controls.appendChild(btn(doc, 'Clear Finished', 'fde-ws__btn fde-ws__btn--sm', () => void runHubAction(() => hub.clearDownloads())));
+
+        const concWrap = make(doc, 'label', 'fde-downloads__concurrency');
+        concWrap.appendChild(make(doc, 'span', null, 'Parallel:'));
+        const concSelect = make(doc, 'select', 'fde-ws__select');
+        concSelect.setAttribute('aria-label', 'Parallel download concurrency');
+        for (let n = 1; n <= 8; n += 1) {
+          const opt = make(doc, 'option', null, String(n));
+          opt.value = String(n);
+          if (Number(queueStats.concurrency || 4) === n) opt.selected = true;
+          concSelect.appendChild(opt);
+        }
+        concSelect.addEventListener('change', () => {
+          const val = Math.max(1, Math.min(8, Number(concSelect.value) || 4));
+          queueStats.concurrency = val;
+          if (typeof hub.setConcurrency === 'function') {
+            void runHubAction(() => hub.setConcurrency(val));
+          }
+        });
+        concWrap.appendChild(concSelect);
+        controls.appendChild(concWrap);
+      }
+      controls.appendChild(btn(doc, 'Refresh', 'fde-ws__btn fde-ws__btn--sm', () => {
+        void refreshHubDownloads();
+        void refreshAnnasDownloads();
+      }));
+      head.appendChild(controls);
+      el.appendChild(head);
+
+      const queueSec = make(doc, 'section', 'fde-downloads__section');
+      queueSec.appendChild(make(doc, 'h3', 'fde-downloads__section-title', 'Parallel Download Queue (' + queueItems.length + ')'));
+      if (!hub) {
+        queueSec.appendChild(make(doc, 'p', 'fde-ws__muted', 'Discovery download bridge is unavailable.'));
+      } else if (!queueItems.length) {
+        queueSec.appendChild(make(doc, 'p', 'fde-ws__empty', 'The parallel queue is empty. Queue PDFs or papers from All Results, Academic, or Anna’s Archive.'));
+      } else {
+        queueItems.forEach((item) => queueSec.appendChild(renderQueueRow(item)));
+      }
+      el.appendChild(queueSec);
+
+      renderAnnasSection(el);
+    }
+
+    const hub = hubApi();
+    if (hub && typeof hub.onDownloads === 'function') {
+      unsubs.push(hub.onDownloads((payload) => {
+        if (destroyed || !payload) return;
+        if (Array.isArray(payload.items)) queueItems = payload.items;
+        if (payload.stats && typeof payload.stats === 'object') {
+          queueStats = Object.assign({}, queueStats, payload.stats);
+        }
+        render();
+      }));
+    }
+
+    const a = annasApi();
+    if (a) {
+      if (typeof a.onProgress === 'function') {
+        unsubs.push(a.onProgress((payload) => {
+          if (destroyed || !payload || !payload.md5) return;
+          const prev = annasProgress.get(payload.md5) || {};
+          annasProgress.set(payload.md5, Object.assign({}, prev, payload));
+          render();
+        }));
+      }
+      if (typeof a.onChanged === 'function') {
+        unsubs.push(a.onChanged(() => void refreshAnnasDownloads()));
+      }
+    }
+
+    render();
+    void refreshHubDownloads();
+    void refreshAnnasDownloads();
+
+    return {
+      el,
+      update() {
+        /* queue updates arrive via onDownloads/onProgress; refresh lazily when updated */
+      },
+      destroy() {
+        destroyed = true;
+        while (unsubs.length) {
+          const off = unsubs.pop();
+          if (typeof off === 'function') try { off(); } catch (_) { /* ignore */ }
+        }
+        clear(el);
+      }
+    };
+  }
+
+  return { createDownloadsPane };
+});
+
+});
+define("components/workspaces/engines-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — Free Search Engines + SearXNG + URL Fetcher workspace pane.
+
+   Hosts all 10 LDR public engines grouped by category, inline SearXNG instance
+   URL configuration (ldr.configGet / ldr.configSet + settings), engine search
+   results with Browser/Read modal actions, and the URL Fetcher card.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createEnginesPane = api.createEnginesPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  const ENGINE_GROUPS = [
+    {
+      id: 'academic',
+      title: 'Academic',
+      hint: 'Preprints, biomedical literature and citation graphs',
+      engines: [
+        { id: 'arxiv', label: 'arXiv', hint: 'Preprints in physics, maths, computer science and biology' },
+        { id: 'pubmed', label: 'PubMed', hint: 'Biomedical and life-sciences abstracts' },
+        { id: 'semantic-scholar', label: 'Semantic Scholar', hint: 'Papers with TLDR summaries and citation graphs' }
+      ]
+    },
+    {
+      id: 'general',
+      title: 'General & Meta',
+      hint: 'Encyclopedia and federated SearXNG instance',
+      searxngConfig: true,
+      engines: [
+        { id: 'wikipedia', label: 'Wikipedia', hint: 'Encyclopedia articles, summary first' },
+        { id: 'searxng', label: 'SearXNG', hint: 'Meta search across an instance you choose', needs: 'an instance URL' }
+      ]
+    },
+    {
+      id: 'technical',
+      title: 'Technical',
+      hint: 'Code repositories, issues and your own index',
+      engines: [
+        { id: 'github', label: 'GitHub', hint: 'Repositories, issues and code' },
+        { id: 'elasticsearch', label: 'Elasticsearch', hint: 'An index you host yourself', needs: 'a host and an index' }
+      ]
+    },
+    {
+      id: 'archived',
+      title: 'Archived Pages',
+      hint: 'Snapshots of pages the live web no longer serves',
+      engines: [
+        { id: 'wayback', label: 'Wayback Machine', hint: 'Historical snapshots by URL, host, or keyword', takesUrl: true }
+      ]
+    },
+    {
+      id: 'news',
+      title: 'News',
+      hint: 'Journalism and free news archives',
+      engines: [
+        { id: 'guardian', label: 'The Guardian', hint: 'Guardian articles', needs: 'an API key' },
+        { id: 'wikinews', label: 'Wikinews', hint: 'Free news articles' }
+      ]
+    }
+  ];
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+  }
+
+  function engineMetaOf(id) {
+    for (const group of ENGINE_GROUPS) {
+      const found = group.engines.find((e) => e.id === id);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function extractSearxngUrl(cfg) {
+    if (!cfg || typeof cfg !== 'object') return '';
+    if (typeof cfg['engines.searxng.instanceUrl'] === 'string' && cfg['engines.searxng.instanceUrl'].trim()) {
+      return cfg['engines.searxng.instanceUrl'].trim();
+    }
+    if (cfg.engines && cfg.engines.searxng && typeof cfg.engines.searxng.instanceUrl === 'string') {
+      return cfg.engines.searxng.instanceUrl.trim();
+    }
+    if (typeof cfg.searxngUrl === 'string' && cfg.searxngUrl.trim()) {
+      return cfg.searxngUrl.trim();
+    }
+    return '';
+  }
+
+  /**
+   * Create the Free Search Engines + SearXNG + URL Fetcher workspace pane.
+   * @param {object} opts
+   */
+  function createEnginesPane(opts) {
+    const options = opts || {};
+    const stateStore = options.state || null;
+    const actions = options.actions || {};
+    const bridges = options.bridges || actions.bridges || {};
+
+    let destroyed = false;
+    let searchSeq = 0;
+    let lastGlobalQuery = '';
+    let activeDialog = null;
+    let activeDialogKeyHandler = null;
+
+    const local = {
+      query: '',
+      activeEngine: 'arxiv',
+      availableIds: null,
+      loading: false,
+      error: null,
+      tookMs: 0,
+      results: null,
+      searxngUrl: '',
+      searxngNotice: '',
+      searxngSaving: false,
+      fetch: {
+        url: '',
+        loading: false,
+        title: '',
+        text: '',
+        chars: 0,
+        error: null
+      }
+    };
+
+    const el = make('section', 'fde-ws fde-engines');
+    el.setAttribute('aria-label', 'Free Search Engines workspace');
+
+    const head = make('header', 'fde-ws__head');
+    const headText = make('div', 'fde-ws__head-text');
+    headText.appendChild(make('h2', 'fde-ws__title', 'Free Search Engines & URL Fetcher'));
+    headText.appendChild(make('p', 'fde-ws__sub', 'Ten public engines with no account required, inline SearXNG setup, and direct URL text extraction.'));
+    head.appendChild(headText);
+    const metaLabel = make('span', 'fde-ws__meta', '');
+    head.appendChild(metaLabel);
+    el.appendChild(head);
+
+    // Query bar
+    const form = make('form', 'fde-ws__bar fde-engines__bar');
+    form.setAttribute('role', 'search');
+    form.setAttribute('aria-label', 'Search free engines');
+    const input = make('input', 'fde-search__input');
+    input.type = 'search';
+    input.placeholder = 'Ask the selected engine…';
+    input.setAttribute('aria-label', 'Engine search query');
+    const searchBtn = make('button', 'fde-search__submit', 'Search');
+    searchBtn.type = 'submit';
+    form.appendChild(input);
+    form.appendChild(searchBtn);
+    el.appendChild(form);
+
+    // Engine groups container
+    const groupsWrap = make('div', 'fde-engines__groups');
+    el.appendChild(groupsWrap);
+
+    // Results & URL Fetcher two-column or stacked body
+    const workspaceGrid = make('div', 'fde-engines__body');
+    const resultsSection = make('div', 'fde-engines__results');
+    const fetchSection = make('aside', 'fde-engines__fetcher');
+    fetchSection.setAttribute('aria-label', 'URL Fetcher');
+    workspaceGrid.appendChild(resultsSection);
+    workspaceGrid.appendChild(fetchSection);
+    el.appendChild(workspaceGrid);
+
+    function ldrBridge() {
+      return bridges.ldr || (typeof window !== 'undefined' && window.flipbook && window.flipbook.ldr) || null;
+    }
+
+    function hubBridge() {
+      return bridges.discoveryHub || (typeof window !== 'undefined' && window.flipbook && window.flipbook.discoveryHub) || null;
+    }
+
+    function openInBrowser(url) {
+      const safe = safeHttpUrl(url);
+      if (!safe) return;
+      if (typeof actions.openInBrowser === 'function') actions.openInBrowser(safe);
+      else if (typeof actions.openExternal === 'function') actions.openExternal(safe);
+    }
+
+    function closeReadDialog() {
+      if (activeDialogKeyHandler && typeof document !== 'undefined') {
+        document.removeEventListener('keydown', activeDialogKeyHandler, true);
+        activeDialogKeyHandler = null;
+      }
+      if (activeDialog && activeDialog.parentNode) {
+        activeDialog.parentNode.removeChild(activeDialog);
+      }
+      activeDialog = null;
+    }
+
+    function openReadDialog(page) {
+      if (typeof document === 'undefined' || !document.body) return;
+      closeReadDialog();
+      const overlay = make('div', 'fde-modal-backdrop');
+      const dialog = make('div', 'fde-modal');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-label', page.title || page.url || 'Page reader');
+
+      const dHead = make('header', 'fde-modal__head');
+      dHead.appendChild(make('h3', 'fde-modal__title', page.title || page.url || 'Extracted page'));
+      const closeBtn = make('button', 'fde-card__action', 'Close');
+      closeBtn.type = 'button';
+      closeBtn.setAttribute('aria-label', 'Close reader dialog');
+      closeBtn.addEventListener('click', closeReadDialog);
+      dHead.appendChild(closeBtn);
+      dialog.appendChild(dHead);
+
+      if (page.url) {
+        dialog.appendChild(make('p', 'fde-modal__meta', page.url));
+      }
+
+      const dBody = make('div', 'fde-modal__body');
+      dBody.appendChild(make('pre', 'fde-modal__text', page.text || 'No readable text was returned for this page.'));
+      dialog.appendChild(dBody);
+
+      const dFoot = make('footer', 'fde-modal__foot');
+      if (page.url) {
+        const webBtn = make('button', 'fde-card__action', 'Open in Web Browser');
+        webBtn.type = 'button';
+        webBtn.addEventListener('click', () => {
+          closeReadDialog();
+          openInBrowser(page.url);
+        });
+        dFoot.appendChild(webBtn);
+      }
+      if (typeof actions.askAssistant === 'function') {
+        const askBtn = make('button', 'fde-card__action', 'Ask Assistant');
+        askBtn.type = 'button';
+        askBtn.addEventListener('click', () => {
+          closeReadDialog();
+          actions.askAssistant(page);
+        });
+        dFoot.appendChild(askBtn);
+      }
+      dialog.appendChild(dFoot);
+
+      overlay.appendChild(dialog);
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeReadDialog();
+      });
+
+      activeDialogKeyHandler = (e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          closeReadDialog();
+        }
+      };
+      document.addEventListener('keydown', activeDialogKeyHandler, true);
+      document.body.appendChild(overlay);
+      activeDialog = overlay;
+      if (typeof closeBtn.focus === 'function') closeBtn.focus({ preventScroll: true });
+    }
+
+    async function readUrlInModal(url) {
+      const safe = safeHttpUrl(url);
+      if (!safe) return;
+      const hub = hubBridge();
+      if (!hub || typeof hub.read !== 'function') {
+        openInBrowser(safe);
+        return;
+      }
+      local.fetch.url = safe;
+      await runUrlFetch(safe, true);
+    }
+
+    async function hydrateEnginesAndConfig() {
+      const ldr = ldrBridge();
+      if (!ldr) return;
+      if (typeof ldr.engines === 'function') {
+        try {
+          const res = await ldr.engines();
+          const list = res && res.ok !== false ? (res.value || res.data || res) : [];
+          if (Array.isArray(list) && list.length && !destroyed) {
+            local.availableIds = new Set(list.map((e) => e && e.id).filter(Boolean));
+          }
+        } catch (_) { /* keep default catalog */ }
+      }
+      if (typeof ldr.configGet === 'function') {
+        try {
+          const cfgRes = await ldr.configGet();
+          const cfg = cfgRes && cfgRes.ok !== false ? (cfgRes.value || cfgRes.data || cfgRes) : {};
+          const found = extractSearxngUrl(cfg);
+          if (found && !local.searxngUrl && !destroyed) {
+            local.searxngUrl = found;
+          }
+        } catch (_) { /* ignore */ }
+      }
+      if (!local.searxngUrl && bridges.settings && typeof bridges.settings.get === 'function') {
+        try {
+          const sUrl = await bridges.settings.get('ldr.searxng.url');
+          if (typeof sUrl === 'string' && sUrl.trim() && !destroyed) {
+            local.searxngUrl = sUrl.trim();
+          }
+        } catch (_) { /* ignore */ }
+      }
+      if (!destroyed) render();
+    }
+
+    async function saveSearxngUrl(rawUrl) {
+      if (destroyed || local.searxngSaving) return;
+      const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
+      if (trimmed && !/^https:\/\//i.test(trimmed)) {
+        local.searxngNotice = 'SearXNG instance URL must start with https://';
+        render();
+        return;
+      }
+
+      local.searxngSaving = true;
+      local.searxngNotice = 'Saving instance URL…';
+      render();
+
+      const ldr = ldrBridge();
+      let ok = true;
+      let errMsg = '';
+      if (ldr && typeof ldr.configSet === 'function') {
+        try {
+          const patch = {
+            'engines.searxng.instanceUrl': trimmed,
+            engines: { searxng: { instanceUrl: trimmed } }
+          };
+          const res = await ldr.configSet(patch);
+          if (res && res.ok === false) {
+            ok = false;
+            errMsg = res.error || 'Could not save LDR config.';
+          }
+        } catch (err) {
+          ok = false;
+          errMsg = (err && err.message) || 'Could not save LDR config.';
+        }
+      }
+      if (bridges.settings && typeof bridges.settings.set === 'function') {
+        try {
+          await bridges.settings.set('ldr.searxng.url', trimmed);
+        } catch (_) { /* best-effort mirror to settings */ }
+      }
+
+      if (destroyed) return;
+      local.searxngSaving = false;
+      local.searxngUrl = trimmed;
+      local.searxngNotice = ok
+        ? (trimmed ? 'SearXNG instance saved (' + trimmed + ').' : 'SearXNG instance cleared (using default).')
+        : errMsg;
+      render();
+    }
+
+    async function runEngineSearch(engineId, overrideQuery) {
+      if (destroyed) return;
+      if (engineId) local.activeEngine = engineId;
+      const targetEngine = local.activeEngine || 'arxiv';
+      const query = String(overrideQuery !== undefined ? overrideQuery : input.value).trim();
+      local.query = query;
+      input.value = query;
+
+      if (query.length < 2) {
+        local.error = 'Type at least two characters, then run a search or pick an engine.';
+        local.results = null;
+        render();
+        return;
+      }
+
+      if (typeof actions.setQueryText === 'function' && query !== lastGlobalQuery) {
+        lastGlobalQuery = query;
+        actions.setQueryText(query);
+      }
+
+      const ldr = ldrBridge();
+      if (!ldr || typeof ldr.search !== 'function') {
+        local.error = 'The LDR engine search bridge is unavailable in this build.';
+        render();
+        return;
+      }
+
+      const token = ++searchSeq;
+      local.loading = true;
+      local.error = null;
+      local.results = null;
+      render();
+
+      const started = Date.now();
+      let res = null;
+      try {
+        res = await ldr.search({ engine: targetEngine, query, limit: 15 });
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Engine request failed.' };
+      }
+
+      if (destroyed || token !== searchSeq) return;
+      local.loading = false;
+      local.tookMs = Date.now() - started;
+
+      if (!res || res.ok === false) {
+        local.error = (res && res.error) || 'That engine did not answer.';
+        local.results = null;
+      } else {
+        const val = res.value || res.data || res;
+        local.results = Array.isArray(val.results) ? val.results : [];
+        if (val.degraded && val.reason && !local.results.length) {
+          local.error = String(val.reason);
+        }
+      }
+      render();
+    }
+
+    async function runUrlFetch(overrideUrl, openModalAfter) {
+      if (destroyed) return;
+      const url = String(overrideUrl !== undefined ? overrideUrl : local.fetch.url).trim();
+      local.fetch.url = url;
+      local.fetch.error = null;
+      if (!safeHttpUrl(url)) {
+        local.fetch.error = 'Enter a valid http:// or https:// URL.';
+        render();
+        return;
+      }
+      const hub = hubBridge();
+      if (!hub || typeof hub.read !== 'function') {
+        local.fetch.error = 'URL Fetcher bridge (discoveryHub.read) is unavailable.';
+        render();
+        return;
+      }
+
+      local.fetch.loading = true;
+      local.fetch.text = '';
+      local.fetch.title = '';
+      render();
+
+      let res = null;
+      try {
+        res = await hub.read(url);
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Could not fetch that URL.' };
+      }
+
+      if (destroyed) return;
+      local.fetch.loading = false;
+      if (!res || res.ok === false) {
+        local.fetch.error = (res && res.error) || 'That page could not be read.';
+        render();
+        return;
+      }
+
+      const val = res.value || res.data || res;
+      local.fetch.url = val.url || url;
+      local.fetch.title = val.title || '';
+      local.fetch.text = val.text || '';
+      local.fetch.chars = val.chars || local.fetch.text.length;
+      render();
+      if (openModalAfter) {
+        openReadDialog({
+          url: local.fetch.url,
+          title: local.fetch.title,
+          text: local.fetch.text
+        });
+      }
+    }
+
+    function renderGroups() {
+      clear(groupsWrap);
+      for (const group of ENGINE_GROUPS) {
+        const shown = group.engines.filter((eng) => {
+          if (!local.availableIds || !local.availableIds.size) return true;
+          return local.availableIds.has(eng.id);
+        });
+        if (!shown.length) continue;
+
+        const sec = make('section', 'fde-engines__group');
+        const gHead = make('div', 'fde-engines__group-head');
+        gHead.appendChild(make('h3', 'fde-engines__group-title', group.title));
+        gHead.appendChild(make('span', 'fde-engines__group-hint', group.hint));
+        sec.appendChild(gHead);
+
+        const chips = make('div', 'fde-engines__chips');
+        for (const eng of shown) {
+          const isActive = local.activeEngine === eng.id;
+          const chip = make('button', 'fde-engines__chip' + (isActive ? ' is-active' : ''));
+          chip.type = 'button';
+          chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+          chip.title = eng.needs ? (eng.hint + ' — needs ' + eng.needs) : eng.hint;
+          chip.appendChild(make('span', 'fde-engines__chip-label', eng.label));
+          if (eng.needs) {
+            const needText = eng.id === 'searxng' && local.searxngUrl ? 'configured' : (/key/i.test(eng.needs) ? 'key' : 'setup');
+            chip.appendChild(make('span', 'fde-engines__chip-badge', needText));
+          }
+          chip.addEventListener('click', () => {
+            local.activeEngine = eng.id;
+            if (local.query.trim().length >= 2) void runEngineSearch(eng.id, local.query);
+            else render();
+          });
+          chips.appendChild(chip);
+        }
+        sec.appendChild(chips);
+
+        if (group.searxngConfig) {
+          const cfgForm = make('form', 'fde-engines__searxng');
+          cfgForm.setAttribute('aria-label', 'SearXNG instance configuration');
+          const cfgLabel = make('label', 'fde-engines__searxng-label', 'SearXNG Instance URL');
+          const cfgInput = make('input', 'fde-search__field fde-engines__searxng-input');
+          cfgInput.type = 'url';
+          cfgInput.placeholder = 'https://searx.be (or your self-hosted instance)';
+          cfgInput.value = local.searxngUrl;
+          cfgInput.setAttribute('aria-label', 'SearXNG instance URL');
+          const cfgSave = make('button', 'fde-card__action', local.searxngSaving ? 'Saving…' : 'Save URL');
+          cfgSave.type = 'submit';
+          cfgSave.disabled = local.searxngSaving;
+          cfgForm.appendChild(cfgLabel);
+          cfgForm.appendChild(cfgInput);
+          cfgForm.appendChild(cfgSave);
+          cfgForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            void saveSearxngUrl(cfgInput.value);
+          });
+          sec.appendChild(cfgForm);
+          if (local.searxngNotice) {
+            sec.appendChild(make('p', 'fde-ws__note fde-engines__searxng-note', local.searxngNotice));
+          }
+        }
+
+        groupsWrap.appendChild(sec);
+      }
+    }
+
+    function renderResults() {
+      clear(resultsSection);
+      const activeMeta = engineMetaOf(local.activeEngine);
+      const activeLabel = activeMeta ? activeMeta.label : local.activeEngine;
+      resultsSection.appendChild(make('h3', 'fde-engines__section-title', activeLabel + ' results'));
+
+      if (activeMeta && activeMeta.needs && !(activeMeta.id === 'searxng' && local.searxngUrl)) {
+        resultsSection.appendChild(make('p', 'fde-ws__note', activeLabel + ' uses ' + activeMeta.needs + '.'));
+      }
+
+      if (local.error) {
+        resultsSection.appendChild(make('p', 'fde-ws__error', local.error));
+      }
+
+      if (local.loading) {
+        resultsSection.appendChild(make('p', 'fde-ws__note', 'Querying ' + activeLabel + '…'));
+        return;
+      }
+
+      if (Array.isArray(local.results)) {
+        if (!local.results.length && !local.error) {
+          const hint = activeMeta && activeMeta.takesUrl
+            ? activeLabel + ' indexes URLs, hosts, or keywords — try a domain like example.com or broader keywords.'
+            : activeLabel + ' returned no results for “' + local.query + '”.';
+          resultsSection.appendChild(make('p', 'fde-ws__note', hint));
+          return;
+        }
+        if (local.results.length) {
+          resultsSection.appendChild(make('p', 'fde-ws__note', local.results.length + ' results' + (local.tookMs ? ' · ' + local.tookMs + ' ms' : '')));
+          const list = make('div', 'fde-engines__list');
+          for (const item of local.results.slice(0, 30)) {
+            const row = make('article', 'fde-card fde-engines__result');
+            const body = make('div', 'fde-card__body');
+            const url = safeHttpUrl(item.url);
+
+            const h4 = make('h4', 'fde-card__title');
+            const titleBtn = make('button', 'fde-card__title-btn', item.title || url || 'Untitled result');
+            titleBtn.type = 'button';
+            titleBtn.title = url;
+            titleBtn.addEventListener('click', () => {
+              if (url) openInBrowser(url);
+            });
+            h4.appendChild(titleBtn);
+            body.appendChild(h4);
+
+            if (item.snippet) {
+              body.appendChild(make('p', 'fde-card__abstract', item.snippet));
+            }
+
+            const metaBits = [];
+            if (item.source) metaBits.push(String(item.source));
+            if (item.publishedAt) metaBits.push(String(item.publishedAt).slice(0, 10));
+            if (url) {
+              try { metaBits.push(new URL(url).host); } catch (_) { /* ignore */ }
+            }
+            if (metaBits.length) {
+              body.appendChild(make('p', 'fde-card__meta', metaBits.join(' · ')));
+            }
+
+            if (url) {
+              const bar = make('div', 'fde-card__actions');
+              const openBtn = make('button', 'fde-card__action fde-card__action--primary', 'Open in Browser');
+              openBtn.type = 'button';
+              openBtn.addEventListener('click', () => openInBrowser(url));
+              bar.appendChild(openBtn);
+
+              const readBtn = make('button', 'fde-card__action', 'Read Page');
+              readBtn.type = 'button';
+              readBtn.addEventListener('click', () => void readUrlInModal(url));
+              bar.appendChild(readBtn);
+              body.appendChild(bar);
+            }
+            row.appendChild(body);
+            list.appendChild(row);
+          }
+          resultsSection.appendChild(list);
+        }
+      } else if (!local.error) {
+        resultsSection.appendChild(make('p', 'fde-ws__note', 'Pick any engine above and submit a query to inspect results here.'));
+      }
+    }
+
+    function renderFetcher() {
+      clear(fetchSection);
+      fetchSection.appendChild(make('h3', 'fde-engines__section-title', 'URL Fetcher'));
+      fetchSection.appendChild(make('p', 'fde-ws__note', 'Extract clean plain text from any public webpage without opening a browser view.'));
+
+      const fForm = make('form', 'fde-engines__fetch-form');
+      const fInput = make('input', 'fde-search__input');
+      fInput.type = 'url';
+      fInput.placeholder = 'https://example.org/article';
+      fInput.value = local.fetch.url;
+      fInput.setAttribute('aria-label', 'URL to fetch');
+      fInput.addEventListener('input', () => { local.fetch.url = fInput.value; });
+
+      const fBtn = make('button', 'fde-search__submit', local.fetch.loading ? 'Fetching…' : 'Fetch');
+      fBtn.type = 'submit';
+      fBtn.disabled = local.fetch.loading;
+      fForm.appendChild(fInput);
+      fForm.appendChild(fBtn);
+      fForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        void runUrlFetch(fInput.value, false);
+      });
+      fetchSection.appendChild(fForm);
+
+      if (local.fetch.error) {
+        fetchSection.appendChild(make('p', 'fde-ws__error', local.fetch.error));
+      }
+      if (local.fetch.loading) {
+        fetchSection.appendChild(make('p', 'fde-ws__note', 'Fetching page text…'));
+      }
+      if (local.fetch.text) {
+        const card = make('article', 'fde-card fde-engines__fetch-card');
+        const body = make('div', 'fde-card__body');
+        if (local.fetch.title) body.appendChild(make('h4', 'fde-card__title', local.fetch.title));
+        body.appendChild(make('p', 'fde-card__meta', local.fetch.url + ' · ' + Number(local.fetch.chars || local.fetch.text.length).toLocaleString('en-US') + ' chars'));
+        body.appendChild(make('p', 'fde-engines__fetch-preview', local.fetch.text.slice(0, 1600)));
+
+        const fActions = make('div', 'fde-card__actions');
+        const fullBtn = make('button', 'fde-card__action fde-card__action--primary', 'Read Full Text');
+        fullBtn.type = 'button';
+        fullBtn.addEventListener('click', () => openReadDialog({
+          url: local.fetch.url,
+          title: local.fetch.title,
+          text: local.fetch.text
+        }));
+        fActions.appendChild(fullBtn);
+
+        const openBtn = make('button', 'fde-card__action', 'Open in Browser');
+        openBtn.type = 'button';
+        openBtn.addEventListener('click', () => openInBrowser(local.fetch.url));
+        fActions.appendChild(openBtn);
+
+        if (typeof actions.askAssistant === 'function') {
+          const askBtn = make('button', 'fde-card__action', 'Ask Assistant');
+          askBtn.type = 'button';
+          askBtn.addEventListener('click', () => actions.askAssistant({
+            url: local.fetch.url,
+            title: local.fetch.title,
+            text: local.fetch.text
+          }));
+          fActions.appendChild(askBtn);
+        }
+        body.appendChild(fActions);
+        card.appendChild(body);
+        fetchSection.appendChild(card);
+      }
+    }
+
+    function render() {
+      if (destroyed) return;
+      if (document.activeElement !== input && input.value !== local.query) {
+        input.value = local.query;
+      }
+      const activeMeta = engineMetaOf(local.activeEngine);
+      metaLabel.textContent = '10 engines · active: ' + (activeMeta ? activeMeta.label : local.activeEngine);
+      renderGroups();
+      renderResults();
+      renderFetcher();
+    }
+
+    input.addEventListener('input', () => { local.query = input.value; });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void runEngineSearch(local.activeEngine, input.value);
+    });
+
+    function update(view) {
+      if (destroyed) return;
+      const snapshot = view || (stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {}) || {};
+      const globalText = snapshot.query && typeof snapshot.query.text === 'string' ? snapshot.query.text : '';
+      if (globalText !== lastGlobalQuery) {
+        lastGlobalQuery = globalText;
+        local.query = globalText;
+        if (document.activeElement !== input) input.value = globalText;
+      }
+      render();
+    }
+
+    void hydrateEnginesAndConfig();
+    update(stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {});
+
+    return {
+      el,
+      update,
+      search: (engineId, query) => runEngineSearch(engineId, query),
+      destroy() {
+        destroyed = true;
+        searchSeq += 1;
+        closeReadDialog();
+      }
+    };
+  }
+
+  return { createEnginesPane, ENGINE_GROUPS };
+});
+
+});
+define("components/workspaces/openlib-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — OpenlibExtended & Anna's Archive workspace pane.
+
+   Hosts OpenlibExtended (bridges.annas) and Anna's Archive catalogue
+   (bridges.discoveryHub.books) in four sub-tabs: Search Books, Saved Books,
+   Downloads, and Settings, plus an inline book detail drawer.
+
+   Security & privacy invariants:
+   - Never requires Electron or files outside renderer/discovery-v2/.
+   - Never interpolates untrusted HTML (DOM via createElement + textContent).
+   - Never stores, logs, or echoes the Anna's Archive account secret key.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createOpenlibPane = api.createOpenlibPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  const SUBTABS = [
+    { id: 'search', label: 'Search Books' },
+    { id: 'saved', label: 'Saved Books' },
+    { id: 'downloads', label: 'Downloads' },
+    { id: 'settings', label: 'Settings' }
+  ];
+
+  const FORMATS = [
+    ['', 'Any format'], ['pdf', 'PDF'], ['epub', 'EPUB'], ['mobi', 'MOBI'],
+    ['azw3', 'AZW3'], ['djvu', 'DJVU'], ['fb2', 'FB2'], ['cbz', 'CBZ'], ['txt', 'TXT']
+  ];
+
+  const LANGUAGES = [
+    ['', 'Any language'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'],
+    ['de', 'German'], ['zh', 'Chinese'], ['ru', 'Russian'], ['ja', 'Japanese'],
+    ['pt', 'Portuguese'], ['it', 'Italian']
+  ];
+
+  const SORTS = [
+    ['relevance', 'Relevance'], ['downloads', 'Most downloaded'],
+    ['year', 'Newest'], ['title', 'Title'], ['author', 'Author'], ['size', 'Largest file']
+  ];
+
+  const SOURCE_MODES = [
+    ['both', 'OpenlibExtended + Catalogue'],
+    ['annas', 'OpenlibExtended only'],
+    ['catalogue', "Anna's Catalogue only"]
+  ];
+
+  function make(doc, tag, className, text) {
+    const node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function btn(doc, label, className, onClick, attrs) {
+    const b = make(doc, 'button', className || 'fde-ws__btn', label);
+    b.setAttribute('type', 'button');
+    if (attrs) {
+      Object.keys(attrs).forEach((k) => {
+        if (attrs[k] != null) b.setAttribute(k, String(attrs[k]));
+      });
+    }
+    if (typeof onClick === 'function') b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function selectEl(doc, options, value, ariaLabel, onChange) {
+    const s = make(doc, 'select', 'fde-ws__select');
+    if (ariaLabel) s.setAttribute('aria-label', ariaLabel);
+    options.forEach(([id, label]) => {
+      const opt = make(doc, 'option', null, label);
+      opt.value = id;
+      if (id === String(value == null ? '' : value)) opt.selected = true;
+      s.appendChild(opt);
+    });
+    if (typeof onChange === 'function') s.addEventListener('change', () => onChange(s.value));
+    return s;
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0 B';
+    if (n < 1024) return n + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let v = n / 1024;
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+    return v.toFixed(v >= 10 ? 0 : 1) + ' ' + units[i];
+  }
+
+  function isSafeCoverUrl(url) {
+    return typeof url === 'string' && (/^data:image\//i.test(url) || /^https?:\/\//i.test(url));
+  }
+
+  function recordPayload(record) {
+    return {
+      md5: record.md5,
+      title: record.title,
+      author: record.author,
+      format: record.format,
+      coverUrl: record.coverUrl,
+      sourceUrl: record.sourceUrl,
+      downloads: record.downloads,
+      sizeBytes: record.sizeBytes,
+      year: record.year,
+      language: record.language,
+      contentType: record.contentType,
+      publisher: record.publisher || null,
+      isbn: record.isbn || null
+    };
+  }
+
+  function createOpenlibPane(opts) {
+    const options = opts || {};
+    const doc = options.document || (typeof document !== 'undefined' ? document : null);
+    const actions = options.actions || {};
+    const bridges = options.bridges || (actions && actions.bridges) || {};
+    const initialState = options.state && typeof options.state.get === 'function' ? options.state.get() : {};
+
+    let destroyed = false;
+    let view = initialState || {};
+    let subtab = 'search';
+    let sourceMode = 'both';
+    let queryText = (view.query && view.query.text) || '';
+    let lastSyncedQuery = queryText;
+    let page = 1;
+    let limit = 20;
+    let sort = 'relevance';
+    let filters = { format: '', language: '', yearFrom: '', yearTo: '', withCover: false, order: 'desc' };
+
+    let loading = false;
+    let error = null;
+    let errorCode = null;
+    let notice = null;
+    let annasData = null;
+    let catalogueData = null;
+    let catalogueError = null;
+    let savedState = { records: [], counts: null, kind: '', query: '' };
+    let downloadsState = { items: [], total: 0, status: null };
+    let keyInfo = null;
+    let settingsInfo = null;
+    let mirrorsList = [];
+    let detail = null;
+    let detailLoading = false;
+    let detailError = null;
+    let detailChoice = { pathIndex: null, domainIndex: null };
+    let seq = 0;
+
+    const covers = new Map();
+    const progress = new Map();
+    const busy = new Set();
+    const unsubs = [];
+
+    const el = make(doc, 'section', 'fde-ws fde-openlib');
+    el.setAttribute('aria-label', "OpenlibExtended and Anna's Archive");
+
+    function annasApi() {
+      return bridges.annas || null;
+    }
+
+    function hubApi() {
+      return bridges.discoveryHub || null;
+    }
+
+    function openExternalUrl(url) {
+      if (!url) return;
+      const a = annasApi();
+      if (a && typeof a.openExternal === 'function') {
+        void Promise.resolve(a.openExternal(url)).catch(() => {});
+        return;
+      }
+      if (actions && typeof actions.openExternal === 'function') {
+        void Promise.resolve(actions.openExternal(url)).catch(() => {});
+      }
+    }
+
+    function openBookInReader(bookId) {
+      if (!bookId) return;
+      if (actions && typeof actions.openBook === 'function') {
+        void Promise.resolve(actions.openBook(bookId)).catch(() => {});
+      }
+    }
+
+    function setNotice(msg) {
+      notice = msg ? String(msg) : null;
+      const noticeEl = el.querySelector ? el.querySelector('.fde-openlib__toast') : null;
+      if (noticeEl) {
+        noticeEl.textContent = notice || '';
+        noticeEl.hidden = !notice;
+      }
+    }
+
+    function nextSeq() {
+      seq += 1;
+      return seq;
+    }
+
+    async function refreshKeyAndSettings() {
+      const a = annasApi();
+      if (!a) return;
+      try {
+        const calls = [];
+        if (typeof a.keyStatus === 'function') calls.push(a.keyStatus().catch(() => null));
+        else if (typeof a.status === 'function') calls.push(a.status().catch(() => null));
+        else calls.push(Promise.resolve(null));
+
+        if (typeof a.settings === 'function') calls.push(a.settings().catch(() => null));
+        else calls.push(Promise.resolve(null));
+
+        if (typeof a.status === 'function') calls.push(a.status().catch(() => null));
+        else calls.push(Promise.resolve(null));
+
+        const [kRes, sRes, stRes] = await Promise.all(calls);
+        if (destroyed) return;
+        if (kRes && kRes.ok !== false) {
+          keyInfo = kRes.key || (Object.prototype.hasOwnProperty.call(kRes, 'configured') ? kRes : keyInfo);
+        }
+        if (stRes && stRes.ok !== false) {
+          if (!keyInfo && stRes.key) keyInfo = stRes.key;
+          if (Array.isArray(stRes.mirrors)) mirrorsList = stRes.mirrors;
+        }
+        if (sRes && sRes.ok !== false) {
+          settingsInfo = sRes.settings || sRes;
+          if (settingsInfo && settingsInfo.pageSize) limit = Number(settingsInfo.pageSize) || limit;
+        }
+        render();
+      } catch (_) { /* non-fatal */ }
+    }
+
+    async function loadCovers(records) {
+      const a = annasApi();
+      if (!a || typeof a.covers !== 'function') return;
+      const wanted = (records || []).filter((r) => r && r.md5 && r.coverUrl && !covers.has(r.md5));
+      if (!wanted.length) return;
+      const unique = [];
+      const seen = new Set();
+      for (const r of wanted) {
+        if (seen.has(r.md5)) continue;
+        seen.add(r.md5);
+        unique.push({ md5: r.md5, coverUrl: r.coverUrl });
+        if (unique.length >= 24) break;
+      }
+      try {
+        const res = await a.covers(unique);
+        if (destroyed || !res || res.ok === false) return;
+        for (const c of res.covers || []) {
+          if (c && c.md5 && isSafeCoverUrl(c.coverData)) covers.set(c.md5, c.coverData);
+        }
+        applyCovers();
+      } catch (_) { /* placeholder stays */ }
+    }
+
+    function applyCovers() {
+      if (!el.querySelectorAll) return;
+      const nodes = el.querySelectorAll('[data-openlib-cover]');
+      for (const slot of nodes) {
+        const md5 = slot.getAttribute('data-openlib-cover');
+        const data = covers.get(md5);
+        if (!data || !isSafeCoverUrl(data)) continue;
+        if (slot.firstChild && slot.firstChild.tagName === 'IMG') continue;
+        clear(slot);
+        const img = make(doc, 'img', 'fde-openlib__cover-img');
+        img.src = data;
+        img.alt = '';
+        slot.appendChild(img);
+      }
+    }
+
+    function paintProgressNodes() {
+      if (!el.querySelectorAll) return;
+      const nodes = el.querySelectorAll('[data-openlib-progress]');
+      for (const node of nodes) {
+        const md5 = node.getAttribute('data-openlib-progress');
+        const st = progress.get(md5);
+        if (!st) { node.hidden = true; continue; }
+        node.hidden = false;
+        const fill = node.querySelector('.fde-openlib__progress-fill');
+        const label = node.querySelector('.fde-openlib__progress-label');
+        const pct = st.percent == null ? null : Math.max(0, Math.min(100, Number(st.percent)));
+        if (fill) {
+          fill.style.width = st.phase === 'error' || st.phase === 'cancelled'
+            ? '0%'
+            : (pct == null ? '18%' : pct + '%');
+        }
+        if (label) {
+          if (st.phase === 'error') label.textContent = st.message || 'Download failed';
+          else if (st.phase === 'cancelled') label.textContent = 'Cancelled';
+          else if (st.phase === 'start') label.textContent = 'Resolving…';
+          else if (st.phase === 'retry') label.textContent = 'Retrying (' + (st.attempt || 1) + ')…';
+          else if (st.phase === 'download') {
+            label.textContent = pct == null
+              ? formatBytes(st.received) + ' downloaded'
+              : formatBytes(st.received) + ' / ' + formatBytes(st.total || 0) + ' (' + pct + '%)';
+          } else if (st.phase === 'done') label.textContent = 'Finished';
+          else label.textContent = String(st.phase || '');
+        }
+      }
+    }
+
+    async function runSearch(targetPage) {
+      const q = String(queryText || '').trim();
+      page = targetPage || 1;
+      if (!q) {
+        annasData = null;
+        catalogueData = null;
+        error = null;
+        catalogueError = null;
+        render();
+        return;
+      }
+
+      const id = nextSeq();
+      loading = true;
+      error = null;
+      errorCode = null;
+      catalogueError = null;
+      if (page === 1) { annasData = null; catalogueData = null; }
+      render();
+
+      const a = annasApi();
+      const hub = hubApi();
+      const wantAnnas = (sourceMode === 'both' || sourceMode === 'annas') && a && typeof a.search === 'function';
+      const wantCat = (sourceMode === 'both' || sourceMode === 'catalogue') && hub && typeof hub.books === 'function';
+
+      const annasPromise = wantAnnas
+        ? Promise.resolve(a.search({ query: q, page, limit, sort, filters })).catch((err) => ({ ok: false, error: err && err.message ? err.message : 'OpenlibExtended search failed.' }))
+        : Promise.resolve(null);
+
+      const catPromise = wantCat
+        ? Promise.resolve(hub.books({ query: q, page, limit: 24, sort, filters })).catch((err) => ({ ok: false, error: err && err.message ? err.message : "Anna's Catalogue search failed." }))
+        : Promise.resolve(null);
+
+      const [aRes, cRes] = await Promise.all([annasPromise, catPromise]);
+      if (destroyed || id !== seq) return;
+
+      if (wantAnnas) {
+        if (!aRes || aRes.ok === false) {
+          error = (aRes && aRes.error) || 'OpenlibExtended search failed.';
+          errorCode = (aRes && aRes.code) || null;
+          annasData = null;
+        } else {
+          annasData = aRes;
+        }
+      }
+
+      if (wantCat) {
+        if (!cRes || cRes.ok === false || (cRes && cRes.error)) {
+          catalogueError = (cRes && cRes.error) || "Anna's Catalogue search failed.";
+          catalogueData = null;
+        } else {
+          catalogueData = cRes.value || cRes.data || cRes;
+        }
+      }
+
+      loading = false;
+      render();
+      if (annasData && Array.isArray(annasData.results)) void loadCovers(annasData.results);
+    }
+
+    async function openDetail(md5, recordHint, force) {
+      const a = annasApi();
+      if (!md5) return;
+      detailChoice = { pathIndex: null, domainIndex: null };
+      detailError = null;
+      if (recordHint) {
+        detail = Object.assign({}, recordHint, {
+          authors: recordHint.authors || (recordHint.author ? [recordHint.author] : [])
+        });
+      }
+      if (!a || typeof a.detail !== 'function') {
+        render();
+        return;
+      }
+      detailLoading = true;
+      render();
+      try {
+        const res = await a.detail({ md5, force: Boolean(force) });
+        if (destroyed) return;
+        if (!res || res.ok === false) {
+          detailError = (res && res.error) || 'Could not load book details.';
+        } else {
+          detail = Object.assign({}, detail || {}, res);
+          if (isSafeCoverUrl(res.coverData)) covers.set(md5, res.coverData);
+        }
+      } catch (err) {
+        if (!destroyed) detailError = err && err.message ? err.message : 'Could not load book details.';
+      } finally {
+        if (!destroyed) {
+          detailLoading = false;
+          render();
+          if (detail && detail.coverUrl && !covers.has(detail.md5)) void loadCovers([detail]);
+        }
+      }
+    }
+
+    async function startAnnasDownload(record) {
+      const a = annasApi();
+      if (!a || typeof a.download !== 'function' || !record || !record.md5) return;
+      if (busy.has(record.md5)) return;
+      busy.add(record.md5);
+      progress.set(record.md5, { phase: 'start', received: 0, total: record.sizeBytes || null, percent: null, title: record.title });
+      paintProgressNodes();
+      try {
+        const useChoice = detail && detail.md5 === record.md5 ? detailChoice : {};
+        const res = await a.download({
+          md5: record.md5,
+          record: recordPayload(record),
+          pathIndex: useChoice.pathIndex == null ? null : useChoice.pathIndex,
+          domainIndex: useChoice.domainIndex == null ? null : useChoice.domainIndex
+        });
+        if (destroyed) return;
+        if (!res || res.ok === false) {
+          progress.set(record.md5, { phase: 'error', message: (res && res.error) || 'Download failed.', title: record.title });
+          setNotice(res && res.code === 'auth' ? "Add your Anna's Archive key in Settings." : ((res && res.error) || 'Download failed.'));
+        } else if (res.cancelled) {
+          progress.set(record.md5, { phase: 'cancelled', title: record.title });
+        } else {
+          progress.set(record.md5, { phase: 'done', received: res.bytes || 0, total: res.bytes || 0, percent: 100, title: record.title });
+          setNotice(res.reused ? 'Already in your library.' : 'Added "' + (record.title || record.md5) + '" to library.');
+          record.saved = true;
+          record.inLibrary = true;
+          if (res.bookId) record.bookId = res.bookId;
+        }
+      } catch (err) {
+        progress.set(record.md5, { phase: 'error', message: err && err.message ? err.message : 'Download failed.', title: record.title });
+        setNotice(err && err.message ? err.message : 'Download failed.');
+      } finally {
+        busy.delete(record.md5);
+        render();
+      }
+    }
+
+    async function saveRecord(record) {
+      const a = annasApi();
+      if (!a || typeof a.save !== 'function' || !record || !record.md5) return;
+      if (busy.has(record.md5)) return;
+      busy.add(record.md5);
+      try {
+        const res = await a.save(recordPayload(record), { mode: 'reference' });
+        if (!res || res.ok === false) {
+          setNotice((res && res.error) || 'Could not save book.');
+        } else {
+          record.saved = true;
+          setNotice('Saved to your book list.');
+          if (subtab === 'saved') void loadSaved();
+          else render();
+        }
+      } catch (err) {
+        setNotice(err && err.message ? err.message : 'Could not save book.');
+      } finally {
+        busy.delete(record.md5);
+      }
+    }
+
+    async function unsaveRecord(target, deleteFile) {
+      const a = annasApi();
+      if (!a || typeof a.unsave !== 'function') return;
+      try {
+        const res = await a.unsave(target, { deleteFile: Boolean(deleteFile) });
+        if (!res || res.ok === false) {
+          setNotice((res && res.error) || 'Could not remove book.');
+          return;
+        }
+        setNotice(deleteFile ? 'Removed from library.' : 'Removed from saved books.');
+        if (detail && (detail.md5 === target || detail.bookId === target)) detail.saved = false;
+        if (subtab === 'saved') void loadSaved();
+        else if (subtab === 'downloads') void loadDownloads();
+        else render();
+      } catch (err) {
+        setNotice(err && err.message ? err.message : 'Could not remove book.');
+      }
+    }
+
+    async function loadSaved() {
+      const a = annasApi();
+      if (!a || typeof a.saved !== 'function') { render(); return; }
+      const id = nextSeq();
+      loading = true;
+      error = null;
+      render();
+      try {
+        const res = await a.saved({ kind: savedState.kind || null, query: savedState.query || '', limit: 200 });
+        if (destroyed || id !== seq) return;
+        if (!res || res.ok === false) {
+          error = (res && res.error) || 'Could not load saved books.';
+        } else {
+          savedState = {
+            records: res.records || [],
+            counts: res.counts || null,
+            kind: savedState.kind,
+            query: savedState.query
+          };
+        }
+      } catch (err) {
+        if (!destroyed && id === seq) error = err && err.message ? err.message : 'Could not load saved books.';
+      } finally {
+        if (!destroyed && id === seq) {
+          loading = false;
+          render();
+          void loadCovers(savedState.records);
+        }
+      }
+    }
+
+    async function loadDownloads() {
+      const a = annasApi();
+      if (!a || typeof a.downloads !== 'function') { render(); return; }
+      const id = nextSeq();
+      loading = true;
+      error = null;
+      render();
+      try {
+        const [dlRes, stRes] = await Promise.all([
+          a.downloads({ limit: 100 }),
+          typeof a.downloadStatus === 'function' ? a.downloadStatus().catch(() => null) : Promise.resolve(null)
+        ]);
+        if (destroyed || id !== seq) return;
+        if (!dlRes || dlRes.ok === false) {
+          error = (dlRes && dlRes.error) || 'Could not load downloads.';
+        } else {
+          downloadsState = {
+            items: dlRes.items || [],
+            total: dlRes.total || 0,
+            status: stRes && stRes.ok !== false ? stRes : null
+          };
+        }
+      } catch (err) {
+        if (!destroyed && id === seq) error = err && err.message ? err.message : 'Could not load downloads.';
+      } finally {
+        if (!destroyed && id === seq) {
+          loading = false;
+          render();
+        }
+      }
+    }
+
+    function switchSubtab(nextId) {
+      subtab = nextId;
+      error = null;
+      errorCode = null;
+      if (subtab === 'saved') void loadSaved();
+      else if (subtab === 'downloads') void loadDownloads();
+      else if (subtab === 'settings') void refreshKeyAndSettings();
+      else render();
+    }
+
+    function buildCover(record, className) {
+      const slot = make(doc, 'div', className || 'fde-openlib__cover');
+      if (record.md5) slot.setAttribute('data-openlib-cover', record.md5);
+      const cached = record.md5 ? covers.get(record.md5) : null;
+      const direct = isSafeCoverUrl(record.coverData) ? record.coverData : (isSafeCoverUrl(record.thumbnail) ? record.thumbnail : null);
+      const src = cached || direct;
+      if (src) {
+        const img = make(doc, 'img', 'fde-openlib__cover-img');
+        img.src = src;
+        img.alt = '';
+        slot.appendChild(img);
+      } else {
+        slot.appendChild(make(doc, 'span', 'fde-openlib__cover-badge', String(record.format || 'BOOK').toUpperCase().slice(0, 4)));
+      }
+      return slot;
+    }
+
+    function buildProgressRow(md5) {
+      const wrap = make(doc, 'div', 'fde-openlib__progress');
+      wrap.setAttribute('data-openlib-progress', md5);
+      const bar = make(doc, 'div', 'fde-openlib__progress-bar');
+      bar.appendChild(make(doc, 'div', 'fde-openlib__progress-fill'));
+      const label = make(doc, 'span', 'fde-openlib__progress-label');
+      const cancel = btn(doc, 'Cancel', 'fde-ws__btn fde-ws__btn--xs', () => {
+        const a = annasApi();
+        if (a && typeof a.cancelDownload === 'function') void a.cancelDownload(md5);
+      });
+      wrap.appendChild(bar);
+      wrap.appendChild(label);
+      wrap.appendChild(cancel);
+      return wrap;
+    }
+
+    function renderAnnasCard(record) {
+      const card = make(doc, 'article', 'fde-openlib__card');
+      const coverBtn = make(doc, 'button', 'fde-openlib__cover-btn');
+      coverBtn.setAttribute('type', 'button');
+      coverBtn.setAttribute('aria-label', 'Details for ' + (record.title || 'book'));
+      coverBtn.appendChild(buildCover(record));
+      coverBtn.addEventListener('click', () => void openDetail(record.md5, record));
+      card.appendChild(coverBtn);
+
+      const body = make(doc, 'div', 'fde-openlib__card-body');
+      const titleBtn = btn(doc, record.title || 'Untitled record', 'fde-openlib__card-title', () => void openDetail(record.md5, record));
+      body.appendChild(titleBtn);
+      if (record.author) body.appendChild(make(doc, 'div', 'fde-openlib__card-author', record.author));
+
+      const meta = make(doc, 'div', 'fde-openlib__card-meta');
+      if (record.format) meta.appendChild(make(doc, 'span', 'fde-openlib__badge', String(record.format).toUpperCase()));
+      if (record.sizeLabel || record.sizeBytes) meta.appendChild(make(doc, 'span', null, record.sizeLabel || formatBytes(record.sizeBytes)));
+      if (record.year) meta.appendChild(make(doc, 'span', null, String(record.year)));
+      if (record.language) meta.appendChild(make(doc, 'span', null, String(record.language).toUpperCase()));
+      if (record.inLibrary) meta.appendChild(make(doc, 'span', 'fde-openlib__badge fde-openlib__badge--ok', 'In library'));
+      else if (record.saved) meta.appendChild(make(doc, 'span', 'fde-openlib__badge', 'Saved'));
+      body.appendChild(meta);
+
+      const rowActions = make(doc, 'div', 'fde-openlib__card-actions');
+      rowActions.appendChild(btn(doc, 'Details', 'fde-ws__btn fde-ws__btn--sm', () => void openDetail(record.md5, record)));
+      rowActions.appendChild(btn(doc, record.inLibrary ? 'Add copy' : 'Download', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => void startAnnasDownload(record)));
+      if (!record.saved) {
+        rowActions.appendChild(btn(doc, 'Save', 'fde-ws__btn fde-ws__btn--sm', () => void saveRecord(record)));
+      } else {
+        rowActions.appendChild(btn(doc, 'Unsave', 'fde-ws__btn fde-ws__btn--sm', () => void unsaveRecord(record.bookId || record.md5, false)));
+      }
+      if (record.bookId) {
+        rowActions.appendChild(btn(doc, 'Open Book', 'fde-ws__btn fde-ws__btn--sm', () => openBookInReader(record.bookId)));
+      }
+      body.appendChild(rowActions);
+
+      if (progress.has(record.md5)) body.appendChild(buildProgressRow(record.md5));
+      card.appendChild(body);
+      return card;
+    }
+
+    function renderCatalogueCard(item) {
+      const card = make(doc, 'article', 'fde-openlib__card fde-openlib__card--catalogue');
+      const body = make(doc, 'div', 'fde-openlib__card-body');
+      const eyebrow = make(doc, 'div', 'fde-openlib__card-meta');
+      eyebrow.appendChild(make(doc, 'span', 'fde-openlib__badge', item.source || "Anna's Catalogue"));
+      if (item.extension || item.format) eyebrow.appendChild(make(doc, 'span', 'fde-openlib__badge', String(item.extension || item.format).toUpperCase()));
+      if (item.year) eyebrow.appendChild(make(doc, 'span', null, String(item.year)));
+      if (item.filesize || item.sizeBytes) eyebrow.appendChild(make(doc, 'span', null, item.filesize || formatBytes(item.sizeBytes)));
+      body.appendChild(eyebrow);
+
+      body.appendChild(make(doc, 'div', 'fde-openlib__card-title', item.title || 'Untitled'));
+      const authors = Array.isArray(item.authors) ? item.authors.join(', ') : (item.author || '');
+      if (authors) body.appendChild(make(doc, 'div', 'fde-openlib__card-author', authors));
+
+      const rowActions = make(doc, 'div', 'fde-openlib__card-actions');
+      const url = item.landingUrl || item.url || item.sourceUrl;
+      if (url && actions && typeof actions.openInBrowser === 'function') {
+        rowActions.appendChild(btn(doc, 'Open in Browser', 'fde-ws__btn fde-ws__btn--sm', () => actions.openInBrowser(url)));
+      } else if (url) {
+        rowActions.appendChild(btn(doc, 'Open Link', 'fde-ws__btn fde-ws__btn--sm', () => openExternalUrl(url)));
+      }
+      if (item.md5 && annasApi() && typeof annasApi().detail === 'function') {
+        rowActions.appendChild(btn(doc, 'Inspect in OpenlibExtended', 'fde-ws__btn fde-ws__btn--sm', () => void openDetail(item.md5, item)));
+      }
+      if (item.pdfUrl || item.downloadUrl) {
+        rowActions.appendChild(btn(doc, 'Queue Download', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => {
+          if (actions && typeof actions.enqueueDownload === 'function') {
+            void actions.enqueueDownload(item);
+          } else if (hubApi() && typeof hubApi().download === 'function') {
+            void hubApi().download([item]);
+          }
+          setNotice('Queued "' + (item.title || 'book') + '" for download.');
+        }));
+      }
+      body.appendChild(rowActions);
+      card.appendChild(body);
+      return card;
+    }
+
+    function renderDetailDrawer(host) {
+      if (!detail && !detailLoading) return;
+      const drawer = make(doc, 'aside', 'fde-openlib__drawer');
+      drawer.setAttribute('aria-label', 'Book details');
+      const dHead = make(doc, 'div', 'fde-openlib__drawer-head');
+      dHead.appendChild(make(doc, 'h3', 'fde-openlib__drawer-title', (detail && detail.title) || 'Book details'));
+      dHead.appendChild(btn(doc, 'Close', 'fde-ws__btn fde-ws__btn--sm', () => {
+        detail = null;
+        detailError = null;
+        render();
+      }));
+      drawer.appendChild(dHead);
+
+      if (detailLoading && !detail) {
+        drawer.appendChild(make(doc, 'p', 'fde-ws__muted', 'Loading record from mirror…'));
+        host.appendChild(drawer);
+        return;
+      }
+      if (detailError) {
+        drawer.appendChild(make(doc, 'p', 'fde-ws__error', detailError));
+      }
+      if (!detail) {
+        host.appendChild(drawer);
+        return;
+      }
+
+      const top = make(doc, 'div', 'fde-openlib__drawer-top');
+      top.appendChild(buildCover(detail, 'fde-openlib__cover fde-openlib__cover--lg'));
+      const info = make(doc, 'div', 'fde-openlib__drawer-info');
+      const authors = Array.isArray(detail.authors) ? detail.authors.join(', ') : (detail.author || '');
+      if (authors) info.appendChild(make(doc, 'p', 'fde-openlib__card-author', authors));
+      const pairs = [
+        ['Publisher', detail.publisher],
+        ['Year', detail.year],
+        ['ISBN', detail.isbn],
+        ['Language', detail.language],
+        ['Pages', detail.pages],
+        ['Format', detail.format ? String(detail.format).toUpperCase() : null],
+        ['Size', detail.sizeLabel || (detail.sizeBytes ? formatBytes(detail.sizeBytes) : null)],
+        ['MD5', detail.md5],
+        ['Mirror', detail.mirror]
+      ];
+      const dl = make(doc, 'dl', 'fde-openlib__dl');
+      pairs.forEach(([k, v]) => {
+        if (v == null || v === '') return;
+        dl.appendChild(make(doc, 'dt', null, k));
+        dl.appendChild(make(doc, 'dd', null, String(v)));
+      });
+      info.appendChild(dl);
+      top.appendChild(info);
+      drawer.appendChild(top);
+
+      if (detail.description) {
+        drawer.appendChild(make(doc, 'p', 'fde-openlib__drawer-desc', detail.description));
+      }
+
+      const fast = detail.fastDownload;
+      if (fast && ((Array.isArray(fast.servers) && fast.servers.length > 1) || (Array.isArray(fast.paths) && fast.paths.length > 1))) {
+        const pickers = make(doc, 'div', 'fde-openlib__pickers');
+        if (Array.isArray(fast.servers) && fast.servers.length > 1) {
+          const optsList = [['', 'Mirror default server']].concat(fast.servers.map((s) => [String(s.domainIndex), s.label || ('Server ' + s.domainIndex)]));
+          pickers.appendChild(selectEl(doc, optsList, detailChoice.domainIndex == null ? '' : String(detailChoice.domainIndex), 'Fast download server', (val) => {
+            detailChoice.domainIndex = val === '' ? null : Number(val);
+          }));
+        }
+        if (Array.isArray(fast.paths) && fast.paths.length > 1) {
+          const optsList = [['', 'Mirror default collection']].concat(fast.paths.map((p) => [String(p.pathIndex), p.label || ('Collection ' + p.pathIndex)]));
+          pickers.appendChild(selectEl(doc, optsList, detailChoice.pathIndex == null ? '' : String(detailChoice.pathIndex), 'Fast download collection', (val) => {
+            detailChoice.pathIndex = val === '' ? null : Number(val);
+          }));
+        }
+        drawer.appendChild(pickers);
+      }
+
+      const dActions = make(doc, 'div', 'fde-openlib__card-actions');
+      dActions.appendChild(btn(doc, 'Download to library', 'fde-ws__btn fde-ws__btn--primary', () => void startAnnasDownload(detail)));
+      dActions.appendChild(btn(doc, detail.saved ? 'Remove from saved' : 'Save reference', 'fde-ws__btn', () => (
+        detail.saved ? void unsaveRecord(detail.bookId || detail.md5, false) : void saveRecord(detail)
+      )));
+      if (detail.bookId) {
+        dActions.appendChild(btn(doc, 'Open Book', 'fde-ws__btn', () => openBookInReader(detail.bookId)));
+      }
+      if (detail.sourceUrl) {
+        dActions.appendChild(btn(doc, 'Open on mirror', 'fde-ws__btn', () => openExternalUrl(detail.sourceUrl)));
+      }
+      drawer.appendChild(dActions);
+      if (progress.has(detail.md5)) drawer.appendChild(buildProgressRow(detail.md5));
+      host.appendChild(drawer);
+    }
+
+    function renderSearchTab(host) {
+      if (keyInfo && keyInfo.configured === false) {
+        const banner = make(doc, 'div', 'fde-openlib__banner');
+        banner.appendChild(make(doc, 'span', null, "OpenlibExtended requires your Anna's Archive account key in Settings (stored in Keychain). "));
+        banner.appendChild(btn(doc, 'Configure Key', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => switchSubtab('settings')));
+        host.appendChild(banner);
+      }
+
+      const form = make(doc, 'form', 'fde-ws__bar');
+      const input = make(doc, 'input', 'fde-ws__input');
+      input.type = 'search';
+      input.placeholder = "Title, author, ISBN, or MD5 for OpenlibExtended & Anna's Archive…";
+      input.value = queryText;
+      input.setAttribute('aria-label', "Search OpenlibExtended and Anna's Archive");
+      input.addEventListener('input', () => { queryText = input.value; });
+
+      const submitBtn = make(doc, 'button', 'fde-ws__btn fde-ws__btn--primary', loading ? 'Searching…' : 'Search Books');
+      submitBtn.type = 'submit';
+      submitBtn.disabled = loading;
+
+      form.appendChild(input);
+      form.appendChild(selectEl(doc, SOURCE_MODES, sourceMode, 'Book source mode', (val) => {
+        sourceMode = val;
+        if (queryText.trim()) void runSearch(1);
+        else render();
+      }));
+      form.appendChild(submitBtn);
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        queryText = input.value.trim();
+        void runSearch(1);
+      });
+      host.appendChild(form);
+
+      const filterBar = make(doc, 'div', 'fde-openlib__filters');
+      filterBar.appendChild(selectEl(doc, FORMATS, filters.format, 'Format', (v) => { filters.format = v; if (queryText.trim()) void runSearch(1); }));
+      filterBar.appendChild(selectEl(doc, LANGUAGES, filters.language, 'Language', (v) => { filters.language = v; if (queryText.trim()) void runSearch(1); }));
+      filterBar.appendChild(selectEl(doc, SORTS, sort, 'Sort books', (v) => { sort = v; if (queryText.trim()) void runSearch(1); }));
+
+      const yFrom = make(doc, 'input', 'fde-ws__input fde-ws__input--year');
+      yFrom.type = 'number';
+      yFrom.placeholder = 'From yr';
+      yFrom.setAttribute('aria-label', 'Year from');
+      yFrom.value = filters.yearFrom || '';
+      yFrom.addEventListener('change', () => { filters.yearFrom = yFrom.value; if (queryText.trim()) void runSearch(1); });
+
+      const yTo = make(doc, 'input', 'fde-ws__input fde-ws__input--year');
+      yTo.type = 'number';
+      yTo.placeholder = 'To yr';
+      yTo.setAttribute('aria-label', 'Year to');
+      yTo.value = filters.yearTo || '';
+      yTo.addEventListener('change', () => { filters.yearTo = yTo.value; if (queryText.trim()) void runSearch(1); });
+
+      const coverLabel = make(doc, 'label', 'fde-openlib__check');
+      const coverBox = make(doc, 'input');
+      coverBox.type = 'checkbox';
+      coverBox.checked = Boolean(filters.withCover);
+      coverBox.addEventListener('change', () => { filters.withCover = coverBox.checked; if (queryText.trim()) void runSearch(1); });
+      coverLabel.appendChild(coverBox);
+      coverLabel.appendChild(make(doc, 'span', null, 'Has cover'));
+
+      const resetBtn = btn(doc, 'Reset', 'fde-ws__btn fde-ws__btn--sm', () => {
+        filters = { format: '', language: '', yearFrom: '', yearTo: '', withCover: false, order: 'desc' };
+        sort = 'relevance';
+        if (queryText.trim()) void runSearch(1);
+        else render();
+      });
+
+      filterBar.appendChild(yFrom);
+      filterBar.appendChild(yTo);
+      filterBar.appendChild(coverLabel);
+      filterBar.appendChild(resetBtn);
+      host.appendChild(filterBar);
+
+      if (loading) {
+        host.appendChild(make(doc, 'p', 'fde-ws__muted', 'Searching OpenlibExtended & Anna’s Archive…'));
+      }
+
+      if (error) {
+        const errBox = make(doc, 'div', 'fde-ws__error-box');
+        errBox.appendChild(make(doc, 'p', 'fde-ws__error', error));
+        if (errorCode === 'auth') {
+          errBox.appendChild(btn(doc, 'Go to Settings', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => switchSubtab('settings')));
+        } else {
+          errBox.appendChild(btn(doc, 'Retry', 'fde-ws__btn fde-ws__btn--sm', () => void runSearch(page)));
+        }
+        host.appendChild(errBox);
+      }
+
+      const split = make(doc, 'div', 'fde-openlib__split');
+      const resultsCol = make(doc, 'div', 'fde-openlib__results');
+
+      if (!annasData && !catalogueData && !loading && !error) {
+        resultsCol.appendChild(make(doc, 'p', 'fde-ws__empty', "Enter a title, author, ISBN, or MD5 to search OpenlibExtended and Anna's Archive."));
+      }
+
+      if (annasData) {
+        const annasResults = Array.isArray(annasData.results) ? annasData.results : [];
+        const section = make(doc, 'section', 'fde-openlib__section');
+        section.appendChild(make(doc, 'h3', 'fde-openlib__section-title', 'OpenlibExtended (' + annasResults.length + ' on page ' + (annasData.page || page) + ')'));
+        if (!annasResults.length) {
+          section.appendChild(make(doc, 'p', 'fde-ws__muted', 'No OpenlibExtended records matched this page.'));
+        } else {
+          const grid = make(doc, 'div', 'fde-openlib__grid');
+          annasResults.forEach((r) => grid.appendChild(renderAnnasCard(r)));
+          section.appendChild(grid);
+
+          const pager = make(doc, 'div', 'fde-openlib__pager');
+          const prev = btn(doc, 'Previous', 'fde-ws__btn fde-ws__btn--sm', () => void runSearch(Math.max(1, (annasData.page || page) - 1)));
+          prev.disabled = (annasData.page || page) <= 1;
+          const next = btn(doc, 'Next', 'fde-ws__btn fde-ws__btn--sm', () => void runSearch((annasData.page || page) + 1));
+          next.disabled = !annasData.hasMore;
+          pager.appendChild(prev);
+          pager.appendChild(make(doc, 'span', 'fde-ws__muted', 'Page ' + (annasData.page || page)));
+          pager.appendChild(next);
+          section.appendChild(pager);
+        }
+        resultsCol.appendChild(section);
+      }
+
+      if (catalogueError) {
+        resultsCol.appendChild(make(doc, 'p', 'fde-ws__error', "Anna's Catalogue: " + catalogueError));
+      } else if (catalogueData) {
+        const catItems = Array.isArray(catalogueData.items) ? catalogueData.items : [];
+        const catSection = make(doc, 'section', 'fde-openlib__section');
+        catSection.appendChild(make(doc, 'h3', 'fde-openlib__section-title', "Anna's Archive Catalogue (" + catItems.length + ')'));
+        if (!catItems.length) {
+          catSection.appendChild(make(doc, 'p', 'fde-ws__muted', "No Anna's Catalogue items matched."));
+        } else {
+          const grid = make(doc, 'div', 'fde-openlib__grid');
+          catItems.forEach((item) => grid.appendChild(renderCatalogueCard(item)));
+          catSection.appendChild(grid);
+        }
+        resultsCol.appendChild(catSection);
+      }
+
+      split.appendChild(resultsCol);
+      renderDetailDrawer(split);
+      host.appendChild(split);
+    }
+
+    function renderSavedTab(host) {
+      const a = annasApi();
+      if (!a || typeof a.saved !== 'function') {
+        host.appendChild(make(doc, 'p', 'fde-ws__muted', 'OpenlibExtended bridge is unavailable.'));
+        return;
+      }
+      const bar = make(doc, 'div', 'fde-openlib__filters');
+      const counts = savedState.counts || {};
+      [['', 'All', counts.all], ['download', 'In library', counts.downloads], ['reference', 'References', counts.references]].forEach(([id, label, count]) => {
+        const text = count != null ? label + ' (' + count + ')' : label;
+        const chip = btn(doc, text, 'fde-ws__chip' + ((savedState.kind || '') === id ? ' is-active' : ''), () => {
+          savedState.kind = id;
+          void loadSaved();
+        });
+        bar.appendChild(chip);
+      });
+      const filterInput = make(doc, 'input', 'fde-ws__input');
+      filterInput.type = 'search';
+      filterInput.placeholder = 'Filter saved books…';
+      filterInput.value = savedState.query || '';
+      filterInput.setAttribute('aria-label', 'Filter saved books');
+      filterInput.addEventListener('change', () => {
+        savedState.query = filterInput.value.trim();
+        void loadSaved();
+      });
+      bar.appendChild(filterInput);
+      bar.appendChild(btn(doc, 'Refresh', 'fde-ws__btn fde-ws__btn--sm', () => void loadSaved()));
+      host.appendChild(bar);
+
+      if (loading) { host.appendChild(make(doc, 'p', 'fde-ws__muted', 'Loading saved books…')); return; }
+      if (error) { host.appendChild(make(doc, 'p', 'fde-ws__error', error)); return; }
+
+      const records = savedState.records || [];
+      if (!records.length) {
+        host.appendChild(make(doc, 'p', 'fde-ws__empty', 'No saved books yet. Save or download a book from Search Books.'));
+        return;
+      }
+
+      const split = make(doc, 'div', 'fde-openlib__split');
+      const grid = make(doc, 'div', 'fde-openlib__grid');
+      records.forEach((entry) => {
+        const card = make(doc, 'article', 'fde-openlib__card');
+        card.appendChild(buildCover(entry));
+        const body = make(doc, 'div', 'fde-openlib__card-body');
+        body.appendChild(btn(doc, entry.title || 'Untitled record', 'fde-openlib__card-title', () => void openDetail(entry.md5, entry)));
+        if (entry.author) body.appendChild(make(doc, 'div', 'fde-openlib__card-author', entry.author));
+        const meta = make(doc, 'div', 'fde-openlib__card-meta');
+        if (entry.format) meta.appendChild(make(doc, 'span', 'fde-openlib__badge', String(entry.format).toUpperCase()));
+        if (entry.year) meta.appendChild(make(doc, 'span', null, String(entry.year)));
+        meta.appendChild(make(doc, 'span', 'fde-openlib__badge' + (entry.book ? ' fde-openlib__badge--ok' : ''), entry.book ? 'In library' : 'Reference'));
+        body.appendChild(meta);
+
+        const acts = make(doc, 'div', 'fde-openlib__card-actions');
+        if (entry.book && entry.book.id) {
+          acts.appendChild(btn(doc, 'Open Book', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => openBookInReader(entry.book.id)));
+        } else {
+          acts.appendChild(btn(doc, 'Download', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => void startAnnasDownload(entry)));
+        }
+        acts.appendChild(btn(doc, 'Remove', 'fde-ws__btn fde-ws__btn--sm', () => void unsaveRecord(entry.book ? entry.book.id : entry.md5, false)));
+        body.appendChild(acts);
+        card.appendChild(body);
+        grid.appendChild(card);
+      });
+      split.appendChild(grid);
+      renderDetailDrawer(split);
+      host.appendChild(split);
+    }
+
+    function renderDownloadsTab(host) {
+      const a = annasApi();
+      if (!a || typeof a.downloads !== 'function') {
+        host.appendChild(make(doc, 'p', 'fde-ws__muted', 'OpenlibExtended downloads bridge is unavailable.'));
+        return;
+      }
+      const head = make(doc, 'div', 'fde-openlib__filters');
+      head.appendChild(btn(doc, 'Refresh', 'fde-ws__btn fde-ws__btn--sm', () => void loadDownloads()));
+      if (typeof a.revealLibrary === 'function') {
+        head.appendChild(btn(doc, 'Open Library Folder', 'fde-ws__btn fde-ws__btn--sm', () => void a.revealLibrary()));
+      }
+      host.appendChild(head);
+
+      const active = Array.from(progress.entries()).filter(([, st]) => !['done', 'error', 'cancelled'].includes(st.phase));
+      if (active.length) {
+        const sec = make(doc, 'section', 'fde-openlib__section');
+        sec.appendChild(make(doc, 'h3', 'fde-openlib__section-title', 'In Progress (' + active.length + ')'));
+        active.forEach(([md5, st]) => {
+          const row = make(doc, 'div', 'fde-openlib__dl-row');
+          row.appendChild(make(doc, 'strong', null, st.title || md5));
+          row.appendChild(buildProgressRow(md5));
+          sec.appendChild(row);
+        });
+        host.appendChild(sec);
+      }
+
+      if (loading && !(downloadsState.items || []).length) {
+        host.appendChild(make(doc, 'p', 'fde-ws__muted', 'Loading OpenlibExtended downloads…'));
+        return;
+      }
+      if (error) { host.appendChild(make(doc, 'p', 'fde-ws__error', error)); return; }
+
+      const items = downloadsState.items || [];
+      if (!items.length) {
+        host.appendChild(make(doc, 'p', 'fde-ws__empty', 'No OpenlibExtended downloads recorded yet.'));
+        return;
+      }
+
+      const list = make(doc, 'div', 'fde-openlib__dl-list');
+      items.forEach((item) => {
+        const row = make(doc, 'div', 'fde-openlib__dl-row');
+        const info = make(doc, 'div', 'fde-openlib__dl-info');
+        info.appendChild(btn(doc, item.title || item.md5, 'fde-openlib__card-title', () => void openDetail(item.md5, item)));
+        const bits = [];
+        if (item.format) bits.push(String(item.format).toUpperCase());
+        if (item.bytes) bits.push(formatBytes(item.bytes));
+        if (item.mirror) bits.push(item.mirror);
+        if (item.state) bits.push(item.state);
+        info.appendChild(make(doc, 'div', 'fde-openlib__card-meta', bits.join(' · ')));
+        if (item.error) info.appendChild(make(doc, 'div', 'fde-ws__error', item.error));
+        row.appendChild(info);
+
+        const acts = make(doc, 'div', 'fde-openlib__card-actions');
+        if (item.bookId) {
+          acts.appendChild(btn(doc, 'Open Book', 'fde-ws__btn fde-ws__btn--primary fde-ws__btn--sm', () => openBookInReader(item.bookId)));
+        }
+        if (item.state === 'downloading' && typeof a.cancelDownload === 'function') {
+          acts.appendChild(btn(doc, 'Cancel', 'fde-ws__btn fde-ws__btn--sm', () => void a.cancelDownload(item.md5)));
+        }
+        if ((item.state === 'failed' || item.state === 'cancelled') && item.md5) {
+          acts.appendChild(btn(doc, 'Retry', 'fde-ws__btn fde-ws__btn--sm', () => void startAnnasDownload({ md5: item.md5, title: item.title, format: item.format })));
+        }
+        if (typeof a.removeDownload === 'function') {
+          acts.appendChild(btn(doc, 'Remove', 'fde-ws__btn fde-ws__btn--sm', async () => {
+            await a.removeDownload(item.id || item.md5);
+            void loadDownloads();
+          }));
+        }
+        row.appendChild(acts);
+        if (progress.has(item.md5)) row.appendChild(buildProgressRow(item.md5));
+        list.appendChild(row);
+      });
+      host.appendChild(list);
+    }
+
+    function renderSettingsTab(host) {
+      const a = annasApi();
+      if (!a) {
+        host.appendChild(make(doc, 'p', 'fde-ws__muted', 'OpenlibExtended bridge is unavailable.'));
+        return;
+      }
+      const key = keyInfo || {};
+      const settings = settingsInfo || {};
+
+      const keySec = make(doc, 'section', 'fde-openlib__section');
+      keySec.appendChild(make(doc, 'h3', 'fde-openlib__section-title', 'Account Secret Key'));
+      const statusLine = make(doc, 'div', 'fde-openlib__card-meta');
+      statusLine.appendChild(make(doc, 'span', 'fde-openlib__badge' + (key.configured ? ' fde-openlib__badge--ok' : ''), key.configured ? 'Saved' : 'Not saved'));
+      if (key.configured && key.storage) statusLine.appendChild(make(doc, 'span', null, 'Stored in ' + key.storage));
+      if (key.configured && key.hint) statusLine.appendChild(make(doc, 'span', null, 'Key ' + key.hint));
+      keySec.appendChild(statusLine);
+      if (key.warning) keySec.appendChild(make(doc, 'p', 'fde-ws__muted', key.warning));
+
+      const keyForm = make(doc, 'form', 'fde-ws__bar');
+      const keyInput = make(doc, 'input', 'fde-ws__input');
+      keyInput.type = 'password';
+      keyInput.autocomplete = 'off';
+      keyInput.spellcheck = false;
+      keyInput.placeholder = key.configured ? 'Replace with a new key' : 'Paste your account secret key';
+      keyInput.setAttribute('aria-label', "Anna's Archive account secret key");
+
+      const verifyWrap = make(doc, 'label', 'fde-openlib__check');
+      const verifyBox = make(doc, 'input');
+      verifyBox.type = 'checkbox';
+      verifyBox.checked = true;
+      verifyWrap.appendChild(verifyBox);
+      verifyWrap.appendChild(make(doc, 'span', null, 'Verify with mirror'));
+
+      const saveBtn = make(doc, 'button', 'fde-ws__btn fde-ws__btn--primary', 'Save Key');
+      saveBtn.type = 'submit';
+      keyForm.appendChild(keyInput);
+      keyForm.appendChild(verifyWrap);
+      keyForm.appendChild(saveBtn);
+
+      keyForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const raw = keyInput.value.trim();
+        keyInput.value = '';
+        if (!raw) { setNotice('Paste your account secret key first.'); return; }
+        if (typeof a.setKey !== 'function') return;
+        saveBtn.disabled = true;
+        try {
+          const res = await a.setKey(raw, { verify: verifyBox.checked });
+          if (res && res.key) keyInfo = res.key;
+          if (!res || res.ok === false) setNotice((res && res.message) || 'Key could not be saved.');
+          else if (res.verified && res.verified.ok === false) setNotice(res.message || 'Saved, but mirror rejected key.');
+          else setNotice(res.verified && res.verified.ok ? 'Key saved and verified.' : 'Key saved.');
+        } catch (err) {
+          setNotice(err && err.message ? err.message : 'Failed to save key.');
+        } finally {
+          saveBtn.disabled = false;
+          render();
+        }
+      });
+      keySec.appendChild(keyForm);
+
+      const keyActions = make(doc, 'div', 'fde-openlib__card-actions');
+      if (typeof a.verifyKey === 'function') {
+        keyActions.appendChild(btn(doc, 'Verify Saved Key', 'fde-ws__btn fde-ws__btn--sm', async () => {
+          const res = await a.verifyKey();
+          setNotice(res && res.ok ? 'Mirror accepted your saved key.' : ((res && res.message) || 'Key verification failed.'));
+          void refreshKeyAndSettings();
+        }));
+      }
+      if (key.configured && typeof a.removeKey === 'function') {
+        keyActions.appendChild(btn(doc, 'Remove Key', 'fde-ws__btn fde-ws__btn--sm', async () => {
+          const res = await a.removeKey();
+          keyInfo = (res && res.key) || { configured: false };
+          setNotice(res && res.removed ? 'Key removed.' : 'No key was stored.');
+          render();
+        }));
+      }
+      keySec.appendChild(keyActions);
+      host.appendChild(keySec);
+
+      const storageSec = make(doc, 'section', 'fde-openlib__section');
+      storageSec.appendChild(make(doc, 'h3', 'fde-openlib__section-title', 'Mirror & Library Storage'));
+
+      if (mirrorsList.length && typeof a.settings === 'function') {
+        const mirrorRow = make(doc, 'div', 'fde-openlib__setting-row');
+        mirrorRow.appendChild(make(doc, 'span', null, 'Mirror'));
+        mirrorRow.appendChild(selectEl(doc, mirrorsList.map((m) => [m.tld, m.label]), settings.tld || '', 'Select mirror', async (val) => {
+          const res = await a.settings({ tld: val });
+          if (res && res.ok) {
+            settingsInfo = res.settings;
+            setNotice('Mirror updated.');
+            render();
+          }
+        }));
+        storageSec.appendChild(mirrorRow);
+      }
+
+      const dirRow = make(doc, 'div', 'fde-openlib__setting-row');
+      dirRow.appendChild(make(doc, 'span', null, 'Library folder'));
+      dirRow.appendChild(make(doc, 'code', 'fde-openlib__path', settings.libraryDir || 'Default app library'));
+      storageSec.appendChild(dirRow);
+
+      const storeActions = make(doc, 'div', 'fde-openlib__card-actions');
+      if (typeof a.chooseLibraryDir === 'function') {
+        storeActions.appendChild(btn(doc, 'Choose Folder…', 'fde-ws__btn fde-ws__btn--sm', async () => {
+          const res = await a.chooseLibraryDir();
+          if (res && res.ok && !res.canceled) {
+            settingsInfo = res.settings;
+            setNotice('Library folder updated.');
+            render();
+          }
+        }));
+      }
+      if (typeof a.revealLibrary === 'function') {
+        storeActions.appendChild(btn(doc, 'Reveal Library', 'fde-ws__btn fde-ws__btn--sm', () => void a.revealLibrary()));
+      }
+      if (typeof a.clearCache === 'function') {
+        storeActions.appendChild(btn(doc, 'Clear Cache', 'fde-ws__btn fde-ws__btn--sm', async () => {
+          const res = await a.clearCache();
+          covers.clear();
+          setNotice(res && res.ok ? 'Cached searches and covers cleared.' : 'Could not clear cache.');
+        }));
+      }
+      storageSec.appendChild(storeActions);
+      host.appendChild(storageSec);
+    }
+
+    function render() {
+      if (destroyed || !doc) return;
+      clear(el);
+
+      const header = make(doc, 'header', 'fde-ws__head');
+      const titleBox = make(doc, 'div', 'fde-ws__head-text');
+      titleBox.appendChild(make(doc, 'h2', 'fde-ws__title', "OpenlibExtended & Anna's Archive"));
+      titleBox.appendChild(make(doc, 'p', 'fde-ws__sub', 'Book discovery, fast downloads, saved books, and mirror settings.'));
+      header.appendChild(titleBox);
+
+      const subtabs = make(doc, 'div', 'fde-openlib__subtabs');
+      subtabs.setAttribute('role', 'tablist');
+      subtabs.setAttribute('aria-label', 'OpenlibExtended sections');
+      SUBTABS.forEach((tab) => {
+        const active = subtab === tab.id;
+        const tBtn = btn(doc, tab.label, 'fde-ws__tab' + (active ? ' is-active' : ''), () => switchSubtab(tab.id), {
+          role: 'tab',
+          'aria-selected': String(active),
+          'data-openlib-tab': tab.id
+        });
+        subtabs.appendChild(tBtn);
+      });
+      header.appendChild(subtabs);
+      el.appendChild(header);
+
+      const toastEl = make(doc, 'div', 'fde-openlib__toast', notice || '');
+      toastEl.setAttribute('role', 'status');
+      toastEl.setAttribute('aria-live', 'polite');
+      toastEl.hidden = !notice;
+      el.appendChild(toastEl);
+
+      const content = make(doc, 'div', 'fde-openlib__body');
+      if (subtab === 'saved') renderSavedTab(content);
+      else if (subtab === 'downloads') renderDownloadsTab(content);
+      else if (subtab === 'settings') renderSettingsTab(content);
+      else renderSearchTab(content);
+      el.appendChild(content);
+
+      paintProgressNodes();
+    }
+
+    const a = annasApi();
+    if (a) {
+      if (typeof a.onProgress === 'function') {
+        unsubs.push(a.onProgress((payload) => {
+          if (!payload || !payload.md5) return;
+          const prev = progress.get(payload.md5) || {};
+          progress.set(payload.md5, Object.assign({}, prev, payload));
+          paintProgressNodes();
+          if (subtab === 'downloads' && (payload.phase === 'done' || payload.phase === 'error' || payload.phase === 'cancelled')) {
+            void loadDownloads();
+          }
+        }));
+      }
+      if (typeof a.onChanged === 'function') {
+        unsubs.push(a.onChanged(() => {
+          void refreshKeyAndSettings();
+          if (subtab === 'saved') void loadSaved();
+          else if (subtab === 'downloads') void loadDownloads();
+        }));
+      }
+      void refreshKeyAndSettings();
+    }
+
+    render();
+
+    return {
+      el,
+      update(nextView) {
+        if (destroyed || !nextView) return;
+        view = nextView;
+        const incoming = (nextView.query && nextView.query.text) || '';
+        if (incoming && incoming !== lastSyncedQuery) {
+          lastSyncedQuery = incoming;
+          if (!queryText) {
+            queryText = incoming;
+            render();
+          }
+        }
+      },
+      destroy() {
+        destroyed = true;
+        while (unsubs.length) {
+          const off = unsubs.pop();
+          if (typeof off === 'function') try { off(); } catch (_) { /* ignore */ }
+        }
+        clear(el);
+      }
+    };
+  }
+
+  return { createOpenlibPane };
+});
+
+});
+define("components/workspaces/wikipedia-pane.js", function (module, exports, require, __filename, __dirname) {
+/* ============================================================================
+   Discovery v2 — Wikipedia workspace pane.
+
+   Searches Wikipedia via bridges.wikipedia (MediaWiki API in main), previews
+   full article summaries with a parsed sections TOC, imports articles as local
+   PDFs into the Flipbook library, and opens books in the reader or web browser.
+   ========================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) {
+    root.FDE = root.FDE || {};
+    root.FDE.workspaces = root.FDE.workspaces || {};
+    root.FDE.workspaces.createWikipediaPane = api.createWikipediaPane;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+  'use strict';
+
+  const LANGS = [
+    { id: 'en', label: 'English (en)' },
+    { id: 'de', label: 'Deutsch (de)' },
+    { id: 'fr', label: 'Français (fr)' },
+    { id: 'es', label: 'Español (es)' },
+    { id: 'it', label: 'Italiano (it)' },
+    { id: 'pt', label: 'Português (pt)' },
+    { id: 'ja', label: '日本語 (ja)' },
+    { id: 'zh', label: '中文 (zh)' },
+    { id: 'ru', label: 'Русский (ru)' },
+    { id: 'ar', label: 'العربية (ar)' }
+  ];
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+  }
+
+  function formatWords(count) {
+    const n = Number(count);
+    return Number.isFinite(n) && n > 0 ? n.toLocaleString('en-US') + ' words' : '';
+  }
+
+  /** Parse MediaWiki `== Section ==` markers from plain-text extract. */
+  function parseArticleSections(text) {
+    const raw = String(text || '');
+    const lines = raw.split(/\r?\n/);
+    const sections = [];
+    const blocks = [];
+    let currentParagraphs = [];
+
+    function flushParagraphs() {
+      if (!currentParagraphs.length) return;
+      blocks.push({ type: 'text', text: currentParagraphs.join('\n') });
+      currentParagraphs = [];
+    }
+
+    for (const line of lines) {
+      const m = /^(={2,5})\s*(.+?)\s*\1\s*$/.exec(line.trim());
+      if (m) {
+        flushParagraphs();
+        const level = m[1].length;
+        const heading = m[2].trim();
+        if (heading) {
+          const id = 'wiki-sec-' + sections.length;
+          sections.push({ id, level, title: heading });
+          blocks.push({ type: 'heading', id, level, title: heading });
+        }
+      } else {
+        currentParagraphs.push(line);
+      }
+    }
+    flushParagraphs();
+    return { sections, blocks };
+  }
+
+  /**
+   * Create the Wikipedia research workspace pane.
+   * @param {object} opts
+   * @param {object} [opts.state]
+   * @param {object} [opts.actions]
+   * @param {object} [opts.bridges]
+   */
+  function createWikipediaPane(opts) {
+    const options = opts || {};
+    const stateStore = options.state || null;
+    const actions = options.actions || {};
+    const bridges = options.bridges || actions.bridges || {};
+
+    let destroyed = false;
+    let searchSeq = 0;
+    let previewSeq = 0;
+    let lastGlobalQuery = '';
+    let lastAutoSearched = '';
+
+    const local = {
+      query: '',
+      lang: 'en',
+      loading: false,
+      error: null,
+      tookMs: 0,
+      results: null,
+      preview: null,
+      importingTitle: null,
+      imported: Object.create(null),
+      statusNotice: ''
+    };
+
+    const el = make('section', 'fde-ws fde-wiki');
+    el.setAttribute('aria-label', 'Wikipedia workspace');
+
+    // Header
+    const head = make('header', 'fde-ws__head');
+    const headText = make('div', 'fde-ws__head-text');
+    headText.appendChild(make('h2', 'fde-ws__title', 'Wikipedia'));
+    headText.appendChild(make('p', 'fde-ws__sub', 'Search encyclopedia articles, inspect sections, open on the web, or import straight into your library as a PDF.'));
+    head.appendChild(headText);
+    const metaLabel = make('span', 'fde-ws__meta', '');
+    head.appendChild(metaLabel);
+    el.appendChild(head);
+
+    // Search form
+    const form = make('form', 'fde-ws__bar fde-wiki__bar');
+    form.setAttribute('role', 'search');
+    form.setAttribute('aria-label', 'Search Wikipedia');
+
+    const input = make('input', 'fde-search__input fde-wiki__input');
+    input.type = 'search';
+    input.placeholder = 'Search any Wikipedia article…';
+    input.setAttribute('aria-label', 'Wikipedia search query');
+
+    const langSelect = make('select', 'fde-search__sources fde-wiki__lang');
+    langSelect.setAttribute('aria-label', 'Wikipedia language');
+    for (const lang of LANGS) {
+      const opt = make('option', null, lang.label);
+      opt.value = lang.id;
+      langSelect.appendChild(opt);
+    }
+
+    const searchBtn = make('button', 'fde-search__submit', 'Search');
+    searchBtn.type = 'submit';
+
+    form.appendChild(input);
+    form.appendChild(langSelect);
+    form.appendChild(searchBtn);
+    el.appendChild(form);
+
+    // Live status / feedback bar
+    const statusLine = make('div', 'fde-ws__status');
+    statusLine.setAttribute('role', 'status');
+    statusLine.setAttribute('aria-live', 'polite');
+    el.appendChild(statusLine);
+
+    // Two-column body: results + live article preview
+    const layout = make('div', 'fde-wiki__layout');
+    const resultsCol = make('div', 'fde-wiki__results');
+    const previewCol = make('aside', 'fde-wiki__preview');
+    previewCol.setAttribute('aria-label', 'Article preview');
+    layout.appendChild(resultsCol);
+    layout.appendChild(previewCol);
+    el.appendChild(layout);
+
+    function wikiBridge() {
+      return bridges.wikipedia || (typeof window !== 'undefined' && window.flipbook && window.flipbook.wikipedia) || null;
+    }
+
+    function openInBrowser(url) {
+      const safe = safeHttpUrl(url);
+      if (!safe) return;
+      if (typeof actions.openInBrowser === 'function') {
+        actions.openInBrowser(safe);
+      } else if (typeof actions.openExternal === 'function') {
+        actions.openExternal(safe);
+      }
+    }
+
+    function openInReader(bookId) {
+      if (!bookId) return;
+      if (typeof actions.openBook === 'function') {
+        actions.openBook(bookId);
+        return;
+      }
+      if (bridges.store && typeof bridges.store.openBook === 'function') {
+        bridges.store.openBook(bookId);
+      }
+    }
+
+    function syncQueryToGlobal(term) {
+      if (typeof actions.setQueryText === 'function' && term !== lastGlobalQuery) {
+        lastGlobalQuery = term;
+        actions.setQueryText(term);
+      }
+    }
+
+    async function runSearch(overrideTerm) {
+      if (destroyed) return;
+      const term = String(overrideTerm !== undefined ? overrideTerm : input.value).trim();
+      local.query = term;
+      input.value = term;
+
+      if (term.length < 2) {
+        local.error = 'Type at least two characters to search Wikipedia.';
+        local.results = null;
+        local.preview = null;
+        render();
+        return;
+      }
+
+      syncQueryToGlobal(term);
+
+      const bridge = wikiBridge();
+      if (!bridge || typeof bridge.search !== 'function') {
+        local.error = 'Wikipedia search bridge is unavailable in this build.';
+        render();
+        return;
+      }
+
+      const token = ++searchSeq;
+      local.loading = true;
+      local.error = null;
+      local.statusNotice = '';
+      render();
+
+      const started = Date.now();
+      let res = null;
+      try {
+        res = await bridge.search({ query: term, limit: 15, lang: local.lang });
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Wikipedia could not be reached.' };
+      }
+
+      if (destroyed || token !== searchSeq) return;
+      local.loading = false;
+      local.tookMs = Date.now() - started;
+      lastAutoSearched = term;
+
+      if (!res || res.ok === false) {
+        local.error = (res && res.error) || 'Wikipedia could not answer that query.';
+        local.results = null;
+      } else {
+        local.results = Array.isArray(res.results) ? res.results : [];
+        if (local.results.length && (!local.preview || local.preview.lang !== local.lang)) {
+          // Keep existing preview if user already opened one, otherwise leave ready
+        }
+      }
+      render();
+    }
+
+    async function openPreview(row) {
+      if (destroyed || !row || !row.title) return;
+      const bridge = wikiBridge();
+      if (!bridge || typeof bridge.article !== 'function') {
+        local.preview = { title: row.title, url: row.url, error: 'Article preview bridge is unavailable.' };
+        render();
+        return;
+      }
+
+      const token = ++previewSeq;
+      local.preview = {
+        title: row.title,
+        url: row.url || '',
+        thumbnail: row.thumbnail || null,
+        wordcount: row.wordcount || null,
+        lang: row.lang || local.lang,
+        loading: true,
+        error: null
+      };
+      render();
+
+      let res = null;
+      try {
+        res = await bridge.article({ title: row.title, lang: row.lang || local.lang });
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Article could not be loaded.' };
+      }
+
+      if (destroyed || token !== previewSeq) return;
+      if (!res || res.ok === false || !res.article) {
+        local.preview = {
+          title: row.title,
+          url: row.url || '',
+          lang: row.lang || local.lang,
+          loading: false,
+          error: (res && res.error) || 'That article could not be loaded.'
+        };
+      } else {
+        local.preview = Object.assign({}, res.article, {
+          thumbnail: row.thumbnail || null,
+          wordcount: row.wordcount || null,
+          loading: false,
+          error: null
+        });
+      }
+      render();
+    }
+
+    async function importArticle(row) {
+      if (destroyed || !row || !row.title || local.importingTitle) return;
+      const bridge = wikiBridge();
+      if (!bridge || typeof bridge.importArticle !== 'function') {
+        local.statusNotice = 'Wikipedia PDF import is unavailable in this build.';
+        render();
+        return;
+      }
+
+      local.importingTitle = row.title;
+      local.statusNotice = 'Rendering “' + row.title + '” to PDF…';
+      render();
+
+      let res = null;
+      try {
+        res = await bridge.importArticle({ title: row.title, lang: row.lang || local.lang });
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Import did not finish.' };
+      }
+
+      if (destroyed) return;
+      local.importingTitle = null;
+
+      if (res && res.ok === true && res.book && res.book.id) {
+        local.imported[row.title] = res.book.id;
+        const pages = Number(res.book.pageCount || res.book.page_count);
+        const pageStr = Number.isFinite(pages) && pages > 0 ? ' · ' + pages + ' pages' : '';
+        local.statusNotice = res.created === false
+          ? '“' + (res.book.title || row.title) + '” is already in your library.'
+          : 'Imported “' + (res.book.title || row.title) + '” as PDF' + pageStr + '.';
+      } else {
+        local.statusNotice = (res && res.error) || 'Could not import that article.';
+      }
+      render();
+    }
+
+    function renderThumb(row) {
+      const box = make('div', 'fde-wiki__thumb');
+      const thumbUrl = safeHttpUrl(row.thumbnail);
+      if (thumbUrl) {
+        const img = make('img', 'fde-wiki__thumb-img');
+        img.src = thumbUrl;
+        img.alt = row.title || 'Wikipedia article image';
+        img.loading = 'lazy';
+        img.setAttribute('referrerpolicy', 'no-referrer');
+        img.addEventListener('error', () => {
+          if (img.parentNode === box) box.removeChild(img);
+          if (!box.firstChild) {
+            box.appendChild(make('span', 'fde-wiki__thumb-fallback', (row.title || 'W').charAt(0).toUpperCase()));
+          }
+        });
+        box.appendChild(img);
+      } else {
+        box.appendChild(make('span', 'fde-wiki__thumb-fallback', (row.title || 'W').charAt(0).toUpperCase()));
+      }
+      return box;
+    }
+
+    function renderResultCard(row) {
+      const card = make('article', 'fde-card fde-wiki__card');
+      const isSelected = local.preview && local.preview.title === row.title;
+      if (isSelected) card.classList.add('is-selected');
+
+      const content = make('div', 'fde-card__content');
+      content.appendChild(renderThumb(row));
+
+      const body = make('div', 'fde-card__body');
+      const eyebrow = make('div', 'fde-card__eyebrow');
+      eyebrow.appendChild(make('span', 'fde-card__source', (row.lang || local.lang) + '.wikipedia.org'));
+      const words = formatWords(row.wordcount);
+      if (words) {
+        eyebrow.appendChild(make('span', 'fde-card__sep', '·'));
+        eyebrow.appendChild(make('span', null, words));
+      }
+      body.appendChild(eyebrow);
+
+      const h3 = make('h3', 'fde-card__title');
+      const titleBtn = make('button', 'fde-card__title-btn', row.title || 'Untitled article');
+      titleBtn.type = 'button';
+      titleBtn.addEventListener('click', () => void openPreview(row));
+      h3.appendChild(titleBtn);
+      body.appendChild(h3);
+
+      if (row.extract) {
+        body.appendChild(make('p', 'fde-card__abstract', row.extract));
+      }
+
+      if (Array.isArray(row.categories) && row.categories.length) {
+        const chips = make('ul', 'fde-card__keywords');
+        chips.setAttribute('aria-label', 'Categories');
+        for (const cat of row.categories.slice(0, 4)) {
+          chips.appendChild(make('li', 'fde-card__chip', cat));
+        }
+        body.appendChild(chips);
+      }
+
+      const actionsBar = make('div', 'fde-card__actions');
+      const previewBtn = make('button', 'fde-card__action', isSelected ? 'Previewing' : 'Preview');
+      previewBtn.type = 'button';
+      previewBtn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      previewBtn.addEventListener('click', () => void openPreview(row));
+      actionsBar.appendChild(previewBtn);
+
+      const importedId = local.imported[row.title];
+      if (importedId) {
+        const readBtn = make('button', 'fde-card__action fde-card__action--primary', 'Open in Reader');
+        readBtn.type = 'button';
+        readBtn.addEventListener('click', () => openInReader(importedId));
+        actionsBar.appendChild(readBtn);
+      } else {
+        const isImporting = local.importingTitle === row.title;
+        const importBtn = make('button', 'fde-card__action fde-card__action--primary', isImporting ? 'Importing PDF…' : 'Import as PDF');
+        importBtn.type = 'button';
+        importBtn.disabled = Boolean(local.importingTitle);
+        importBtn.addEventListener('click', () => void importArticle(row));
+        actionsBar.appendChild(importBtn);
+      }
+
+      const url = safeHttpUrl(row.url);
+      if (url) {
+        const browserBtn = make('button', 'fde-card__action', 'Open in Web Browser');
+        browserBtn.type = 'button';
+        browserBtn.addEventListener('click', () => openInBrowser(url));
+        actionsBar.appendChild(browserBtn);
+      }
+
+      body.appendChild(actionsBar);
+      content.appendChild(body);
+      card.appendChild(content);
+      return card;
+    }
+
+    function renderPreview() {
+      clear(previewCol);
+      const pv = local.preview;
+      if (!pv) {
+        const empty = make('div', 'fde-wiki__preview-empty');
+        empty.appendChild(make('h3', 'fde-wiki__preview-title', 'Article preview'));
+        empty.appendChild(make('p', 'fde-ws__note', 'Select any Wikipedia result to read its summary, inspect its sections outline, open it in the Web Browser, or import the complete article as a PDF.'));
+        previewCol.appendChild(empty);
+        return;
+      }
+
+      if (pv.loading) {
+        previewCol.appendChild(make('p', 'fde-ws__note', 'Loading “' + pv.title + '”…'));
+        return;
+      }
+
+      if (pv.error) {
+        previewCol.appendChild(make('h3', 'fde-wiki__preview-title', pv.title));
+        previewCol.appendChild(make('p', 'fde-ws__error', pv.error));
+        return;
+      }
+
+      const headBox = make('div', 'fde-wiki__preview-head');
+      headBox.appendChild(make('span', 'fde-card__source', (pv.lang || local.lang) + '.wikipedia.org'));
+      headBox.appendChild(make('h3', 'fde-wiki__preview-title', pv.title));
+
+      const metaBits = [];
+      if (pv.textLength) metaBits.push(Number(pv.textLength).toLocaleString('en-US') + ' characters');
+      if (pv.wordcount) metaBits.push(formatWords(pv.wordcount));
+      if (metaBits.length) headBox.appendChild(make('p', 'fde-wiki__preview-meta', metaBits.join(' · ')));
+
+      const sourceUrl = safeHttpUrl(pv.url);
+      if (sourceUrl) {
+        const linkBtn = make('button', 'fde-wiki__source-link', sourceUrl);
+        linkBtn.type = 'button';
+        linkBtn.title = 'Open article in Web Browser';
+        linkBtn.addEventListener('click', () => openInBrowser(sourceUrl));
+        headBox.appendChild(linkBtn);
+      }
+      previewCol.appendChild(headBox);
+
+      // Action bar inside preview
+      const pvActions = make('div', 'fde-wiki__preview-actions');
+      const importedId = local.imported[pv.title];
+      if (importedId) {
+        const readBtn = make('button', 'fde-search__submit', 'Open in Reader');
+        readBtn.type = 'button';
+        readBtn.addEventListener('click', () => openInReader(importedId));
+        pvActions.appendChild(readBtn);
+      } else {
+        const isImporting = local.importingTitle === pv.title;
+        const impBtn = make('button', 'fde-search__submit', isImporting ? 'Importing PDF…' : 'Import as PDF');
+        impBtn.type = 'button';
+        impBtn.disabled = Boolean(local.importingTitle);
+        impBtn.addEventListener('click', () => void importArticle({ title: pv.title, lang: pv.lang || local.lang }));
+        pvActions.appendChild(impBtn);
+      }
+      if (sourceUrl) {
+        const webBtn = make('button', 'fde-card__action', 'Open in Web Browser');
+        webBtn.type = 'button';
+        webBtn.addEventListener('click', () => openInBrowser(sourceUrl));
+        pvActions.appendChild(webBtn);
+      }
+      const closeBtn = make('button', 'fde-card__action', 'Close');
+      closeBtn.type = 'button';
+      closeBtn.addEventListener('click', () => {
+        local.preview = null;
+        render();
+      });
+      pvActions.appendChild(closeBtn);
+      previewCol.appendChild(pvActions);
+
+      const parsed = parseArticleSections(pv.preview || '');
+      const textWrap = make('div', 'fde-wiki__preview-body');
+
+      // Sections TOC
+      if (parsed.sections.length) {
+        const toc = make('nav', 'fde-wiki__toc');
+        toc.setAttribute('aria-label', 'Article sections');
+        toc.appendChild(make('h4', 'fde-wiki__toc-title', 'Sections in preview'));
+        const tocList = make('ul', 'fde-wiki__toc-list');
+        for (const sec of parsed.sections) {
+          const li = make('li', 'fde-wiki__toc-item fde-wiki__toc-item--l' + sec.level);
+          const btn = make('button', 'fde-wiki__toc-link', sec.title);
+          btn.type = 'button';
+          btn.addEventListener('click', () => {
+            const target = textWrap.querySelector('[data-wiki-sec="' + sec.id + '"]');
+            if (target && typeof target.scrollIntoView === 'function') {
+              target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          });
+          li.appendChild(btn);
+          tocList.appendChild(li);
+        }
+        toc.appendChild(tocList);
+        previewCol.appendChild(toc);
+      }
+
+      // Summary / sections text
+      for (const block of parsed.blocks) {
+        if (block.type === 'heading') {
+          const h = make('h4', 'fde-wiki__section-heading', block.title);
+          h.setAttribute('data-wiki-sec', block.id);
+          textWrap.appendChild(h);
+        } else {
+          const paras = block.text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+          for (const para of paras) {
+            textWrap.appendChild(make('p', 'fde-wiki__paragraph', para));
+          }
+        }
+      }
+      if (pv.textLength && pv.preview && pv.preview.length < pv.textLength) {
+        textWrap.appendChild(make('p', 'fde-ws__note', 'Preview shows the first ' + pv.preview.length.toLocaleString('en-US') + ' characters. “Import as PDF” renders the full ' + pv.textLength.toLocaleString('en-US') + '-character article.'));
+      }
+      previewCol.appendChild(textWrap);
+    }
+
+    function render() {
+      if (destroyed) return;
+      if (document.activeElement !== input && input.value !== local.query) {
+        input.value = local.query;
+      }
+      if (langSelect.value !== local.lang) langSelect.value = local.lang;
+
+      if (local.results) {
+        metaLabel.textContent = local.results.length + ' article' + (local.results.length === 1 ? '' : 's')
+          + (local.tookMs ? ' · ' + local.tookMs + ' ms' : '');
+      } else {
+        metaLabel.textContent = 'MediaWiki API';
+      }
+
+      statusLine.textContent = local.loading
+        ? 'Searching Wikipedia…'
+        : (local.statusNotice || '');
+      statusLine.className = local.error ? 'fde-ws__status is-error' : 'fde-ws__status';
+
+      clear(resultsCol);
+      if (local.error) {
+        resultsCol.appendChild(make('p', 'fde-ws__error', local.error));
+      } else if (local.loading) {
+        resultsCol.appendChild(make('p', 'fde-ws__note', 'Searching ' + local.lang + '.wikipedia.org…'));
+      } else if (Array.isArray(local.results)) {
+        if (!local.results.length) {
+          resultsCol.appendChild(make('p', 'fde-ws__note', 'No Wikipedia articles matched “' + local.query + '”.'));
+        } else {
+          const list = make('div', 'fde-wiki__list');
+          for (const row of local.results) list.appendChild(renderResultCard(row));
+          resultsCol.appendChild(list);
+        }
+      } else {
+        resultsCol.appendChild(make('p', 'fde-ws__note', 'Enter a topic above to search Wikipedia, preview sections, or import full articles as PDFs.'));
+      }
+
+      renderPreview();
+    }
+
+    input.addEventListener('input', () => {
+      local.query = input.value;
+    });
+    langSelect.addEventListener('change', () => {
+      local.lang = langSelect.value || 'en';
+      if (local.query.trim().length >= 2) void runSearch(local.query);
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void runSearch();
+    });
+
+    function update(view) {
+      if (destroyed) return;
+      const snapshot = view || (stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {}) || {};
+      const globalText = snapshot.query && typeof snapshot.query.text === 'string' ? snapshot.query.text : '';
+      if (globalText !== lastGlobalQuery) {
+        lastGlobalQuery = globalText;
+        local.query = globalText;
+        if (document.activeElement !== input) input.value = globalText;
+      }
+      if (snapshot.workspace === 'wikipedia') {
+        const trimmed = local.query.trim();
+        if (trimmed.length >= 2 && trimmed !== lastAutoSearched && !local.loading) {
+          void runSearch(trimmed);
+          return;
+        }
+      }
+      render();
+    }
+
+    update(stateStore && typeof stateStore.get === 'function' ? stateStore.get() : {});
+
+    return {
+      el,
+      update,
+      search: (term) => runSearch(term),
+      destroy() {
+        destroyed = true;
+        searchSeq += 1;
+        previewSeq += 1;
+      }
+    };
+  }
+
+  return { createWikipediaPane, parseArticleSections };
 });
 
 });
@@ -1233,9 +6988,50 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
     return 'Discovery request failed.';
   }
 
+  const VALID_WORKSPACES = new Set([
+    'feed', 'graph', 'wikipedia', 'academic', 'engines', 'openlib', 'browser', 'assistant', 'downloads'
+  ]);
+  const VALID_LAYOUTS = new Set(['cards', 'compact', 'grouped']);
+  const SOURCE_GROUP_MAP = {
+    all: { scope: 'all', sources: [] },
+    academic: {
+      scope: 'external',
+      sources: ['arxiv', 'arxiv-papers', 'pubmed', 'semanticscholar', 'semantic-scholar', 'openalex', 'crossref', 'europepmc', 'doaj', 'nasa-ntrs']
+    },
+    wikipedia: {
+      scope: 'external',
+      sources: ['wikipedia', 'wikisource', 'wikidata', 'wikimedia-commons']
+    },
+    books: {
+      scope: 'external',
+      sources: ['annas-openlib', 'gutenberg', 'openlibrary', 'googlebooks', 'hathitrust', 'annas-legal']
+    },
+    web: {
+      scope: 'external',
+      sources: ['searxng', 'wayback', 'wikinews', 'github']
+    },
+    library: { scope: 'library', sources: [] }
+  };
+
   function docKey(doc) {
     if (!doc || typeof doc !== 'object') return null;
     return doc.fingerprint || doc.id || doc.doi || doc.url || doc.title || null;
+  }
+
+  function secondaryKeys(doc) {
+    if (!doc || typeof doc !== 'object') return [];
+    const keys = [];
+    if (doc.doi) keys.push('doi:' + String(doc.doi).trim().toLowerCase());
+    if (doc.identifiers && typeof doc.identifiers === 'object') {
+      if (doc.identifiers.md5) keys.push('md5:' + String(doc.identifiers.md5).trim().toLowerCase());
+      if (doc.identifiers.arxiv) keys.push('arxiv:' + String(doc.identifiers.arxiv).trim().toLowerCase());
+      if (doc.identifiers.doi) keys.push('doi:' + String(doc.identifiers.doi).trim().toLowerCase());
+    }
+    if (doc.url) keys.push('url:' + String(doc.url).trim().toLowerCase());
+    if (doc.title && String(doc.title).trim().length >= 10) {
+      keys.push('title:' + String(doc.title).trim().toLowerCase());
+    }
+    return keys;
   }
 
   function mount(host, bridges) {
@@ -1252,7 +7048,16 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
     const attachedViews = [];
     const doc = typeof document !== 'undefined' ? document : null;
     let terminal = false;
+    let cancelled = false;
     let searchId = null;
+    let fanOutDoneFor = null;
+    let pendingFanOutQuery = null;
+
+    function maybeRunFanOut() {
+      if (!pendingFanOutQuery || !searchId || fanOutDoneFor === searchId || cancelled || state.destroyed) return [];
+      fanOutDoneFor = searchId;
+      return fanOutSearch(pendingFanOutQuery, searchId);
+    }
 
     function report(event, fields) {
       const t = injected.telemetry || {};
@@ -1310,11 +7115,44 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
       const merged = [];
       for (const item of before.concat(documents)) {
         const key = docKey(item) || ('row:' + merged.length);
-        if (seen.has(key)) continue;
+        const extra = secondaryKeys(item);
+        if (seen.has(key) || extra.some((k) => seen.has(k))) continue;
         seen.add(key);
+        for (const k of extra) seen.add(k);
         merged.push(item);
       }
       state.set({ results: merged });
+    }
+
+    function setProgress(source, entry) {
+      if (!source || state.destroyed) return;
+      state.update((s) => {
+        const progress = Object.assign({}, s.progress);
+        progress[source] = Object.assign({}, progress[source] || {}, entry || {});
+        return { progress };
+      });
+    }
+
+    function recordRecentSearch(text) {
+      const clean = String(text || '').trim();
+      if (!clean) return;
+      const needle = clean.toLowerCase();
+      const prev = state.select((s) => s.recentSearches) || [];
+      const filtered = prev.filter((entry) => {
+        const val = typeof entry === 'string' ? entry : (entry && (entry.text || entry.query || entry.label)) || '';
+        return val && val.trim().toLowerCase() !== needle;
+      });
+      state.set({ recentSearches: [clean].concat(filtered).slice(0, 20) });
+    }
+
+    function hideBrowserIfPresent() {
+      try {
+        const browse = injected.discoveryHub && injected.discoveryHub.browse;
+        if (browse && typeof browse.hide === 'function') {
+          return Promise.resolve(browse.hide()).catch(() => ({ ok: false }));
+        }
+      } catch (_) { /* best-effort */ }
+      return Promise.resolve({ ok: true });
     }
 
     /** Consume one progressive search event (contract section 3). */
@@ -1370,7 +7208,17 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
           return { progress, status: event.status === 'failed' ? 'partial' : s.status };
         });
       } else if (event.type === 'ranked') {
-        state.set({ results: Array.isArray(event.documents) ? event.documents.slice() : [] });
+        const ranked = Array.isArray(event.documents) ? event.documents.slice() : [];
+        const existing = state.select((s) => s.results) || [];
+        const seen = new Set();
+        const merged = [];
+        for (const item of ranked.concat(existing)) {
+          const key = docKey(item) || ('row:' + merged.length);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(item);
+        }
+        state.set({ results: merged });
       } else if (event.type === 'dedupe') {
         report('dedupe', { removed: event.removed });
       } else if (event.type === 'done') {
@@ -1380,6 +7228,7 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
             summary: { total: event.total, elapsedMs: event.elapsedMs, partial: Boolean(event.partial) }
           })
         });
+        maybeRunFanOut();
       }
       bus.emit('event', event);
       report('search.' + event.type, { source: event.source, count: event.count });
@@ -1444,7 +7293,231 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
       return graph;
     }
 
+    function normalizeWikipediaDocs(rows) {
+      return rows.map((r, idx) => {
+        const title = (r && r.title) || 'Wikipedia article';
+        const pid = r && r.pageid != null ? String(r.pageid) : (title || String(idx));
+        return {
+          id: 'wiki:' + pid,
+          fingerprint: 'wiki:' + pid,
+          source: 'wikipedia',
+          sourceName: 'Wikipedia',
+          kind: 'article',
+          title,
+          abstract: (r && (r.extract || r.snippet || r.description)) || '',
+          thumbnailUrl: (r && r.thumbnail) || null,
+          url: (r && r.url) || null,
+          previewUrl: (r && r.url) || null,
+          openAccess: true,
+          availability: 'open_access',
+          fileFormats: ['html', 'pdf'],
+          keywords: Array.isArray(r && r.categories) ? r.categories : [],
+          language: (r && r.lang) || 'en',
+          identifiers: {
+            wikipediaPageId: r && r.pageid != null ? r.pageid : null,
+            wikipediaTitle: title
+          },
+          raw: r
+        };
+      });
+    }
+
+    function normalizeAnnasDocs(rows) {
+      return rows.map((r, idx) => {
+        const md5 = (r && (r.md5 || r.id)) || '';
+        const ext = (r && (r.extension || r.format)) || '';
+        const authors = Array.isArray(r && r.authors) ? r.authors
+          : (r && r.author ? String(r.author).split(/[,;]/).map((s) => s.trim()).filter(Boolean) : []);
+        const url = (r && (r.url || r.sourceUrl)) || null;
+        return {
+          id: 'annas-openlib:' + (md5 || idx),
+          fingerprint: md5 ? ('md5:' + md5) : undefined,
+          source: 'annas-openlib',
+          sourceName: "Anna's Archive / OpenlibExtended",
+          kind: 'book',
+          title: (r && r.title) || 'Untitled book',
+          authors,
+          abstract: (r && (r.description || r.abstract)) || '',
+          year: (r && r.year) || null,
+          language: (r && r.language) || null,
+          thumbnailUrl: (r && (r.coverUrl || r.thumbnailUrl)) || null,
+          fileFormats: ext ? [String(ext).toLowerCase()] : [],
+          url,
+          previewUrl: url,
+          availability: 'preview',
+          openAccess: false,
+          identifiers: { md5: md5 || null },
+          raw: r
+        };
+      });
+    }
+
+    function normalizeSearxngDocs(rows) {
+      return rows.map((r, idx) => {
+        const url = (r && (r.url || r.link || r.href)) || null;
+        return {
+          id: 'searxng:' + (url || (r && r.title) || idx),
+          fingerprint: url ? ('url:' + url) : undefined,
+          source: 'searxng',
+          sourceName: 'SearXNG',
+          kind: 'webpage',
+          title: (r && r.title) || url || 'Web result',
+          abstract: (r && (r.snippet || r.content || r.abstract || r.description)) || '',
+          url,
+          previewUrl: url,
+          openAccess: true,
+          availability: 'open_access',
+          fileFormats: ['html'],
+          raw: r
+        };
+      });
+    }
+
+    function normalizePapersDocs(rows) {
+      return rows.map((r, idx) => {
+        const arxivId = (r && (r.arxivId || (r.raw && r.raw.arxivId) || r.id)) || '';
+        const url = (r && (r.landingUrl || r.url)) || null;
+        const pdfUrl = (r && (r.pdfUrl || r.downloadUrl)) || null;
+        return {
+          id: 'arxiv-papers:' + (arxivId || idx),
+          fingerprint: arxivId ? ('arxiv:' + arxivId) : undefined,
+          source: 'arxiv-papers',
+          sourceName: 'arXiv Papers',
+          kind: 'paper',
+          title: (r && r.title) || 'Untitled paper',
+          authors: Array.isArray(r && r.authors) ? r.authors : [],
+          abstract: (r && (r.abstract || r.summary)) || '',
+          year: (r && r.year) || null,
+          url,
+          previewUrl: url,
+          downloadUrl: pdfUrl,
+          openAccess: Boolean(pdfUrl || (r && r.openAccess !== false)),
+          availability: 'open_access',
+          fileFormats: pdfUrl ? ['pdf'] : [],
+          identifiers: arxivId ? { arxiv: String(arxivId) } : {},
+          keywords: Array.isArray(r && r.categories) ? r.categories : [],
+          raw: r
+        };
+      });
+    }
+
+    function fanOutSearch(nextQuery, activeSearchId) {
+      const trimmedText = String((nextQuery && nextQuery.text) || '').trim();
+      if (!trimmedText || nextQuery.scope === 'library') return [];
+
+      const selectedSources = Array.isArray(nextQuery.sources) ? nextQuery.sources.filter(Boolean) : [];
+      const sourceGroup = state.select((s) => s.sourceGroup) || 'all';
+      const wants = (sourceId, groupOk) => (
+        selectedSources.length > 0 ? selectedSources.indexOf(sourceId) !== -1 : groupOk(sourceGroup)
+      );
+      const isCurrent = () => !cancelled && !state.destroyed && searchId === activeSearchId;
+      const tasks = [];
+
+      const progress = state.select((s) => s.progress) || {};
+      const alreadyDone = (id) => {
+        const entry = progress[id];
+        return Boolean(entry && (entry.status === 'complete' || Number(entry.count) > 0));
+      };
+
+      if (injected.wikipedia && typeof injected.wikipedia.search === 'function'
+          && !alreadyDone('wikipedia')
+          && trimmedText.length >= 2 && wants('wikipedia', (g) => g === 'all' || g === 'wikipedia')) {
+        const t0 = Date.now();
+        setProgress('wikipedia', { status: 'searching', count: 0, ms: null, error: null });
+        tasks.push(
+          Promise.resolve(injected.wikipedia.search({ query: trimmedText, limit: 8 })).then((res) => {
+            if (!isCurrent()) return;
+            const payload = unwrap(res);
+            if (!res || res.ok === false) {
+              setProgress('wikipedia', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+              return;
+            }
+            const rows = Array.isArray(payload && payload.results) ? payload.results
+              : (Array.isArray(res && res.results) ? res.results : []);
+            const documents = normalizeWikipediaDocs(rows);
+            ingest({ type: 'results', source: 'wikipedia', documents });
+            setProgress('wikipedia', { status: 'complete', count: documents.length, ms: Date.now() - t0, error: null });
+          }).catch(() => {
+            if (isCurrent()) setProgress('wikipedia', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+          })
+        );
+      }
+
+      if (injected.annas && typeof injected.annas.search === 'function'
+          && !alreadyDone('annas-openlib')
+          && (wants('annas-openlib', (g) => g === 'all' || g === 'books') || selectedSources.indexOf('annas') !== -1)) {
+        const t0 = Date.now();
+        setProgress('annas-openlib', { status: 'searching', count: 0, ms: null, error: null });
+        tasks.push(
+          Promise.resolve(injected.annas.search({ query: trimmedText, page: 1, limit: 10 })).then((res) => {
+            if (!isCurrent()) return;
+            if (!res || res.ok === false) {
+              setProgress('annas-openlib', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+              return;
+            }
+            const rows = Array.isArray(res.results) ? res.results
+              : (Array.isArray(res.data && res.data.results) ? res.data.results : []);
+            const documents = normalizeAnnasDocs(rows);
+            ingest({ type: 'results', source: 'annas-openlib', documents });
+            setProgress('annas-openlib', { status: 'complete', count: documents.length, ms: Date.now() - t0, error: null });
+          }).catch(() => {
+            if (isCurrent()) setProgress('annas-openlib', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+          })
+        );
+      }
+
+      if (injected.ldr && typeof injected.ldr.search === 'function'
+          && !alreadyDone('searxng')
+          && trimmedText.length >= 2 && wants('searxng', (g) => g === 'all' || g === 'web')) {
+        const t0 = Date.now();
+        setProgress('searxng', { status: 'searching', count: 0, ms: null, error: null });
+        tasks.push(
+          Promise.resolve(injected.ldr.search({ engine: 'searxng', query: trimmedText, limit: 8 })).then((res) => {
+            if (!isCurrent()) return;
+            const payload = (res && (res.value || res.data)) || res;
+            if (!res || res.ok === false || (payload && payload.degraded)) {
+              setProgress('searxng', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+              return;
+            }
+            const rows = Array.isArray(payload && payload.results) ? payload.results : [];
+            const documents = normalizeSearxngDocs(rows);
+            ingest({ type: 'results', source: 'searxng', documents });
+            setProgress('searxng', { status: 'complete', count: documents.length, ms: Date.now() - t0, error: null });
+          }).catch(() => {
+            if (isCurrent()) setProgress('searxng', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+          })
+        );
+      }
+
+      if (injected.discoveryHub && typeof injected.discoveryHub.papers === 'function'
+          && wants('arxiv-papers', (g) => g === 'all' || g === 'academic')) {
+        const t0 = Date.now();
+        setProgress('arxiv-papers', { status: 'searching', count: 0, ms: null, error: null });
+        tasks.push(
+          Promise.resolve(injected.discoveryHub.papers({ query: trimmedText, limit: 10, sources: ['arxiv'] })).then((res) => {
+            if (!isCurrent()) return;
+            const payload = (res && (res.value || res.data)) || res;
+            if (!res || res.ok === false) {
+              setProgress('arxiv-papers', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+              return;
+            }
+            const rows = (payload && (Array.isArray(payload.items) ? payload.items
+              : (Array.isArray(payload.results) ? payload.results : []))) || [];
+            const documents = normalizePapersDocs(rows);
+            ingest({ type: 'results', source: 'arxiv-papers', documents });
+            setProgress('arxiv-papers', { status: 'complete', count: documents.length, ms: Date.now() - t0, error: null });
+          }).catch(() => {
+            if (isCurrent()) setProgress('arxiv-papers', { status: 'unavailable', count: 0, ms: Date.now() - t0, error: null });
+          })
+        );
+      }
+
+      return tasks;
+    }
+
     const actions = {
+      bridges: injected,
+      ipc: injected.ipc || null,
       emit(type, payload) {
         bus.emit(type, payload);
         report('ui.' + type, payload && typeof payload === 'object' ? { source: payload.source } : {});
@@ -1453,25 +7526,47 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
       search(query) {
         const nextQuery = Object.assign({}, state.select((s) => s.query) || {}, query || {});
         terminal = false;
+        cancelled = false;
         searchId = 'q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        const activeSearchId = searchId;
+        fanOutDoneFor = null;
+        pendingFanOutQuery = nextQuery;
         state.set({
           query: nextQuery, status: 'searching', error: null, searchId,
           results: [], progress: {}, graph: null
         });
+        recordRecentSearch(nextQuery.text);
         report('search.start', { scope: nextQuery.scope, sourceCount: (nextQuery.sources || []).length });
+
+        const hasIpc = Boolean(injected.ipc && (typeof injected.ipc.search === 'function' || typeof injected.ipc.invoke === 'function'));
+        const immediateTasks = hasIpc ? [] : maybeRunFanOut();
+
         return call('search', Object.assign({}, nextQuery, { searchId })).then((result) => {
           if (!result.ok) {
+            if (result.error && result.error.code === 'NO_IPC_BRIDGE') {
+              const tasks = immediateTasks.length ? immediateTasks : maybeRunFanOut();
+              if (tasks.length > 0) {
+                return Promise.allSettled(tasks).then(() => {
+                  if (!cancelled && !state.destroyed && searchId === activeSearchId) {
+                    state.set({ status: 'complete' });
+                  }
+                  return { ok: true, data: { results: state.select((s) => s.results) || [] }, warnings: [] };
+                });
+              }
+            }
             terminal = true;
             state.set({ status: 'failed', error: result.error || { code: 'SEARCH_FAILED', message: 'Search failed.' } });
             bus.emit('error', result.error);
           } else if (!result.data || !result.data.streaming) {
             consume(result.data);
+            maybeRunFanOut();
           }
           return result;
         });
       },
       cancel() {
         const id = searchId || state.select((s) => s.searchId) || null;
+        cancelled = true;
         return call('cancel', { searchId: id }).then((result) => {
           terminal = true;
           state.set({ status: 'cancelled' });
@@ -1499,6 +7594,115 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
         const query = state.select((s) => s.query);
         return state.set({ query: Object.assign({}, query, { filters: Object.assign({}, query.filters, filters) }) });
       },
+      setWorkspace(id) {
+        const nextWorkspace = VALID_WORKSPACES.has(id) ? id : 'feed';
+        const prev = state.select((s) => s.workspace) || 'feed';
+        if (nextWorkspace !== 'browser') hideBrowserIfPresent();
+        const nextState = state.set({ workspace: nextWorkspace });
+        bus.emit('workspace', { workspace: nextWorkspace, previous: prev });
+        report('ui.workspace', { workspace: nextWorkspace });
+        return nextState;
+      },
+      setSourceGroup(groupId) {
+        const group = Object.prototype.hasOwnProperty.call(SOURCE_GROUP_MAP, groupId) ? groupId : 'all';
+        const mapping = SOURCE_GROUP_MAP[group];
+        const query = state.select((s) => s.query) || {};
+        const nextState = state.set({
+          sourceGroup: group,
+          query: Object.assign({}, query, {
+            scope: mapping.scope,
+            sources: mapping.sources.slice()
+          })
+        });
+        bus.emit('sourceGroup', { sourceGroup: group });
+        return nextState;
+      },
+      setLayout(layout) {
+        const nextLayout = VALID_LAYOUTS.has(layout) ? layout : 'cards';
+        const prefs = state.select((s) => s.preferences) || {};
+        const nextState = state.set({
+          preferences: Object.assign({}, prefs, { layout: nextLayout })
+        });
+        bus.emit('layout', { layout: nextLayout });
+        return nextState;
+      },
+      openInBrowser(url) {
+        actions.setWorkspace('browser');
+        bus.emit('openInBrowser', { url: url || null });
+        const browse = injected.discoveryHub && injected.discoveryHub.browse;
+        if (browse && typeof browse.navigate === 'function') {
+          return Promise.resolve(url ? browse.navigate(url) : browse.show && browse.show()).catch((err) => ({
+            ok: false, error: { code: 'BROWSER_ERROR', message: errorMessage(err) }
+          }));
+        }
+        return Promise.resolve({ ok: false, error: { code: 'NO_BROWSER_BRIDGE', message: 'Embedded browser unavailable.' } });
+      },
+      askAssistant(docOrPage) {
+        const patch = { workspace: 'assistant' };
+        if (docOrPage && typeof docOrPage === 'object') {
+          const docId = docOrPage.id || docOrPage.docId || docOrPage.fingerprint;
+          if (docId) {
+            patch.selection = Object.assign({}, state.select((s) => s.selection) || {}, {
+              resultId: String(docId),
+              nodeId: String(docId)
+            });
+          }
+          if (docOrPage.text != null || !docId || docOrPage.url || docOrPage.abstract || docOrPage.extract) {
+            patch.browserContext = {
+              title: docOrPage.title || '',
+              url: docOrPage.url || docOrPage.previewUrl || docOrPage.landingUrl || '',
+              text: docOrPage.text || docOrPage.abstract || docOrPage.extract || docOrPage.description || ''
+            };
+          }
+        }
+        hideBrowserIfPresent();
+        state.set(patch);
+        bus.emit('askAssistant', docOrPage || null);
+        return state.get();
+      },
+      openBook(bookId) {
+        const id = bookId && typeof bookId === 'object' ? (bookId.bookId || bookId.id) : bookId;
+        if (!id) return Promise.resolve({ ok: false, error: { code: 'NO_BOOK_ID', message: 'Book id required.' } });
+        bus.emit('openBook', { bookId: id });
+        if (injected.store && typeof injected.store.openBook === 'function') {
+          return Promise.resolve(injected.store.openBook(id));
+        }
+        if (injected.reader && typeof injected.reader.openBook === 'function') {
+          return Promise.resolve(injected.reader.openBook(id));
+        }
+        if (injected.library && typeof injected.library.openBook === 'function') {
+          return Promise.resolve(injected.library.openBook(id));
+        }
+        if (injected.store && typeof injected.store.navigate === 'function') {
+          return Promise.resolve(injected.store.navigate('reader', { bookId: id }));
+        }
+        return Promise.resolve({ ok: false, error: { code: 'NO_BOOK_OPENER', message: 'Book reader unavailable.' } });
+      },
+      enqueueDownload(doc) {
+        if (!doc || typeof doc !== 'object') {
+          return Promise.resolve({ ok: false, error: { code: 'INVALID_DOCUMENT', message: 'No document provided.' } });
+        }
+        bus.emit('download', doc);
+        if (injected.discoveryHub && typeof injected.discoveryHub.download === 'function') {
+          const raw = Object.assign({}, doc.raw || {});
+          if (!raw.pdfUrl && doc.downloadUrl) raw.pdfUrl = doc.downloadUrl;
+          if (!raw.arxivId && doc.identifiers && doc.identifiers.arxiv) raw.arxivId = doc.identifiers.arxiv;
+          if (!raw.doi && (doc.doi || (doc.identifiers && doc.identifiers.doi))) {
+            raw.doi = doc.doi || doc.identifiers.doi;
+          }
+          const md5 = doc.md5 || (doc.identifiers && doc.identifiers.md5) || raw.md5 || null;
+          if (md5 && !raw.md5) raw.md5 = md5;
+          const item = Object.assign({}, doc, {
+            kind: doc.kind === 'book' ? 'book' : 'paper',
+            md5,
+            raw
+          });
+          return Promise.resolve(injected.discoveryHub.download([item])).catch((err) => ({
+            ok: false, error: { code: 'DOWNLOAD_FAILED', message: errorMessage(err) }
+          }));
+        }
+        return actions.download(doc);
+      },
       selectResult(id, document) {
         const selection = Object.assign({}, state.select((s) => s.selection), { resultId: id, nodeId: id || null });
         state.set({ selection });
@@ -1519,6 +7723,16 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
           format: (document && document.format) || 'source_link',
           targetFolderId: (document && document.targetFolderId) || null,
           searchId
+        }).then((res) => {
+          if (!res.ok && res.error && res.error.code === 'not_found'
+              && document && document.source === 'wikipedia'
+              && injected.wikipedia && typeof injected.wikipedia.importArticle === 'function') {
+            return Promise.resolve(injected.wikipedia.importArticle({
+              title: document.title,
+              lang: document.language || 'en'
+            }));
+          }
+          return res;
         });
       },
       download(document) {
@@ -1528,6 +7742,12 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
           return Promise.resolve(result);
         }
         bus.emit('download', document);
+        if (injected.ipc && (typeof injected.ipc['discovery:download'] === 'function' || typeof injected.ipc.invoke === 'function')) {
+          return invoke('discovery:download', document);
+        }
+        if (injected.discoveryHub && typeof injected.discoveryHub.download === 'function') {
+          return actions.enqueueDownload(document);
+        }
         return invoke('discovery:download', document);
       },
       preview(document) { return actions.openExternal(document && (document.previewUrl || document.url)); },
@@ -1535,7 +7755,8 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
       openExternal(url) {
         if (!url) return Promise.resolve({ ok: false, error: { code: 'NO_URL' } });
         const target = injected.shell && typeof injected.shell.openExternal === 'function'
-          ? injected.shell.openExternal : (typeof injected.ipc.openExternal === 'function' ? injected.ipc.openExternal : null);
+          ? injected.shell.openExternal
+          : (injected.ipc && typeof injected.ipc.openExternal === 'function' ? injected.ipc.openExternal : null);
         bus.emit('openExternal', url);
         if (!target) return Promise.resolve({ ok: false, error: { code: 'NO_EXTERNAL_OPENER' } });
         try { return Promise.resolve(target(url)); } catch (err) {
@@ -1618,7 +7839,7 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
     ];
 
     const rootEl = doc ? doc.createElement('div') : null;
-    const standardView = createStandardView({ state, actions });
+    const standardView = createStandardView({ state, actions, bridges: injected });
     if (rootEl) {
       rootEl.className = 'fde-root fde-app';
       rootEl.setAttribute('data-fde-root', '');
@@ -1631,9 +7852,13 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
         results: next.results,
         status: next.status,
         error: next.error,
+        warnings: next.warnings || [],
         progress: next.progress,
         sources: next.sources,
         query: next.query,
+        workspace: next.workspace || 'feed',
+        sourceGroup: next.sourceGroup || 'all',
+        browserContext: next.browserContext || null,
         selection: next.selection,
         preferences: next.preferences,
         recentSearches: next.recentSearches,
@@ -1668,6 +7893,15 @@ define("core/bootstrap.js", function (module, exports, require, __filename, __di
 
     if (injected.views) attachViews(injected.views);
     if (standardView && typeof standardView.update === 'function') standardView.update(viewPatch(state.get()));
+
+    // Populate available sources lazily from the unified backend (best-effort).
+    if (injected.ipc && (typeof injected.ipc.sources === 'function' || typeof injected.ipc.invoke === 'function')) {
+      call('sources', {}).then((res) => {
+        if (!state.destroyed && res.ok && Array.isArray(res.data) && !(state.select((s) => s.sources) || []).length) {
+          state.set({ sources: res.data });
+        }
+      }).catch(() => {});
+    }
 
     function destroy() {
       if (typeof unsubscribeState === 'function') unsubscribeState();
@@ -1729,9 +7963,12 @@ define("core/state.js", function (module, exports, require, __filename, __dirnam
       text: '', expanded: [], intent: 'keyword', operators: {}, filters: {},
       scope: 'all', sources: [], sort: 'relevance', advanced: {}
     },
+    workspace: 'feed',       // 'feed' | 'graph' | 'wikipedia' | 'academic' | 'engines' | 'openlib' | 'browser' | 'assistant' | 'downloads'
+    sourceGroup: 'all',      // 'all' | 'academic' | 'wikipedia' | 'books' | 'web' | 'library'
     results: [],
     status: 'idle',          // idle | searching | complete | partial | failed | cancelled
     error: null,
+    warnings: [],
     progress: {},            // source -> { status, count, ms, error }
     sources: [],
     recentSearches: [],
@@ -1739,11 +7976,13 @@ define("core/state.js", function (module, exports, require, __filename, __dirnam
     history: [],
     preferences: {
       density: 'comfortable',
+      layout: 'cards',       // 'cards' | 'compact' | 'grouped'
       showAbstract: true,
       pageSize: 50,
       virtualizeThreshold: 200
     },
     selection: { resultId: null, nodeId: null },
+    browserContext: null,    // { title, url, text } captured for Assistant
     graph: null,
     updatedAt: null
   };
@@ -2009,6 +8248,7 @@ define("index.js", function (module, exports, require, __filename, __dirname) {
     createBus: bootstrap.createBus,
     createState: state.createState,
     DEFAULT_DISCOVERY_STATE: state.DEFAULT_DISCOVERY_STATE,
+    PERSISTED: state.PERSISTED,
     createStandardView: standard.createStandardView,
     createResultCard: resultCard.createResultCard,
     createSearchBar: searchBar.createSearchBar,
@@ -2016,14 +8256,22 @@ define("index.js", function (module, exports, require, __filename, __dirname) {
     createGraphPanel: graphPanel.createGraphPanel
   };
 
-  /* Sibling session owns graph/hybrid/view-switcher/visualizations. Resolve
-     them lazily so this barrel loads before those files land. */
+  /* Sibling sessions own graph/hybrid/view-switcher/visualizations and
+     extended workspace components. Resolve them lazily so this barrel loads
+     cleanly regardless of load order. */
   function optional(path, name) {
     Object.defineProperty(api, name, {
       enumerable: true,
       configurable: true,
       get() {
-        const moduleValue = load(path, null);
+        const moduleValue = load(path, () => {
+          const fde = root && root.FDE;
+          if (!fde) return {};
+          if (fde.components && fde.components[name]) return { [name]: fde.components[name] };
+          if (fde.workspaces && fde.workspaces[name]) return { [name]: fde.workspaces[name] };
+          if (fde.views && fde.views[name]) return { [name]: fde.views[name] };
+          return {};
+        });
         const value = moduleValue[name] || (moduleValue.default && moduleValue.default[name]);
         if (!value) throw new Error('FDE.' + name + ' is not available yet');
         Object.defineProperty(api, name, { value, enumerable: true, configurable: true, writable: true });
@@ -2035,6 +8283,14 @@ define("index.js", function (module, exports, require, __filename, __dirname) {
   optional('./views/hybrid-view.js', 'createHybridView');
   optional('./views/view-switcher.js', 'createViewSwitcher');
   optional('./visualizations/index.js', 'createVisualization');
+  optional('./components/telemetry-strip.js', 'createTelemetryStrip');
+  optional('./components/workspaces/wikipedia-pane.js', 'createWikipediaPane');
+  optional('./components/workspaces/academic-pane.js', 'createAcademicPane');
+  optional('./components/workspaces/engines-pane.js', 'createEnginesPane');
+  optional('./components/workspaces/browser-pane.js', 'createBrowserPane');
+  optional('./components/workspaces/openlib-pane.js', 'createOpenlibPane');
+  optional('./components/workspaces/assistant-pane.js', 'createAssistantPane');
+  optional('./components/workspaces/downloads-pane.js', 'createDownloadsPane');
 
   return api;
 });
@@ -2419,10 +8675,10 @@ function createHybridView(options) {
   }
 
   var root = dom.el(doc, 'div', { attrs: { role: 'region', 'aria-label': 'Synchronized graph and results' } });
-  dom.setStyle(root, { display: 'flex', gap: '8px', width: '100%', minHeight: '520px', background: '#0B1120', borderRadius: '8px', padding: '8px' });
+  dom.setStyle(root, { display: 'flex', gap: '8px', width: '100%', minHeight: '520px', background: 'var(--fde-surface, #ffffff)', color: 'var(--fde-ink, #0f172a)', borderRadius: '8px', padding: '8px' });
 
   var left = dom.el(doc, 'div', { attrs: { role: 'region', 'aria-label': 'Results' } });
-  dom.setStyle(left, { flex: '1 1 42%', minWidth: '240px', overflow: 'auto', borderRadius: '6px', background: 'rgba(14,22,38,0.9)', border: '1px solid rgba(140,165,200,0.2)' });
+  dom.setStyle(left, { flex: '1 1 42%', minWidth: '240px', overflow: 'auto', borderRadius: '6px', background: 'var(--fde-panel-bg, #ffffff)', border: '1px solid var(--fde-line, rgba(128,128,128,0.22))' });
   var right = dom.el(doc, 'div', { attrs: { role: 'region', 'aria-label': 'Graph' } });
   dom.setStyle(right, { flex: '1 1 58%', minWidth: '300px', overflow: 'hidden', borderRadius: '6px' });
 
@@ -2434,7 +8690,7 @@ function createHybridView(options) {
     dom.append(left, standardView.el);
   } else {
     fallbackList = dom.el(doc, 'div');
-    var heading = dom.el(doc, 'div', { text: 'Linked results', style: { padding: '8px 10px', fontSize: '12px', color: '#B6C6DA', borderBottom: '1px solid rgba(140,165,200,0.2)' } });
+    var heading = dom.el(doc, 'div', { text: 'Linked results', style: { padding: '8px 10px', fontSize: '12px', color: 'var(--fde-ink-2, #475569)', borderBottom: '1px solid var(--fde-line, rgba(128,128,128,0.22))' } });
     listContent = dom.el(doc, 'div');
     dom.append(fallbackList, heading);
     dom.append(fallbackList, listContent);
@@ -2472,15 +8728,15 @@ function createHybridView(options) {
       var row = dom.el(doc, 'div', {
         text: String((item && (item.title || item.name)) || id),
         style: {
-          padding: '7px 10px', fontSize: '12px', color: selectedResult === id ? '#FFFFFF' : '#C6D4E6',
-          borderBottom: '1px solid rgba(140,165,200,0.10)', cursor: 'pointer',
-          background: selectedResult === id ? 'rgba(92,200,255,0.18)' : 'transparent'
+          padding: '7px 10px', fontSize: '12px', color: selectedResult === id ? 'var(--fde-ink, #0f172a)' : 'var(--fde-ink-2, #475569)',
+          borderBottom: '1px solid var(--fde-line, rgba(128,128,128,0.14))', cursor: 'pointer',
+          background: selectedResult === id ? 'var(--fde-accent-soft, rgba(99,102,241,0.14))' : 'transparent'
         }
       });
       row.__discoveryId = id;
       dom.append(listContent, row);
     });
-    if (!results.length) dom.append(listContent, dom.el(doc, 'div', { text: 'No linked results for this selection.', style: { padding: '10px', fontSize: '12px', color: '#8FA3BE' } }));
+    if (!results.length) dom.append(listContent, dom.el(doc, 'div', { text: 'No linked results for this selection.', style: { padding: '10px', fontSize: '12px', color: 'var(--fde-ink-3, #64748b)' } }));
   }
 
   function neighborIds(id) {
@@ -2560,6 +8816,24 @@ function createHybridView(options) {
     return api;
   }
 
+  function setMode(mode) {
+    if (destroyed) return api;
+    var activeMode = mode === 'graph' || mode === 'hybrid' ? mode : 'standard';
+    if (activeMode === 'graph') {
+      dom.setStyle(left, { display: 'none' });
+      dom.setStyle(right, { display: '', flex: '1 1 100%' });
+      if (graphView && graphView.el && graphView.el.style) graphView.el.style.display = '';
+    } else if (activeMode === 'hybrid') {
+      dom.setStyle(left, { display: '', flex: '1 1 42%' });
+      dom.setStyle(right, { display: '', flex: '1 1 58%' });
+      if (graphView && graphView.el && graphView.el.style) graphView.el.style.display = '';
+    } else {
+      dom.setStyle(left, { display: '', flex: '1 1 100%' });
+      dom.setStyle(right, { display: 'none' });
+    }
+    return api;
+  }
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
@@ -2571,6 +8845,7 @@ function createHybridView(options) {
   var api = {
     el: root,
     update: update,
+    setMode: setMode,
     destroy: destroy,
     selectResult: selectResult,
     selectNode: selectNode,
@@ -2585,40 +8860,53 @@ module.exports = { createHybridView: createHybridView };
 });
 define("views/standard-view.js", function (module, exports, require, __filename, __dirname) {
 /* ============================================================================
-   Discovery v2 — standard (paper/list) view.
+   Discovery v2 — standard (unified workstation) view.
 
-   Composes the search bar, source filter, result cards and context inspector.
-   Above the threshold results are windowed: only a viewport-sized slice of
-   cards exists in the DOM, with honest spacer geometry for the full scroll
-   range. Below the threshold the plain list is rendered, so small result sets
-   never pay for virtualization.
+   Composes the Unified Workspace Bar, search bar, source filter, live
+   telemetry strip, result cards (cards / compact / grouped-by-source),
+   context inspector, and the 7 integrated workspaces (Wikipedia, Academic,
+   Free Engines & SearXNG, OpenlibExtended & Anna's Archive, Web Browser,
+   Assistant, Downloads).
    ========================================================================== */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) {
     root.FDE = root.FDE || {};
     root.FDE.views = root.FDE.views || {};
     root.FDE.views.createStandardView = api.createStandardView;
   }
-})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function (root) {
   'use strict';
 
   function local(path, browserGetter) {
     if (typeof require === 'function') {
-      try { return require(path); } catch (_) { /* browser path below */ }
+      try { return require(path); } catch (_) { /* browser or optional path below */ }
     }
-    return browserGetter ? browserGetter() : {};
+    return (browserGetter ? browserGetter() : null) || {};
   }
-  const cardModule = local('../components/result-card.js', () => (root.FDE && root.FDE.components && root.FDE.components.createResultCard) && { createResultCard: root.FDE.components.createResultCard });
-  const searchModule = local('../components/search-bar.js', () => (root.FDE && root.FDE.components && root.FDE.components.createSearchBar) && { createSearchBar: root.FDE.components.createSearchBar });
-  const filterModule = local('../components/source-filter.js', () => (root.FDE && root.FDE.components && root.FDE.components.createSourceFilter) && { createSourceFilter: root.FDE.components.createSourceFilter });
-  const panelModule = local('../components/graph-panel.js', () => (root.FDE && root.FDE.components && root.FDE.components.createGraphPanel) && { createGraphPanel: root.FDE.components.createGraphPanel });
+
+  const cardModule = local('../components/result-card.js', () => (root && root.FDE && root.FDE.components && root.FDE.components.createResultCard) && { createResultCard: root.FDE.components.createResultCard });
+  const searchModule = local('../components/search-bar.js', () => (root && root.FDE && root.FDE.components && root.FDE.components.createSearchBar) && { createSearchBar: root.FDE.components.createSearchBar });
+  const filterModule = local('../components/source-filter.js', () => (root && root.FDE && root.FDE.components && root.FDE.components.createSourceFilter) && { createSourceFilter: root.FDE.components.createSourceFilter });
+  const panelModule = local('../components/graph-panel.js', () => (root && root.FDE && root.FDE.components && root.FDE.components.createGraphPanel) && { createGraphPanel: root.FDE.components.createGraphPanel });
+  const telemetryModule = local('../components/telemetry-strip.js', () => (root && root.FDE && root.FDE.components && root.FDE.components.createTelemetryStrip) && { createTelemetryStrip: root.FDE.components.createTelemetryStrip });
 
   const VIRTUAL_THRESHOLD = 200;
   const FALLBACK_PITCH = 176;
   const FALLBACK_VIEWPORT = 600;
   const OVERSCAN = 4;
+
+  const WORKSPACES = [
+    { id: 'feed', label: 'All Results' },
+    { id: 'wikipedia', label: 'Wikipedia' },
+    { id: 'academic', label: 'Academic' },
+    { id: 'engines', label: 'Free Engines & SearXNG' },
+    { id: 'openlib', label: "OpenlibExtended & Anna's" },
+    { id: 'browser', label: 'Web Browser' },
+    { id: 'assistant', label: 'Assistant' },
+    { id: 'downloads', label: 'Downloads' }
+  ];
 
   function make(tag, className, text) {
     const el = document.createElement(tag);
@@ -2626,7 +8914,11 @@ define("views/standard-view.js", function (module, exports, require, __filename,
     if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
   }
-  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+
+  function clear(el) {
+    while (el && el.firstChild) el.removeChild(el.firstChild);
+  }
+
   function resultsOf(input) {
     if (Array.isArray(input)) return input;
     if (!input || typeof input !== 'object') return [];
@@ -2634,6 +8926,35 @@ define("views/standard-view.js", function (module, exports, require, __filename,
     if (Array.isArray(input.documents)) return input.documents;
     return [];
   }
+
+  function sourceGroupOf(doc) {
+    const src = String((doc && doc.source) || '').toLowerCase();
+    const cat = String((doc && doc.sourceCategory) || '').toLowerCase();
+    if (src === 'library' || src === 'local' || src === 'flipbook' || cat === 'library' || cat === 'local') return 'library';
+    if (src === 'wikipedia' || cat === 'wiki' || cat === 'encyclopedia') return 'wikipedia';
+    if (src.includes('annas') || src.includes('openlib') || src === 'gutenberg' || src === 'openlibrary' || src === 'libgen' || src === 'zlib' || cat === 'books') return 'books';
+    if (src === 'arxiv' || src === 'arxiv-papers' || src === 'pubmed' || src === 'semanticscholar' || src === 'semantic-scholar' || src === 'openalex' || src === 'crossref' || src === 'europepmc' || src === 'doaj' || cat === 'academic' || cat === 'scientific') return 'academic';
+    return 'web';
+  }
+
+  function filterVisibleResults(results, view) {
+    let list = results;
+    const selectedSources = (view && view.query && Array.isArray(view.query.sources)) ? view.query.sources : [];
+    if (selectedSources.length > 0) {
+      const set = new Set(selectedSources.map((s) => String(s).toLowerCase()));
+      list = list.filter((doc) => doc && (set.has(String(doc.source || '').toLowerCase()) || set.has(String(doc.sourceName || '').toLowerCase())));
+    }
+    const group = view && view.sourceGroup;
+    if (group && group !== 'all') {
+      list = list.filter((doc) => {
+        const g = sourceGroupOf(doc);
+        if (group === 'wikipedia') return g === 'wikipedia' || String((doc && doc.source) || '').toLowerCase().startsWith('wiki');
+        return g === group;
+      });
+    }
+    return list;
+  }
+
   function statusText(status, error, count) {
     if (status === 'failed') return (error && error.message) || 'Search failed. Previously found results remain below.';
     if (status === 'searching') return 'Searching sources…';
@@ -2643,18 +8964,49 @@ define("views/standard-view.js", function (module, exports, require, __filename,
     return count ? count + ' result' + (count === 1 ? '' : 's') : 'Ready to search.';
   }
 
+  function resolveWorkspaceFactory(id) {
+    const ws = () => root && root.FDE && root.FDE.workspaces;
+    if (id === 'wikipedia') return local('../components/workspaces/wikipedia-pane.js', ws).createWikipediaPane;
+    if (id === 'academic') return local('../components/workspaces/academic-pane.js', ws).createAcademicPane;
+    if (id === 'engines') return local('../components/workspaces/engines-pane.js', ws).createEnginesPane;
+    if (id === 'openlib') return local('../components/workspaces/openlib-pane.js', ws).createOpenlibPane;
+    if (id === 'browser') return local('../components/workspaces/browser-pane.js', ws).createBrowserPane;
+    if (id === 'assistant') return local('../components/workspaces/assistant-pane.js', ws).createAssistantPane;
+    if (id === 'downloads') return local('../components/workspaces/downloads-pane.js', ws).createDownloadsPane;
+    return null;
+  }
+
   function createStandardView(opts) {
     const options = opts || {};
     const state = options.state || null;
     const actions = options.actions || {};
+    const bridges = options.bridges || (actions && actions.bridges) || {};
     let view = (state && typeof state.get === 'function') ? state.get() : {};
     let destroyed = false;
     let frame = null;
+    let activeWorkspace = view.workspace || 'feed';
+    let lastLayout = (view.preferences && view.preferences.layout) || 'cards';
 
     const el = make('section', 'fde-standard');
     el.setAttribute('role', 'region');
     el.setAttribute('aria-label', 'Discovery results');
+
+    const workspaceBar = make('nav', 'fde-workspaces');
+    workspaceBar.setAttribute('role', 'tablist');
+    workspaceBar.setAttribute('aria-label', 'Unified Discovery workspaces');
+    const workspaceTabs = new Map();
+    WORKSPACES.forEach((ws) => {
+      const tab = make('button', 'fde-workspace-tab' + (ws.id === activeWorkspace ? ' is-active' : ''), ws.label);
+      tab.setAttribute('type', 'button');
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('data-fde-workspace', ws.id);
+      tab.setAttribute('aria-selected', String(ws.id === activeWorkspace));
+      workspaceTabs.set(ws.id, tab);
+      workspaceBar.appendChild(tab);
+    });
+
     const header = make('header', 'fde-standard__bar');
+    const feedControls = make('div', 'fde-standard__feed-controls');
     const body = make('div', 'fde-standard__body');
     const scroller = make('div', 'fde-results');
     const list = make('div', 'fde-results__list');
@@ -2664,96 +9016,170 @@ define("views/standard-view.js", function (module, exports, require, __filename,
     notice.setAttribute('role', 'status');
     notice.setAttribute('aria-live', 'polite');
     const count = make('span', 'fde-standard__count', '0 results');
-    const inspector = panelModule.createGraphPanel ? panelModule.createGraphPanel({ state, actions }) : make('aside', 'fde-panel');
+
+    const inspector = panelModule.createGraphPanel
+      ? panelModule.createGraphPanel({ state, actions })
+      : { el: make('aside', 'fde-panel') };
 
     const searchBar = searchModule.createSearchBar
       ? searchModule.createSearchBar({ state, actions, ipc: actions.ipc || null })
-      : make('form', 'fde-search');
+      : { el: make('form', 'fde-search') };
+
     const sourceFilter = filterModule.createSourceFilter
       ? filterModule.createSourceFilter({ state, actions, sources: view.sources || [], selected: (view.query || {}).sources || [] })
-      : make('div', 'fde-sources');
+      : { el: make('div', 'fde-sources') };
+
+    const telemetryStrip = telemetryModule.createTelemetryStrip
+      ? telemetryModule.createTelemetryStrip({ state, actions })
+      : null;
 
     const toolbar = make('div', 'fde-standard__toolbar');
     toolbar.appendChild(notice);
     toolbar.appendChild(count);
-    header.appendChild(searchBar.el);
-    header.appendChild(sourceFilter.el);
-    header.appendChild(toolbar);
+
+    feedControls.appendChild(searchBar.el);
+    feedControls.appendChild(sourceFilter.el);
+    if (telemetryStrip && telemetryStrip.el) feedControls.appendChild(telemetryStrip.el);
+    feedControls.appendChild(toolbar);
+
+    header.appendChild(workspaceBar);
+    header.appendChild(feedControls);
+
     scroller.appendChild(topSpacer);
     scroller.appendChild(list);
     scroller.appendChild(bottomSpacer);
     body.appendChild(scroller);
     body.appendChild(inspector.el);
+
+    const wsHost = make('div', 'fde-ws-host');
+    wsHost.hidden = true;
+
     el.appendChild(header);
     el.appendChild(body);
+    el.appendChild(wsHost);
 
     const cards = new Map();
+    const mountedWorkspaces = new Map();
     let pitch = FALLBACK_PITCH;
 
     function emit(name, payload) {
       if (actions && typeof actions.emit === 'function') actions.emit(name, payload);
     }
-    function makeCard(doc, index) {
+
+    function makeCard(doc, index, variant) {
       if (!cardModule.createResultCard) return make('div', 'fde-card__missing', 'Result card unavailable.');
-      return cardModule.createResultCard({ doc, index, actions }).el;
+      return cardModule.createResultCard({ doc, index, actions, variant: variant || 'card' });
     }
+
+    function unwrapCardEntry(card) {
+      if (card && card.el && typeof card.el.appendChild === 'function') {
+        return { el: card.el, destroy: typeof card.destroy === 'function' ? () => card.destroy() : null };
+      }
+      return { el: card, destroy: (card && typeof card.destroy === 'function') ? () => card.destroy() : null };
+    }
+
     function disposeCard(entry) {
       if (entry && typeof entry.destroy === 'function') entry.destroy();
     }
+
     function clearCards() {
       cards.forEach((entry) => disposeCard(entry));
       cards.clear();
       clear(list);
     }
+
     function measurePitch() {
       const first = cards.values().next().value;
       const height = first && first.el && Number(first.el.offsetHeight);
       if (Number.isFinite(height) && height > 8) pitch = height;
       return pitch;
     }
-    function syncWindow(results, start, end) {
+
+    function syncWindow(results, start, end, variant) {
       const iterator = Array.from(cards.entries());
       for (const [index, entry] of iterator) {
         if (index < start || index >= end) {
           disposeCard(entry);
           cards.delete(index);
-          if (entry.el.parentNode === list) list.removeChild(entry.el);
+          if (entry.el && entry.el.parentNode === list) list.removeChild(entry.el);
         }
       }
       for (let index = start; index < end; index += 1) {
         let entry = cards.get(index);
         if (!entry) {
-          const elCard = makeCard(results[index], index);
-          entry = {
-            el: elCard,
-            destroy: (elCard && typeof elCard.destroy === 'function') ? () => elCard.destroy() : null
-          };
-          // createResultCard returns {el,destroy}; wrap only the element here.
-          if (elCard && elCard.el && typeof elCard.el.appendChild === 'function') {
-            const actual = elCard;
-            entry.el = actual.el;
-            entry.destroy = () => actual.destroy();
-          }
+          entry = unwrapCardEntry(makeCard(results[index], index, variant));
           cards.set(index, entry);
         }
-        if (entry.el.parentNode !== list) list.appendChild(entry.el);
+        if (entry.el && entry.el.parentNode !== list) list.appendChild(entry.el);
       }
       measurePitch();
     }
+
+    function renderGrouped(results) {
+      el.setAttribute('data-fde-mode', 'grouped');
+      if (scroller.classList) {
+        scroller.classList.remove('fde-results--compact');
+        scroller.classList.add('fde-results--grouped');
+      }
+      const buckets = new Map();
+      results.forEach((doc, index) => {
+        const label = (doc && (doc.sourceName || doc.source)) || 'Other';
+        if (!buckets.has(label)) buckets.set(label, []);
+        buckets.get(label).push({ doc, index });
+      });
+      buckets.forEach((items, sourceLabel) => {
+        const details = make(docTagForGroup(), 'fde-group');
+        if (details.tagName === 'DETAILS' || details.setAttribute) details.setAttribute('open', '');
+        const summary = make('summary', 'fde-group__head');
+        summary.appendChild(make('span', 'fde-group__title', sourceLabel));
+        summary.appendChild(make('span', 'fde-group__count', String(items.length)));
+        details.appendChild(summary);
+        const groupList = make('div', 'fde-group__list');
+        items.forEach(({ doc, index }) => {
+          const entry = unwrapCardEntry(makeCard(doc, index, 'card'));
+          cards.set(index, entry);
+          groupList.appendChild(entry.el);
+        });
+        details.appendChild(groupList);
+        list.appendChild(details);
+      });
+    }
+
+    function docTagForGroup() {
+      return 'details';
+    }
+
     function renderList(results) {
+      const layout = (view.preferences && view.preferences.layout) || 'cards';
+      if (layout !== lastLayout) {
+        lastLayout = layout;
+        pitch = FALLBACK_PITCH;
+      }
+
+      if (scroller.classList) {
+        scroller.classList.toggle('fde-results--compact', layout === 'compact');
+        if (layout !== 'grouped') scroller.classList.remove('fde-results--grouped');
+      }
+
       clearCards();
       topSpacer.style.height = '0px';
       bottomSpacer.style.height = '0px';
+
       if (!results.length) {
         list.appendChild(make('p', 'fde-results__empty', 'No results yet. Run a search across sources, or switch scope to your library.'));
         return;
       }
+
+      if (layout === 'grouped') {
+        renderGrouped(results);
+        return;
+      }
+
+      const variant = layout === 'compact' ? 'compact' : 'card';
       const threshold = Number(view.preferences && view.preferences.virtualizeThreshold) || VIRTUAL_THRESHOLD;
       if (results.length <= threshold) {
         results.forEach((doc, index) => {
-          const card = makeCard(doc, index);
-          const actual = card && card.el && typeof card.el.appendChild === 'function' ? card : null;
-          const entry = actual ? { el: actual.el, destroy: () => actual.destroy() } : { el: card, destroy: null };
+          const entry = unwrapCardEntry(makeCard(doc, index, variant));
           cards.set(index, entry);
           list.appendChild(entry.el);
         });
@@ -2761,6 +9187,7 @@ define("views/standard-view.js", function (module, exports, require, __filename,
         el.setAttribute('data-fde-mode', 'plain');
         return;
       }
+
       el.setAttribute('data-fde-mode', 'virtual');
       const viewport = Number(scroller.clientHeight) || FALLBACK_VIEWPORT;
       const scrollTop = Number(scroller.scrollTop) || 0;
@@ -2769,7 +9196,92 @@ define("views/standard-view.js", function (module, exports, require, __filename,
       const end = Math.min(results.length, start + visible);
       topSpacer.style.height = (start * pitch) + 'px';
       bottomSpacer.style.height = ((results.length - end) * pitch) + 'px';
-      syncWindow(results, start, end);
+      syncWindow(results, start, end, variant);
+    }
+
+    function notifyBrowserVisibility(visible) {
+      const entry = mountedWorkspaces.get('browser');
+      if (entry && entry.instance) {
+        if (typeof entry.instance.setVisible === 'function') entry.instance.setVisible(visible);
+        else if (visible && typeof entry.instance.show === 'function') entry.instance.show();
+        else if (!visible && typeof entry.instance.hide === 'function') entry.instance.hide();
+      }
+      if (!visible && bridges.discoveryHub && bridges.discoveryHub.browse && typeof bridges.discoveryHub.browse.hide === 'function') {
+        try { void bridges.discoveryHub.browse.hide(); } catch (_) { /* ignore */ }
+      }
+    }
+
+    function mountWorkspace(id) {
+      if (mountedWorkspaces.has(id)) return mountedWorkspaces.get(id);
+      const wrap = make('div', 'fde-ws-panel');
+      wrap.setAttribute('data-fde-ws-panel', id);
+      const factoryFn = resolveWorkspaceFactory(id);
+      let instance = null;
+      if (typeof factoryFn === 'function') {
+        try {
+          instance = factoryFn({ state, actions, bridges });
+        } catch (err) {
+          wrap.appendChild(make('p', 'fde-ws__error', 'Could not load workspace: ' + (err && err.message ? err.message : id)));
+        }
+      } else {
+        wrap.appendChild(make('p', 'fde-ws__empty', 'Workspace "' + id + '" is unavailable.'));
+      }
+      if (instance && instance.el) wrap.appendChild(instance.el);
+      wsHost.appendChild(wrap);
+      const entry = { id, wrap, instance };
+      mountedWorkspaces.set(id, entry);
+      return entry;
+    }
+
+    function applyWorkspaceVisibility(nextId) {
+      const valid = WORKSPACES.some((w) => w.id === nextId) ? nextId : 'feed';
+      const prev = activeWorkspace;
+      activeWorkspace = valid;
+
+      workspaceTabs.forEach((tab, id) => {
+        const on = id === valid;
+        tab.setAttribute('aria-selected', String(on));
+        if (tab.classList) tab.classList.toggle('is-active', on);
+      });
+
+      const isFeed = valid === 'feed';
+      feedControls.hidden = !isFeed;
+      if (feedControls.style) feedControls.style.display = isFeed ? '' : 'none';
+      body.hidden = !isFeed;
+      if (body.style) body.style.display = isFeed ? '' : 'none';
+      wsHost.hidden = isFeed;
+      if (wsHost.style) wsHost.style.display = isFeed ? 'none' : '';
+
+      if (prev === 'browser' && valid !== 'browser') notifyBrowserVisibility(false);
+
+      if (!isFeed) {
+        const activeEntry = mountWorkspace(valid);
+        mountedWorkspaces.forEach((entry, id) => {
+          const show = id === valid;
+          entry.wrap.hidden = !show;
+          if (entry.wrap.style) entry.wrap.style.display = show ? '' : 'none';
+        });
+        if (activeEntry && activeEntry.instance && typeof activeEntry.instance.update === 'function') {
+          try { activeEntry.instance.update(view); } catch (_) { /* keep view alive */ }
+        }
+        if (valid === 'browser') notifyBrowserVisibility(true);
+      } else {
+        mountedWorkspaces.forEach((entry) => {
+          entry.wrap.hidden = true;
+          if (entry.wrap.style) entry.wrap.style.display = 'none';
+        });
+      }
+    }
+
+    function switchWorkspace(id) {
+      if (!WORKSPACES.some((w) => w.id === id)) return;
+      if (actions && typeof actions.setWorkspace === 'function') {
+        actions.setWorkspace(id);
+      } else if (state && typeof state.set === 'function') {
+        state.set({ workspace: id });
+      }
+      if (activeWorkspace !== id) applyWorkspaceVisibility(id);
+      emit('workspaceChanged', id);
     }
 
     function scheduleWindow() {
@@ -2778,52 +9290,93 @@ define("views/standard-view.js", function (module, exports, require, __filename,
       const run = () => {
         frame = null;
         if (destroyed || el.getAttribute('data-fde-mode') !== 'virtual') return;
-        renderList(resultsOf(view));
+        renderList(filterVisibleResults(resultsOf(view), view));
       };
       if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run);
       else run();
     }
+
     function onScroll() { scheduleWindow(); }
 
+    function onRootClick(event) {
+      let node = event && event.target;
+      while (node && node !== el) {
+        if (node.getAttribute) {
+          const wsId = node.getAttribute('data-fde-workspace');
+          if (wsId) { switchWorkspace(wsId); return; }
+          const actionName = node.getAttribute('data-fde-view-action');
+          if (actionName) { emit(actionName, view); return; }
+        }
+        node = node.parentNode;
+      }
+    }
+
     scroller.addEventListener('scroll', onScroll);
-    el.addEventListener('click', (event) => {
-      const target = event && event.target;
-      if (!target || !target.getAttribute) return;
-      const name = target.getAttribute('data-fde-view-action');
-      if (!name) return;
-      emit(name, view);
-    });
+    el.addEventListener('click', onRootClick);
 
     function update(input) {
       if (destroyed) return;
       view = Object.assign({}, view, input || {});
-      const results = resultsOf(view);
-      notice.textContent = statusText(view.status, view.error, results.length);
-      count.textContent = results.length + ' result' + (results.length === 1 ? '' : 's');
+      if (view.workspace && view.workspace !== activeWorkspace) {
+        applyWorkspaceVisibility(view.workspace);
+      }
+
+      const rawResults = resultsOf(view);
+      const visibleResults = filterVisibleResults(rawResults, view);
+
+      notice.textContent = statusText(view.status, view.error, visibleResults.length);
+      count.textContent = visibleResults.length + ' result' + (visibleResults.length === 1 ? '' : 's');
       scroller.setAttribute('aria-busy', view.status === 'searching' ? 'true' : 'false');
+
       if (searchBar && typeof searchBar.update === 'function') searchBar.update(view);
-      if (sourceFilter && typeof sourceFilter.update === 'function') sourceFilter.update(view.sources || [], (view.query || {}).sources || []);
+      if (sourceFilter && typeof sourceFilter.update === 'function') {
+        sourceFilter.update(view.sources || [], (view.query || {}).sources || []);
+      }
+      if (telemetryStrip && typeof telemetryStrip.update === 'function') {
+        telemetryStrip.update(view);
+      }
       if (inspector && typeof inspector.update === 'function') {
         const selection = view.selection || {};
-        const active = selection.resultId && results.find((doc) => (doc.id || doc.fingerprint || doc.title) === selection.resultId)
+        const active = selection.resultId && rawResults.find((doc) => (doc.id || doc.fingerprint || doc.title) === selection.resultId)
           || (selection.nodeId && view.graph && view.graph.nodes && view.graph.nodes.find((node) => node.id === selection.nodeId));
         inspector.update(active || null);
       }
-      renderList(results);
+
+      if (activeWorkspace === 'feed') {
+        renderList(visibleResults);
+      } else {
+        const activeEntry = mountedWorkspaces.get(activeWorkspace);
+        if (activeEntry && activeEntry.instance && typeof activeEntry.instance.update === 'function') {
+          try { activeEntry.instance.update(view); } catch (_) { /* keep view alive */ }
+        }
+      }
     }
 
+    applyWorkspaceVisibility(activeWorkspace);
     update(view);
 
     return {
       el,
       update(results) { update(Array.isArray(results) ? { results } : results); },
+      switchWorkspace,
+      get workspace() { return activeWorkspace; },
       get searchBar() { return searchBar; },
       get inspector() { return inspector; },
+      get telemetryStrip() { return telemetryStrip; },
       destroy() {
         destroyed = true;
         if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
         scroller.removeEventListener('scroll', onScroll);
+        el.removeEventListener('click', onRootClick);
+        notifyBrowserVisibility(false);
         clearCards();
+        mountedWorkspaces.forEach((entry) => {
+          if (entry.instance && typeof entry.instance.destroy === 'function') {
+            try { entry.instance.destroy(); } catch (_) { /* ignore */ }
+          }
+        });
+        mountedWorkspaces.clear();
+        if (telemetryStrip && typeof telemetryStrip.destroy === 'function') telemetryStrip.destroy();
         if (searchBar && typeof searchBar.destroy === 'function') searchBar.destroy();
         if (sourceFilter && typeof sourceFilter.destroy === 'function') sourceFilter.destroy();
         if (inspector && typeof inspector.destroy === 'function') inspector.destroy();
@@ -2831,7 +9384,7 @@ define("views/standard-view.js", function (module, exports, require, __filename,
     };
   }
 
-  return { createStandardView, VIRTUAL_THRESHOLD };
+  return { createStandardView, VIRTUAL_THRESHOLD, WORKSPACES };
 });
 
 });
@@ -2865,7 +9418,7 @@ function createViewSwitcher(options) {
   var disposers = [];
 
   var root = dom.el(doc, 'div', { attrs: { role: 'tablist', 'aria-label': 'Discovery view' } });
-  dom.setStyle(root, { display: 'inline-flex', gap: '4px', padding: '3px', borderRadius: '8px', background: 'rgba(12,18,30,0.9)', border: '1px solid rgba(140,165,200,0.22)', fontFamily: 'system-ui, sans-serif' });
+  dom.setStyle(root, { display: 'inline-flex', gap: '4px', padding: '3px', borderRadius: '8px', background: 'var(--fde-panel-bg, #ffffff)', border: '1px solid var(--fde-line, rgba(128,128,128,0.22))', fontFamily: 'var(--font-ui, system-ui, sans-serif)' });
 
   function setActive(mode, notify) {
     if (destroyed || !MODES.some(function (m) { return m.id === mode; })) return api;
@@ -2875,10 +9428,11 @@ function createViewSwitcher(options) {
       var btn = buttons[id];
       if (btn) {
         btn.setAttribute && btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.setAttribute && btn.setAttribute('aria-selected', on ? 'true' : 'false');
         dom.setStyle(btn, {
-          background: on ? 'rgba(92,200,255,0.22)' : 'transparent',
-          color: on ? '#FFFFFF' : '#AABBD2',
-          border: on ? '1px solid rgba(92,200,255,0.55)' : '1px solid transparent'
+          background: on ? 'var(--fde-accent-soft, rgba(99,102,241,0.14))' : 'transparent',
+          color: on ? 'var(--fde-ink, #0f172a)' : 'var(--fde-ink-2, #475569)',
+          border: on ? '1px solid var(--fde-accent, #6366f1)' : '1px solid transparent'
         });
       }
       var panel = panels[id];
@@ -2901,7 +9455,7 @@ function createViewSwitcher(options) {
       text: mode.label,
       attrs: { type: 'button', role: 'tab', title: mode.hint, 'aria-label': mode.hint, 'aria-pressed': 'false' }
     });
-    dom.setStyle(btn, { padding: '5px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', color: '#AABBD2', background: 'transparent', border: '1px solid transparent' });
+    dom.setStyle(btn, { padding: '5px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', color: 'var(--fde-ink-2, #475569)', background: 'transparent', border: '1px solid transparent' });
     disposers.push(dom.on(btn, 'click', function () { setActive(mode.id); }));
     buttons[mode.id] = btn;
     dom.append(root, btn);

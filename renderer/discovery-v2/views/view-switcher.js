@@ -27,7 +27,7 @@ function createViewSwitcher(options) {
   var disposers = [];
 
   var root = dom.el(doc, 'div', { attrs: { role: 'tablist', 'aria-label': 'Discovery view' } });
-  dom.setStyle(root, { display: 'inline-flex', gap: '4px', padding: '3px', borderRadius: '8px', background: 'rgba(12,18,30,0.9)', border: '1px solid rgba(140,165,200,0.22)', fontFamily: 'system-ui, sans-serif' });
+  dom.setStyle(root, { display: 'inline-flex', gap: '4px', padding: '3px', borderRadius: '8px', background: 'var(--fde-panel-bg, #ffffff)', border: '1px solid var(--fde-line, rgba(128,128,128,0.22))', fontFamily: 'var(--font-ui, system-ui, sans-serif)' });
 
   function setActive(mode, notify) {
     if (destroyed || !MODES.some(function (m) { return m.id === mode; })) return api;
@@ -37,10 +37,11 @@ function createViewSwitcher(options) {
       var btn = buttons[id];
       if (btn) {
         btn.setAttribute && btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.setAttribute && btn.setAttribute('aria-selected', on ? 'true' : 'false');
         dom.setStyle(btn, {
-          background: on ? 'rgba(92,200,255,0.22)' : 'transparent',
-          color: on ? '#FFFFFF' : '#AABBD2',
-          border: on ? '1px solid rgba(92,200,255,0.55)' : '1px solid transparent'
+          background: on ? 'var(--fde-accent-soft, rgba(99,102,241,0.14))' : 'transparent',
+          color: on ? 'var(--fde-ink, #0f172a)' : 'var(--fde-ink-2, #475569)',
+          border: on ? '1px solid var(--fde-accent, #6366f1)' : '1px solid transparent'
         });
       }
       var panel = panels[id];
@@ -63,7 +64,7 @@ function createViewSwitcher(options) {
       text: mode.label,
       attrs: { type: 'button', role: 'tab', title: mode.hint, 'aria-label': mode.hint, 'aria-pressed': 'false' }
     });
-    dom.setStyle(btn, { padding: '5px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', color: '#AABBD2', background: 'transparent', border: '1px solid transparent' });
+    dom.setStyle(btn, { padding: '5px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', color: 'var(--fde-ink-2, #475569)', background: 'transparent', border: '1px solid transparent' });
     disposers.push(dom.on(btn, 'click', function () { setActive(mode.id); }));
     buttons[mode.id] = btn;
     dom.append(root, btn);

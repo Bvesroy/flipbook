@@ -27,9 +27,12 @@
       text: '', expanded: [], intent: 'keyword', operators: {}, filters: {},
       scope: 'all', sources: [], sort: 'relevance', advanced: {}
     },
+    workspace: 'feed',       // 'feed' | 'graph' | 'wikipedia' | 'academic' | 'engines' | 'openlib' | 'browser' | 'assistant' | 'downloads'
+    sourceGroup: 'all',      // 'all' | 'academic' | 'wikipedia' | 'books' | 'web' | 'library'
     results: [],
     status: 'idle',          // idle | searching | complete | partial | failed | cancelled
     error: null,
+    warnings: [],
     progress: {},            // source -> { status, count, ms, error }
     sources: [],
     recentSearches: [],
@@ -37,11 +40,13 @@
     history: [],
     preferences: {
       density: 'comfortable',
+      layout: 'cards',       // 'cards' | 'compact' | 'grouped'
       showAbstract: true,
       pageSize: 50,
       virtualizeThreshold: 200
     },
     selection: { resultId: null, nodeId: null },
+    browserContext: null,    // { title, url, text } captured for Assistant
     graph: null,
     updatedAt: null
   };

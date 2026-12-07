@@ -1,0 +1,13 @@
+{
+  "timestamp": "2026-12-04T22:10:46Z",
+  "targets": [
+    "/Users/bves/Developer/Projects/flipbook/main/mega"
+  ],
+  "scanned_files": 3,
+  "clean": true,
+  "blockers": 0,
+  "critical": 0,
+  "warnings": 0,
+  "infos": 0,
+  "findings": []
+}

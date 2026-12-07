@@ -8,7 +8,7 @@ directories did not exist at authoring time (a directory scan of
 `main/batch5/` found only `contract.js`, `workspace-tabs/**`, `split-view/model.js`
 and `cross-links/model.js`). Everything below is either fixed by the contract or
 explicitly marked as a design decision of this manual; nothing is presented as an
-inspected, working implementation. See [`REPORT.md`](REPORT.md).
+inspected, working implementation. See `REPORT.md`.
 
 | Tag | Meaning |
 | --- | --- |
@@ -68,9 +68,9 @@ Boundaries with neighbouring surfaces:
 | Surface | Relationship to a trail |
 | --- | --- |
 | Bookmarks (feature 48) | A step may reference a bookmark, but a bookmark is a navigation point, not a route. |
-| Knowledge graph | Graph edges are library-wide claims with origins and confidence ([`main/graph/constants.js:39-72`](../../main/graph/constants.js)). Trail edges are a user's reading order. Never write trail edges into `graph_*`. |
+| Knowledge graph | Graph edges are library-wide claims with origins and confidence ([`main/graph/constants.js:39-72`](../../../main/graph/constants.js)). Trail edges are a user's reading order. Never write trail edges into `graph_*`. |
 | Learn courses | A trail can be *converted* into a course (§7); the trail is never rewritten by that conversion. |
-| Kintel pathways | Curated prerequisite chains can seed a trail ([`main/kintel/pathways.js:97-185`](../../main/kintel/pathways.js)), with the same caveat that the order comes from a curated map, not from the documents. |
+| Kintel pathways | Curated prerequisite chains can seed a trail ([`main/kintel/pathways.js:97-185`](../../../main/kintel/pathways.js)), with the same caveat that the order comes from a curated map, not from the documents. |
 | Research Lab questions | Questions can generate trail steps with real evidence ids (§4). |
 | Reading analytics | Reading status/time is read-only context for a step; trails never write `reading_*` tables (§10). |
 
@@ -115,17 +115,17 @@ This keeps the graph a DAG while allowing fork → join routes.
 Enforced in the core upsert (MANUAL), mirroring the existing Learn roadmap
 engine, which rejects self-edges and any edge whose addition would create a
 cycle via a DFS `hasPath` check
-([`main/learn/batch3/roadmap.js:217-244`](../../main/learn/batch3/roadmap.js)):
+([`main/learn/batch3/roadmap.js:217-244`](../../../main/learn/batch3/roadmap.js)):
 
 1. `from_step_id !== to_step_id` — self-edges reject with `SELF_EDGE`.
 2. Adding `from → to` must not create a path `to → … → from`; otherwise reject
    with `CYCLE_DETECTED`.
 3. Both endpoints must belong to the same `trail_id` (the roadmap engine makes
    the equivalent ownership check at
-   [`main/learn/batch3/roadmap.js:154-161`](../../main/learn/batch3/roadmap.js)).
+   [`main/learn/batch3/roadmap.js:154-161`](../../../main/learn/batch3/roadmap.js)).
 4. Duplicate `(trail_id, from_step_id, to_step_id, kind)` is a no-op, matching
    the knowledge graph's `UNIQUE (from_id, to_id, kind)`
-   ([`main/graph/schema.js:52-65`](../../main/graph/schema.js)).
+   ([`main/graph/schema.js:52-65`](../../../main/graph/schema.js)).
 5. Deleting a step detaches its incident edges. Children become alternative
    roots; the core never silently rewires them, consistent with the cross-links
    rule that unrelated items are never auto-merged
@@ -137,7 +137,7 @@ cycle via a DFS `hasPath` check
 Progress (MANUAL) = completed required steps ÷ required steps, where `optional`
 edges and `milestone` steps are excluded. This follows the existing roadmap
 progress rule that navigation/landmark nodes do not count as work items
-([`main/learn/batch3/roadmap.js:391-460`](../../main/learn/batch3/roadmap.js)).
+([`main/learn/batch3/roadmap.js:391-460`](../../../main/learn/batch3/roadmap.js)).
 
 ### 2.4 Worked example — astrophysics, extended with branches
 
@@ -188,7 +188,7 @@ most concrete: the Research Lab's question generator has a worked seed list for
 the subject "gravitational wave" — *detection sensitivity*, *signal processing*,
 *compact binaries*, *space detectors*, *gravitational wave astronomy*,
 *numerical relativity* — used **only as retrieval queries**, never asserted as
-facts ([`main/research-lab/questions.js:58-72`](../../main/research-lab/questions.js)).
+facts ([`main/research-lab/questions.js:58-72`](../../../main/research-lab/questions.js)).
 A suggestion generated there can become a `question` step after the user
 accepts it (§4).
 
@@ -197,7 +197,7 @@ accepts it (§4).
 MANUAL target flow; every step is **PENDING** until the renderer lands.
 
 1. **Create.** New trail → title (bounded string via `asString`,
-   [`main/batch5/contract.js:41-46`](../../main/batch5/contract.js)) → optional
+   [`main/batch5/contract.js:41-46`](../../../main/batch5/contract.js)) → optional
    description/subject. A new trail starts with zero steps and `origin: 'manual'`.
 2. **Add a step.** Use a book/chapter/page picker or capture the current
    selection. The picker draws from the open tabs
@@ -232,18 +232,18 @@ Research Lab service ([`CONTRACT.md:254-257`](../CONTRACT.md),
    ([`CONTRACT.md:179`](../CONTRACT.md)); it must delegate to `ctx.ai`, never an
    isolated LLM client ([`CONTRACT.md:196-198`](../CONTRACT.md)).
 2. Question material comes from the Research Lab generator
-   ([`main/research-lab/questions.js:749-1008`](../../main/research-lab/questions.js)).
+   ([`main/research-lab/questions.js:749-1008`](../../../main/research-lab/questions.js)).
    Its seven levels are *foundational, intermediate, advanced, experimental,
    engineering, theoretical, interdisciplinary*
-   ([`main/research-lab/questions.js:552-567`](../../main/research-lab/questions.js));
+   ([`main/research-lab/questions.js:552-567`](../../../main/research-lab/questions.js));
    reasoning text is assembled from retrieved passages, and a model result is
    filtered through an allowlist of real evidence ids
-   ([`main/research-lab/questions.js:808-847`](../../main/research-lab/questions.js)).
+   ([`main/research-lab/questions.js:808-847`](../../../main/research-lab/questions.js)).
 3. Each accepted question becomes a `question` step with:
    `origin: 'question'`, `meta.questionLevel`, `meta.evidenceIds`, a `citations`
    array in the §6 citation shape, and `meta.generationStrategy`
    (deterministic-local vs model, plus the retrieval queries used — compare
-   [`main/research-lab/questions.js:853-871`](../../main/research-lab/questions.js)).
+   [`main/research-lab/questions.js:853-871`](../../../main/research-lab/questions.js)).
 4. **Suggestions are never auto-inserted.** Each step and each proposed edge
    needs a user Accept. A proposed prerequisite edge passes the DAG guard (§2.3)
    before it is persisted.
@@ -256,7 +256,7 @@ Research Lab service ([`CONTRACT.md:254-257`](../CONTRACT.md),
    ([`CONTRACT.md:198-199`](../CONTRACT.md)).
 6. When retrieval returns nothing, the suggestion says so rather than naming an
    invented source — the same rule the Research Lab states explicitly
-   ([`main/research-lab/questions.js:54-56`](../../main/research-lab/questions.js)).
+   ([`main/research-lab/questions.js:54-56`](../../../main/research-lab/questions.js)).
 
 The exact Batch 5 op for "suggest" is **not pinned** by the contract (only
 `:list`/`:upsert`/`:graph` are, [`CONTRACT.md:182`](../CONTRACT.md)). A
@@ -272,7 +272,7 @@ survive zoom and resize; pixel coordinates from the current zoom must never be
 stored ([`CONTRACT.md:184-187`](../CONTRACT.md)). The shared normalizer clamps
 `x/y/w/h` into `[0,1]`, enforces `w ≤ 1 − x` and `h ≤ 1 − y`, drops a partial
 rect, rounds `page` to a one-based integer and caps free text at 20 000 chars
-([`main/batch5/contract.js:77-103`](../../main/batch5/contract.js)).
+([`main/batch5/contract.js:77-103`](../../../main/batch5/contract.js)).
 
 MANUAL mapping:
 
@@ -286,7 +286,7 @@ MANUAL mapping:
 | Comment | `location.note` is the contract field; the trail's own `note` column takes precedence in the UI | Display only |
 
 Page ranges mirror the Learn course builder's chapter fields
-([`main/learn/batch3/course-builder.js:375-384`](../../main/learn/batch3/course-builder.js)).
+([`main/learn/batch3/course-builder.js:375-384`](../../../main/learn/batch3/course-builder.js)).
 A trail has **no single `book_id`**: it is multi-book by definition, so the FK
 lives on `b5_trail_step` ([`CONTRACT.md:96-99`](../CONTRACT.md)).
 
@@ -294,7 +294,7 @@ Book deletion: `ON DELETE SET NULL` keeps the step's label, note and edges, but
 `book_id` becomes NULL and `location` is stale; the renderer must not attempt
 navigation for that step. This is the same data-safety rule used for anchored
 notes in the sibling feature manual
-([`docs/batch5/sticky-notes/README.md:462-464`](sticky-notes/README.md)).
+([`docs/batch5/sticky-notes/README.md:462-464`](../sticky-notes/README.md)).
 
 Cross-book links from cross-links/cross-references may be attached with user
 confirmation via `batch5:cross-links:suggest` / `:link` / `:neighbors`
@@ -317,9 +317,9 @@ Store references, not copies of target text.
 - **Reorder (MANUAL, PENDING).** Within one parent, reordering densely renumbers
   the siblings' `position` from zero. This mirrors the existing Learn patterns:
   `reorderModules` deduplicates ids then renumbers remaining rows
-  ([`main/learn/batch3/course-builder.js:763-789`](../../main/learn/batch3/course-builder.js))
+  ([`main/learn/batch3/course-builder.js:763-789`](../../../main/learn/batch3/course-builder.js))
   and `reorder` validates ownership/duplicates before renumbering
-  ([`main/learn/batch3/roadmap.js:583-607`](../../main/learn/batch3/roadmap.js)).
+  ([`main/learn/batch3/roadmap.js:583-607`](../../../main/learn/batch3/roadmap.js)).
   Moving a step to a different parent is an **edge edit**, not a position edit;
   reordering must leave edges, anchors and notes untouched.
 
@@ -333,7 +333,7 @@ full copy of its steps and edges. It is a snapshot, not a rename: the source
 trail is unchanged. Reuse and expose alternatives in the spirit of the Kintel
 pathway engine, which returns multiple valid sequences and reports cycles
 rather than dropping them
-([`main/kintel/pathways.js:97-185`](../../main/kintel/pathways.js)). No contract
+([`main/kintel/pathways.js:97-185`](../../../main/kintel/pathways.js)). No contract
 op is pinned for this action; `:saveAsPath` is proposed in §12.
 
 ### 7.2 Convert to course
@@ -354,17 +354,17 @@ Proposed mapping:
 
 Grounding rules come from the course builder: every artifact is checked with
 `contracts.assertGrounded` before its write
-([`main/learn/batch3/course-builder.js:441-605`](../../main/learn/batch3/course-builder.js));
+([`main/learn/batch3/course-builder.js:441-605`](../../../main/learn/batch3/course-builder.js));
 an ungrounded concept is never persisted
-([`main/learn/batch3/course-builder.js:398-405`](../../main/learn/batch3/course-builder.js));
+([`main/learn/batch3/course-builder.js:398-405`](../../../main/learn/batch3/course-builder.js));
 and the plan is read-only and complete before a single transaction starts
-([`main/learn/batch3/course-builder.js:1-12`](../../main/learn/batch3/course-builder.js)).
+([`main/learn/batch3/course-builder.js:1-12`](../../../main/learn/batch3/course-builder.js)).
 
 **Important limitation (VERIFY).** `createCourseBuilderEngine.plan()` requires
 an existing `courseId` present in `learn_courses`
-([`main/learn/batch3/course-builder.js:283-297`](../../main/learn/batch3/course-builder.js))
+([`main/learn/batch3/course-builder.js:283-297`](../../../main/learn/batch3/course-builder.js))
 and refuses to generate when no indexed passage supports the objective
-([`main/learn/batch3/course-builder.js:322-325`](../../main/learn/batch3/course-builder.js)).
+([`main/learn/batch3/course-builder.js:322-325`](../../../main/learn/batch3/course-builder.js)).
 Conversion therefore needs either a host course id or a prior additive course
 shell, and steps without a book/quote cannot become grounded concepts. The
 Batch 5 contract pins no conversion op; the exact route is unresolved.
@@ -392,7 +392,7 @@ Rules:
   ([`CONTRACT.md:190-199`](../CONTRACT.md)).
 - CSV cells must be escaped and neutralised against spreadsheet formula
   injection (a leading `= + - @` prefixed with `'`), following the existing LDR
-  analytics exporter ([`main/ldr/analytics/index.js:385-393`](../../main/ldr/analytics/index.js)).
+  analytics exporter ([`main/ldr/analytics/index.js:385-393`](../../../main/ldr/analytics/index.js)).
 - JSON export re-import validates the DAG (§2.3) and rejects cycles rather than
   drawing them.
 
@@ -417,11 +417,11 @@ MANUAL target behavior (**PENDING**):
   canvas (§13).
 - Layout persistence is stored in step `meta.layout` (MANUAL), analogous to the
   knowledge graph's `graph_layout` table
-  ([`main/graph/schema.js:71-78`](../../main/graph/schema.js)) but without
+  ([`main/graph/schema.js:71-78`](../../../main/graph/schema.js)) but without
   touching that table.
 - The existing knowledge graph renderer exposes `window.KnowledgeGraph` /
   `window.FlipbookGraph` over `renderer/graph/{model,layout,canvas,view}.js`
-  ([`docs/discovery/adr/0003-evidence-backed-graph.md:10`](../discovery/adr/0003-evidence-backed-graph.md)).
+  ([`docs/discovery/adr/0003-evidence-backed-graph.md:10`](../../discovery/adr/0003-evidence-backed-graph.md)).
   Trail UI may feature-detect and **read** such globals but must never mutate
   them ([`CONTRACT.md:141`](../CONTRACT.md)); features must not import another
   feature's module ([`CONTRACT.md:73`](../CONTRACT.md)).
@@ -439,26 +439,26 @@ marked **VERIFY** and must be confirmed against the shipped IPC map.
 - Read node labels/ids for a step's book or concept; store the resolved id in
   step `meta.conceptId` (**VERIFY** channel: graph IPC or read-only global).
 - Trail edges are **not** graph edges. The graph keeps edge `origin` separate
-  from `kind` ([`main/graph/constants.js:26-28,64-72`](../../main/graph/constants.js))
+  from `kind` ([`main/graph/constants.js:26-28,64-72`](../../../main/graph/constants.js))
   and requires evidence above an inference floor
-  ([`main/graph/constants.js:74-108`](../../main/graph/constants.js)). If a trail
+  ([`main/graph/constants.js:74-108`](../../../main/graph/constants.js)). If a trail
   link is ever projected into the graph it must carry `origin: 'user'` or
   `'integration'` plus real evidence; no fabricated edges
-  ([`docs/discovery/adr/0003-evidence-backed-graph.md:10`](../discovery/adr/0003-evidence-backed-graph.md)).
+  ([`docs/discovery/adr/0003-evidence-backed-graph.md:10`](../../discovery/adr/0003-evidence-backed-graph.md)).
 - **No writes to `graph_*` tables** — the discovery layer states this invariant
-  explicitly ([`docs/discovery/ARCHITECTURE.md:223`](../discovery/ARCHITECTURE.md)).
+  explicitly ([`docs/discovery/ARCHITECTURE.md:223`](../../discovery/ARCHITECTURE.md)).
   The graph's `reading` mode already covers notes/highlights
-  ([`main/graph/constants.js:136-141`](../../main/graph/constants.js)); trails
+  ([`main/graph/constants.js:136-141`](../../../main/graph/constants.js)); trails
   remain a separate overlay.
 
 ### 10.2 Learn
 
 - Convert to course (§7.2) via the existing course builder
-  ([`main/learn/batch3/course-builder.js`](../../main/learn/batch3/course-builder.js)).
+  ([`main/learn/batch3/course-builder.js`](../../../main/learn/batch3/course-builder.js)).
 - Reuse the roadmap DAG guard and readiness computation
-  ([`main/learn/batch3/roadmap.js:217-244,391-460`](../../main/learn/batch3/roadmap.js)).
+  ([`main/learn/batch3/roadmap.js:217-244,391-460`](../../../main/learn/batch3/roadmap.js)).
 - Curated alternative sequences and their caveat come from Kintel pathways
-  ([`main/kintel/pathways.js:97-185`](../../main/kintel/pathways.js)).
+  ([`main/kintel/pathways.js:97-185`](../../../main/kintel/pathways.js)).
 - Learn-specific IPC channel names are outside this contract — **VERIFY**.
 
 ### 10.3 Research Lab
@@ -468,29 +468,29 @@ marked **VERIFY** and must be confirmed against the shipped IPC map.
   ([`CONTRACT.md:190-199`](../CONTRACT.md)).
 - Generator internals: seven levels, retrieval-query seeds, real-evidence-id
   allowlist, honest "no literature retrieved" wording
-  ([`main/research-lab/questions.js:54-72,552-567,808-847`](../../main/research-lab/questions.js)).
+  ([`main/research-lab/questions.js:54-72,552-567,808-847`](../../../main/research-lab/questions.js)).
 - Batch 2's question notes are `lab_notes` rows of type `question`
-  ([`main/research-lab/questions.js:1-23,907-972`](../../main/research-lab/questions.js));
+  ([`main/research-lab/questions.js:1-23,907-972`](../../../main/research-lab/questions.js));
   a trail stores a reference id, not a duplicate row. No `lab_*` write from the
   trail feature. Research Lab's own IPC map is documented separately
-  ([`docs/api/RESEARCH_LAB_IPC.md`](../api/RESEARCH_LAB_IPC.md)) — **VERIFY**.
+  ([`docs/api/RESEARCH_LAB_IPC.md`](../../api/RESEARCH_LAB_IPC.md)) — **VERIFY**.
 
 ### 10.4 Book Intelligence
 
 - Resolve chapter/page anchors and enrich labels with the existing structure
   and passage surfaces: `bookintel:structure:search`,
   `bookintel:passages:search`, `bookintel:structure:get` / `:rebuild`
-  ([`main/bookintel/contracts.js:20-23`](../../main/bookintel/contracts.js),
-  [`docs/bookintel/API-MAP.md:18-23,62-65`](../bookintel/API-MAP.md)).
+  ([`main/bookintel/contracts.js:20-23`](../../../main/bookintel/contracts.js),
+  [`docs/bookintel/API-MAP.md:18-23,62-65`](../../bookintel/API-MAP.md)).
 - `bookintel:analytics:journey` gives per-book reading context
-  ([`main/bookintel/contracts.js:36`](../../main/bookintel/contracts.js),
-  [`docs/bookintel/API-MAP.md:78`](../bookintel/API-MAP.md)).
+  ([`main/bookintel/contracts.js:36`](../../../main/bookintel/contracts.js),
+  [`docs/bookintel/API-MAP.md:78`](../../bookintel/API-MAP.md)).
 - Book Intelligence handlers return `{ ok, data, meta }` envelopes
-  ([`main/bookintel/contracts.js:135-142`](../../main/bookintel/contracts.js)),
+  ([`main/bookintel/contracts.js:135-142`](../../../main/bookintel/contracts.js)),
   unlike Batch 5's plain values — callers must unwrap.
 - Treat its reliability/confidence ladder as provenance, not as trail
   authority: `user` 1.0 down to `inferred` 0.45
-  ([`main/bookintel/contracts.js:63-87`](../../main/bookintel/contracts.js)).
+  ([`main/bookintel/contracts.js:63-87`](../../../main/bookintel/contracts.js)).
   An inferred relation never becomes a user-authored trail edge without
   confirmation.
 
@@ -498,18 +498,18 @@ marked **VERIFY** and must be confirmed against the shipped IPC map.
 
 - Read-only context: `reading:summary`, `reading:document:state`,
   `reading:stats`, `reading:daily`, `reading:sessions`
-  ([`main/reading/ipc.js:73-80`](../../main/reading/ipc.js),
-  [`docs/reading-intelligence.md:19-29`](../reading-intelligence.md)). One shared
+  ([`main/reading/ipc.js:73-80`](../../../main/reading/ipc.js),
+  [`docs/reading-intelligence.md:19-29`](../../reading-intelligence.md)). One shared
   read API is intentional so dashboards and features see identical numbers
-  ([`main/reading/ipc.js:1-11`](../../main/reading/ipc.js)).
+  ([`main/reading/ipc.js:1-11`](../../../main/reading/ipc.js)).
 - Authority is `reading_sessions` / `reading_day_stats` / `reading_page_stats`;
   `reading_history` and `page_visits` are navigation logs and are never read as
-  reading time ([`docs/reading-intelligence.md:19-34`](../reading-intelligence.md)).
+  reading time ([`docs/reading-intelligence.md:19-34`](../../reading-intelligence.md)).
   A trail must never write those tables or infer completion from dwell time.
 - If trail activity is ever counted in an analytics dashboard, missing metric
   values must be excluded and the dashboard warns that figures under-report —
   never present a partial total as complete
-  ([`main/ldr/analytics/index.js:12-16,35-37`](../../main/ldr/analytics/index.js)).
+  ([`main/ldr/analytics/index.js:12-16,35-37`](../../../main/ldr/analytics/index.js)).
 
 ## 11. Data dictionary
 
@@ -520,7 +520,7 @@ marked **VERIFY** and must be confirmed against the shipped IPC map.
 book; complex values are TEXT JSON with a documented schema
 ([`CONTRACT.md:92-99`](../CONTRACT.md)). The shared helper renders JSON columns
 as `TEXT NOT NULL DEFAULT '{}'`
-([`main/batch5/contract.js:105-107`](../../main/batch5/contract.js)).
+([`main/batch5/contract.js:105-107`](../../../main/batch5/contract.js)).
 `b5_trail` is named in the contract; **`b5_trail_step` and `b5_trail_edge` are
 MANUAL extensions** requested by this manual, not contract-pinned names. All
 column names and JSON shapes below are **MANUAL** target design.
@@ -568,7 +568,7 @@ No `book_id` column: a trail is multi-book; the FK lives on `b5_trail_step`.
 | `meta` | TEXT JSON | no | `{ layout, questionLevel, evidenceIds, needsReview, noteRefs, conceptId, ai }`. |
 
 `location` shape (all fields produced by
-[`parsePageRef`](../../main/batch5/contract.js)):
+[`parsePageRef`](../../../main/batch5/contract.js)):
 
 ```json
 {
@@ -626,7 +626,7 @@ No `book_id` column: a trail is multi-book; the FK lives on `b5_trail_step`.
 | `evidence` | TEXT JSON | no | `{ source, reason, quote }` for suggestions. |
 
 `UNIQUE (trail_id, from_step_id, to_step_id, kind)` — mirrors the graph's
-uniqueness rule ([`main/graph/schema.js:52-65`](../../main/graph/schema.js)).
+uniqueness rule ([`main/graph/schema.js:52-65`](../../../main/graph/schema.js)).
 
 ### 11.4 Assembled example rows (illustrative, not recorded data)
 
@@ -751,12 +751,12 @@ No existing file may be edited except the coordinator's four seam files
   `trail_id` and edge endpoints. Re-running migration is a no-op. No
   `PRAGMA user_version`; if a version marker is needed, use a `library_state` key
   such as `b5.reading-trails.schema`, following the graph schema's precedent
-  ([`main/graph/schema.js:100-124`](../../main/graph/schema.js)).
+  ([`main/graph/schema.js:100-124`](../../../main/graph/schema.js)).
 - **Additive activation.** The feature becomes live through registration lines
   owned by the coordinator (`main/batch5/index.js`,
   `renderer/batch5/bootstrap.js`, preload/IPC seam). This matches the repo's
   reversible-subsystem precedent
-  ([`docs/ldr/architecture.md:94-99`](../ldr/architecture.md)).
+  ([`docs/ldr/architecture.md:94-99`](../../ldr/architecture.md)).
 - **Rollback.** Remove only those registration lines. The `b5_*` rows and
   feature directories remain inert on disk; no existing data is lost and no
   pre-existing schema is changed. Do **not** delete or rename files belonging to
@@ -806,7 +806,7 @@ implementation rows are PENDING** (no batch-5 reading-trails source existed).
   are this manual's specification for the implementing agents and must be
   confirmed against the shipped code.
 - Conversion to course is blocked on a host `courseId` in `learn_courses`
-  ([`main/learn/batch3/course-builder.js:283-297`](../../main/learn/batch3/course-builder.js));
+  ([`main/learn/batch3/course-builder.js:283-297`](../../../main/learn/batch3/course-builder.js));
   the Batch 5 contract defines no conversion op. Unresolved — **VERIFY**.
 - Exact IPC channels for Knowledge Graph, Learn, Research Lab, Book
   Intelligence and Reading Analytics are outside this contract and are marked
@@ -823,19 +823,19 @@ implementation rows are PENDING** (no batch-5 reading-trails source existed).
 | File | What this manual took from it |
 | --- | --- |
 | [`docs/batch5/CONTRACT.md`](../CONTRACT.md) | Binding ownership, additive-only invariant, table naming, op names, location-reference rule, source-grounding rule, renderer/IPC contracts, feature-50 acceptance list (lines 1–261). |
-| [`main/batch5/contract.js`](../../main/batch5/contract.js) | `asId`/`asString`/`asJson`/`clamp`/`uid`/`now`, `parsePageRef` normalization, `jsonColumn`, `FEATURES` including `reading-trails` (lines 9–127). |
-| [`main/graph/constants.js`](../../main/graph/constants.js) | Node/edge kinds, edge origins and confidence floors, `reading` graph mode (lines 18–180). |
-| [`main/graph/schema.js`](../../main/graph/schema.js) | `graph_edges` uniqueness/evidence columns, `graph_layout`, version marker in `library_state` (lines 34–124). |
-| [`docs/discovery/adr/0003-evidence-backed-graph.md`](../discovery/adr/0003-evidence-backed-graph.md) | Existing graph globals and the no-fabricated-edges invariant (line 10). |
-| [`docs/discovery/ARCHITECTURE.md`](../discovery/ARCHITECTURE.md) | "Existing knowledge graph globals/DB untouched" invariant (line 223). |
-| [`main/learn/batch3/course-builder.js`](../../main/learn/batch3/course-builder.js) | Grounded generation, `assertGrounded`, chapter page ranges, dense reorder, required existing `courseId` (lines 283–325, 375–384, 441–605, 763–789). |
-| [`main/learn/batch3/roadmap.js`](../../main/learn/batch3/roadmap.js) | DFS `hasPath`/`assertNoCycle`, node ownership check, progress rule, reorder validation (lines 154–161, 217–244, 391–460, 583–607). |
-| [`main/kintel/pathways.js`](../../main/kintel/pathways.js) | Multiple alternative prerequisite paths, cycle reporting, caveat (lines 97–185). |
-| [`main/research-lab/questions.js`](../../main/research-lab/questions.js) | Seven question levels, gravitational-wave query seeds, real-evidence-id filtering, `lab_notes` question rows, honest no-literature wording (lines 54–72, 552–567, 808–847, 907–972). |
-| [`main/bookintel/contracts.js`](../../main/bookintel/contracts.js) | Structure/passage/analytics journey channels, reliability ladder, `{ok,data,meta}` envelopes (lines 7–48, 63–87, 135–142). |
-| [`docs/bookintel/API-MAP.md`](../bookintel/API-MAP.md) | Service factories and preload method names for structure, passages and analytics (lines 18–23, 62–65, 78). |
-| [`main/ldr/analytics/index.js`](../../main/ldr/analytics/index.js) | Incomplete-metrics honesty and CSV formula-injection guard (lines 12–16, 35–37, 385–393). |
-| [`main/reading/ipc.js`](../../main/reading/ipc.js) | `reading:*` read surface and plain-value mutation convention (lines 1–11, 73–80). |
-| [`docs/reading-intelligence.md`](../reading-intelligence.md) | Analytics authority, read-only consumption rule, navigation logs vs reading time (lines 19–34). |
-| [`docs/batch5/sticky-notes/README.md`](sticky-notes/README.md) | Sibling house style, normalized anchoring and book-deletion data-safety precedent (lines 1–10, 187–213, 441–464). |
-| [`docs/ldr/architecture.md`](../ldr/architecture.md) | Reversible additive-subsystem activation precedent (lines 94–99). |
+| [`main/batch5/contract.js`](../../../main/batch5/contract.js) | `asId`/`asString`/`asJson`/`clamp`/`uid`/`now`, `parsePageRef` normalization, `jsonColumn`, `FEATURES` including `reading-trails` (lines 9–127). |
+| [`main/graph/constants.js`](../../../main/graph/constants.js) | Node/edge kinds, edge origins and confidence floors, `reading` graph mode (lines 18–180). |
+| [`main/graph/schema.js`](../../../main/graph/schema.js) | `graph_edges` uniqueness/evidence columns, `graph_layout`, version marker in `library_state` (lines 34–124). |
+| [`docs/discovery/adr/0003-evidence-backed-graph.md`](../../discovery/adr/0003-evidence-backed-graph.md) | Existing graph globals and the no-fabricated-edges invariant (line 10). |
+| [`docs/discovery/ARCHITECTURE.md`](../../discovery/ARCHITECTURE.md) | "Existing knowledge graph globals/DB untouched" invariant (line 223). |
+| [`main/learn/batch3/course-builder.js`](../../../main/learn/batch3/course-builder.js) | Grounded generation, `assertGrounded`, chapter page ranges, dense reorder, required existing `courseId` (lines 283–325, 375–384, 441–605, 763–789). |
+| [`main/learn/batch3/roadmap.js`](../../../main/learn/batch3/roadmap.js) | DFS `hasPath`/`assertNoCycle`, node ownership check, progress rule, reorder validation (lines 154–161, 217–244, 391–460, 583–607). |
+| [`main/kintel/pathways.js`](../../../main/kintel/pathways.js) | Multiple alternative prerequisite paths, cycle reporting, caveat (lines 97–185). |
+| [`main/research-lab/questions.js`](../../../main/research-lab/questions.js) | Seven question levels, gravitational-wave query seeds, real-evidence-id filtering, `lab_notes` question rows, honest no-literature wording (lines 54–72, 552–567, 808–847, 907–972). |
+| [`main/bookintel/contracts.js`](../../../main/bookintel/contracts.js) | Structure/passage/analytics journey channels, reliability ladder, `{ok,data,meta}` envelopes (lines 7–48, 63–87, 135–142). |
+| [`docs/bookintel/API-MAP.md`](../../bookintel/API-MAP.md) | Service factories and preload method names for structure, passages and analytics (lines 18–23, 62–65, 78). |
+| [`main/ldr/analytics/index.js`](../../../main/ldr/analytics/index.js) | Incomplete-metrics honesty and CSV formula-injection guard (lines 12–16, 35–37, 385–393). |
+| [`main/reading/ipc.js`](../../../main/reading/ipc.js) | `reading:*` read surface and plain-value mutation convention (lines 1–11, 73–80). |
+| [`docs/reading-intelligence.md`](../../reading-intelligence.md) | Analytics authority, read-only consumption rule, navigation logs vs reading time (lines 19–34). |
+| [`docs/batch5/sticky-notes/README.md`](../sticky-notes/README.md) | Sibling house style, normalized anchoring and book-deletion data-safety precedent (lines 1–10, 187–213, 441–464). |
+| [`docs/ldr/architecture.md`](../../ldr/architecture.md) | Reversible additive-subsystem activation precedent (lines 94–99). |

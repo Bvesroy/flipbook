@@ -29,6 +29,7 @@
     createBus: bootstrap.createBus,
     createState: state.createState,
     DEFAULT_DISCOVERY_STATE: state.DEFAULT_DISCOVERY_STATE,
+    PERSISTED: state.PERSISTED,
     createStandardView: standard.createStandardView,
     createResultCard: resultCard.createResultCard,
     createSearchBar: searchBar.createSearchBar,
@@ -36,14 +37,22 @@
     createGraphPanel: graphPanel.createGraphPanel
   };
 
-  /* Sibling session owns graph/hybrid/view-switcher/visualizations. Resolve
-     them lazily so this barrel loads before those files land. */
+  /* Sibling sessions own graph/hybrid/view-switcher/visualizations and
+     extended workspace components. Resolve them lazily so this barrel loads
+     cleanly regardless of load order. */
   function optional(path, name) {
     Object.defineProperty(api, name, {
       enumerable: true,
       configurable: true,
       get() {
-        const moduleValue = load(path, null);
+        const moduleValue = load(path, () => {
+          const fde = root && root.FDE;
+          if (!fde) return {};
+          if (fde.components && fde.components[name]) return { [name]: fde.components[name] };
+          if (fde.workspaces && fde.workspaces[name]) return { [name]: fde.workspaces[name] };
+          if (fde.views && fde.views[name]) return { [name]: fde.views[name] };
+          return {};
+        });
         const value = moduleValue[name] || (moduleValue.default && moduleValue.default[name]);
         if (!value) throw new Error('FDE.' + name + ' is not available yet');
         Object.defineProperty(api, name, { value, enumerable: true, configurable: true, writable: true });
@@ -55,6 +64,14 @@
   optional('./views/hybrid-view.js', 'createHybridView');
   optional('./views/view-switcher.js', 'createViewSwitcher');
   optional('./visualizations/index.js', 'createVisualization');
+  optional('./components/telemetry-strip.js', 'createTelemetryStrip');
+  optional('./components/workspaces/wikipedia-pane.js', 'createWikipediaPane');
+  optional('./components/workspaces/academic-pane.js', 'createAcademicPane');
+  optional('./components/workspaces/engines-pane.js', 'createEnginesPane');
+  optional('./components/workspaces/browser-pane.js', 'createBrowserPane');
+  optional('./components/workspaces/openlib-pane.js', 'createOpenlibPane');
+  optional('./components/workspaces/assistant-pane.js', 'createAssistantPane');
+  optional('./components/workspaces/downloads-pane.js', 'createDownloadsPane');
 
   return api;
 });

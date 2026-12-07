@@ -140,6 +140,12 @@
         renderSidebar();
         return;
       }
+      if (s.view === 'unified-discovery') {
+        // Unified Discovery owns its own surface and bridges, so skip loading a
+        // library book list here.
+        renderSidebar();
+        return;
+      }
       if (s.view === 'discovery') {
         // Discovery surfaces fetch their own data through the discovery IPC
         // namespace, so there is no book list to load here either.
@@ -450,6 +456,10 @@
     document.querySelectorAll('#discoveryGroup .navitem[data-discovery]').forEach((btn) => {
       const active = s.view === 'discovery' && (btn.dataset.discovery || 'search') === effectiveDiscovery;
       if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('#discoveryGroup .navitem[data-view="unified-discovery"]').forEach((btn) => {
+      if (s.view === 'unified-discovery') btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
     });
 
@@ -1284,9 +1294,22 @@
 
   // -------------------------------- wiring --------------------------------
 
+  function deactivateUnifiedDiscoveryIfNeeded(view) {
+    if (view === 'unified-discovery') return;
+    if (window.UnifiedDiscovery && typeof window.UnifiedDiscovery.deactivate === 'function') {
+      const mounted = typeof window.UnifiedDiscovery.isMounted === 'function'
+        ? window.UnifiedDiscovery.isMounted()
+        : true;
+      if (mounted) window.UnifiedDiscovery.deactivate();
+    }
+  }
+
   // Sidebar navigation
   document.querySelectorAll('[data-view]').forEach((el) => {
     el.addEventListener('click', () => {
+      if (el.dataset.view !== 'unified-discovery') {
+        deactivateUnifiedDiscoveryIfNeeded(el.dataset.view);
+      }
       if (el.dataset.view === 'research') {
         const surface = el.dataset.research || 'discover';
         Store.openResearch(surface);
@@ -1961,7 +1984,17 @@
   });
 
   // Inspector follows the selection
+  let lastSubscribedView = Store.state.view;
   Store.subscribe((s) => {
+    if (s.view !== 'unified-discovery') {
+      deactivateUnifiedDiscoveryIfNeeded(s.view);
+    } else if (lastSubscribedView !== 'unified-discovery'
+        && window.UnifiedDiscovery
+        && typeof window.UnifiedDiscovery.activate === 'function') {
+      window.UnifiedDiscovery.activate();
+    }
+    lastSubscribedView = s.view;
+
     // Whatever moved the state - a sidebar click, a control inside a view, or
     // the research section opening a surface itself - the sidebar marks the
     // current item from the state, not from the click that caused it.

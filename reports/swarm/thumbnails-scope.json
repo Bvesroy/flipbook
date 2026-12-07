@@ -1,0 +1,10 @@
+{
+  "session_id": "swarm-flipbook-thumbnails",
+  "timestamp": "2026-12-05T03:40:46",
+  "total": 74,
+  "passed": 73,
+  "failed": 0,
+  "skipped": 1,
+  "scope": "thumbnail pipeline + MEGA provider (8 suites)",
+  "pass_rate": 1.0
+}

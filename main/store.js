@@ -3800,6 +3800,24 @@ function createStore(dbPath) {
      * or find an existing book row that corresponds to this file.
      * Prevents duplicate entries and preserves bookmarks, notes, and progress.
      */
+    /**
+     * A book row that points at exactly this source, whatever form it takes.
+     *
+     * Cloud rows imported before Flipbook could read their provider carry the
+     * provider's own link in `path` (a `mega://` link, say). Matching it is what
+     * lets opening one of those books repair the row instead of adding a second
+     * copy of the same book beside it. Deliberately an exact match: a fuzzy one
+     * could relink a different file to a row a reader annotated.
+     */
+    findBookBySourceUrl(url) {
+      const wanted = String(url || '').trim();
+      if (!wanted) return null;
+      const row = db
+        .prepare('SELECT * FROM books WHERE path = ? OR remote_url = ? OR offline_copy_path = ? LIMIT 1')
+        .get(wanted, wanted, wanted);
+      return row || null;
+    },
+
     resolveBookForFile({ path: filePath, title, sizeBytes, pageCount } = {}) {
       if (!filePath) return null;
       const pathMod = require('path');

@@ -216,7 +216,8 @@
       var input = h && h.querySelector ? h.querySelector('input[type="search"], input[type="text"]') : null;
       var query = input && input.value ? String(input.value).trim() : '';
       if (!query && mounted && mounted.state && mounted.state.query) {
-        query = String(mounted.state.query).trim();
+        var mq = mounted.state.query;
+        query = String(typeof mq === 'string' ? mq : (mq.text || '')).trim();
       }
       var keywords = [];
       if (Array.isArray(docs)) {
@@ -250,15 +251,33 @@
   }
 
   function bridges() {
+    var fb = root.flipbook || {};
     return {
-      ipc: root.flipbook && root.flipbook.unifiedDiscovery,
+      ipc: fb.unifiedDiscovery || null,
+      discoveryHub: fb.discoveryHub || null,
+      wikipedia: fb.wikipedia || null,
+      ldr: fb.ldr || null,
+      annas: fb.annas || null,
       store: root.Store || null,
+      reader: root.Reader || null,
+      library: root.Library || null,
       settings: settingsBridge(),
       telemetry: {
         track: function (event, fields) {
-          if (root.flipbook && root.flipbook.unifiedDiscovery && root.flipbook.unifiedDiscovery.telemetry) {
-            return root.flipbook.unifiedDiscovery.telemetry(event, fields);
+          if (fb.unifiedDiscovery && fb.unifiedDiscovery.telemetry) {
+            return fb.unifiedDiscovery.telemetry(event, fields);
           }
+        }
+      },
+      shell: {
+        openExternal: function (url) {
+          if (fb.annas && typeof fb.annas.openExternal === 'function') {
+            return fb.annas.openExternal(url);
+          }
+          if (typeof root.open === 'function') {
+            return root.open(url, '_blank', 'noopener,noreferrer');
+          }
+          return null;
         }
       }
     };
@@ -305,11 +324,18 @@
         // while showing the child, leaving an empty screen, so visibility is
         // owned here instead and the switcher only reports the chosen mode.
         function showMode(mode) {
+          var activeWs = mounted && mounted.state ? mounted.state.workspace : 'feed';
+          var effective = activeWs && activeWs !== 'feed' ? 'standard' : mode;
+          if (typeof hybridView.setMode === 'function') {
+            hybridView.setMode(effective);
+            if (hybridView && hybridView.el && hybridView.el.style) hybridView.el.style.display = '';
+            return;
+          }
           if (graphView && graphView.el && graphView.el.style) {
-            graphView.el.style.display = mode === 'graph' ? '' : 'none';
+            graphView.el.style.display = effective === 'graph' ? '' : 'none';
           }
           if (hybridView && hybridView.el && hybridView.el.style) {
-            hybridView.el.style.display = mode === 'graph' ? 'none' : '';
+            hybridView.el.style.display = effective === 'graph' ? 'none' : '';
           }
         }
         var switcher = root.FDE.createViewSwitcher({
@@ -319,6 +345,20 @@
           actions: mounted.actions
         });
         showMode(switcher.getActive());
+        if (typeof mounted.on === 'function') {
+          mounted.on('workspace', function (payload) {
+            var ws = payload && payload.workspace ? payload.workspace : payload;
+            if (ws && ws !== 'feed') showMode('standard');
+            else showMode(switcher.getActive());
+          });
+          mounted.on('workspaceChanged', function (ws) {
+            if (ws && ws !== 'feed') showMode('standard');
+            else showMode(switcher.getActive());
+          });
+          mounted.on('exploreConnections', function () {
+            if (switcher.getActive() === 'standard') switcher.setActive('hybrid');
+          });
+        }
         if (h && h.insertBefore && h.firstChild) h.insertBefore(switcher.el, h.firstChild);
         else if (h && h.appendChild) h.appendChild(switcher.el);
         mounted.__viewSwitcher = switcher;
@@ -353,11 +393,45 @@
 
   function deactivate() {
     if (host) host.hidden = true;
+    try {
+      var browse = root.flipbook && root.flipbook.discoveryHub && root.flipbook.discoveryHub.browse;
+      if (browse && typeof browse.hide === 'function') {
+        Promise.resolve(browse.hide()).catch(function () {});
+      }
+    } catch (_) {}
+  }
+
+  function openWorkspace(workspaceId, optionalQuery) {
+    if (root.Store && typeof root.Store.navigate === 'function'
+        && (!root.Store.state || root.Store.state.view !== 'unified-discovery')) {
+      try { root.Store.navigate('unified-discovery'); } catch (_) {}
+    }
+    var instance = activate();
+    if (!instance) return null;
+    var target = workspaceId ? String(workspaceId) : 'feed';
+    if (instance.actions && typeof instance.actions.setWorkspace === 'function') {
+      instance.actions.setWorkspace(target);
+    } else if (typeof instance.setState === 'function') {
+      instance.setState({ workspace: target });
+    }
+    if (optionalQuery !== undefined && optionalQuery !== null) {
+      var text = String(optionalQuery).trim();
+      if (text) {
+        if (instance.actions && typeof instance.actions.setQueryText === 'function') {
+          instance.actions.setQueryText(text);
+        }
+        if (instance.actions && typeof instance.actions.search === 'function') {
+          void instance.actions.search({ text: text });
+        }
+      }
+    }
+    return instance;
   }
 
   root.UnifiedDiscovery = {
     activate: activate,
     deactivate: deactivate,
+    openWorkspace: openWorkspace,
     isMounted: function () { return Boolean(mounted); },
     instance: function () { return mounted; },
     bridge: bridges,

@@ -192,6 +192,7 @@
       profile: null,
       profileKey: '',
       query: '',
+      scope: 'all',
       reading: [],
       papers: [],
       articles: [],
@@ -581,24 +582,50 @@
     return PANES.some((p) => p.id === id) ? id : 'search';
   }
 
+  function openInUnifiedDiscovery(workspaceId = 'feed', query = '') {
+    const ud = window.UnifiedDiscovery;
+    if (ud && typeof ud.openWorkspace === 'function') {
+      ud.openWorkspace(workspaceId, query || undefined);
+      return true;
+    }
+    if (ud && typeof ud.activate === 'function') {
+      const inst = ud.activate();
+      if (window.Store && typeof window.Store.navigate === 'function') {
+        window.Store.navigate('unified-discovery');
+      }
+      if (inst && inst.actions) {
+        if (typeof inst.actions.setWorkspace === 'function') inst.actions.setWorkspace(workspaceId);
+        if (query && typeof inst.actions.search === 'function') inst.actions.search({ text: query });
+      }
+      return true;
+    }
+    if (query) {
+      state.query.search = query;
+      void runSearch('search');
+      return true;
+    }
+    return false;
+  }
+
   function buildTopNav() {
     const nav = el('nav', 'hub-top-nav');
     nav.setAttribute('aria-label', 'Research views');
     nav.setAttribute('role', 'tablist');
     const items = [
-      { id: 'discover', label: 'Discover', icon: 'sparkles' },
-      { id: 'export', label: 'Export papers', icon: 'download' },
-      { id: 'papers', label: 'Research papers', icon: 'note' },
+      { id: 'discover', label: 'Explore', icon: 'sparkles' },
+      { id: 'export', label: 'Research Export', icon: 'download' },
+      { id: 'topics', label: 'Topic Map', icon: 'tag' },
+      { id: 'journals', label: 'Journals', icon: 'books' },
+      { id: 'collections', label: 'Collections', icon: 'folder' },
+      { id: 'saved', label: 'Saved', icon: 'bookmark', count: state.savedItems ? state.savedItems.length : 0 },
+      { id: 'history', label: 'History', icon: 'history', count: state.searchHistory ? state.searchHistory.length : 0 },
+      { id: 'papers', label: 'Papers', icon: 'note' },
       { id: 'books', label: 'Books', icon: 'book' },
       { id: 'zlib', label: 'Z-Library', icon: 'books' },
-      { id: 'journals', label: 'Journals', icon: 'books' },
-      { id: 'topics', label: 'Topics', icon: 'tag' },
-      { id: 'collections', label: 'Collections', icon: 'folder' },
-      { id: 'saved', label: 'Saved items', icon: 'bookmark', count: state.savedItems ? state.savedItems.length : 0 },
-      { id: 'history', label: 'Search history', icon: 'history', count: state.searchHistory ? state.searchHistory.length : 0 },
-      { id: 'downloads', label: 'Download manager', icon: 'download', count: state.downloads.stats ? state.downloads.stats.queued + state.downloads.stats.running : 0 }
+      { id: 'downloads', label: 'Downloads', icon: 'download', count: state.downloads.stats ? state.downloads.stats.queued + state.downloads.stats.running : 0 }
     ];
 
+    const buttons = [];
     for (const item of items) {
       const btn = el('button', 'hub-top-nav__item');
       btn.type = 'button';
@@ -643,8 +670,24 @@
         if (item.id === 'discover' || item.id === 'export') void loadExploreRecommendations();
         if (item.id === 'zlib') void loadZlibContext();
       });
+      buttons.push(btn);
       nav.appendChild(btn);
     }
+
+    nav.addEventListener('keydown', (event) => {
+      const idx = buttons.indexOf(document.activeElement);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = buttons.length - 1;
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        buttons.forEach((b, i) => { b.tabIndex = i === nextIdx ? 0 : -1; });
+        buttons[nextIdx].focus({ preventScroll: true });
+      }
+    });
     return nav;
   }
 
@@ -891,6 +934,15 @@
     return published > 0 && published <= Date.now() && Date.now() - published <= 30 * 24 * 60 * 60 * 1000;
   }
 
+  const DISCIPLINE_ICONS = {
+    cs: 'cpu',
+    phys: 'atom',
+    math: 'math',
+    bio: 'brain',
+    eng: 'layers',
+    inter: 'orbit'
+  };
+
   function appendCategoryTags(parent, item) {
     const categories = paperCategories(item);
     if (!categories.length) return;
@@ -899,10 +951,251 @@
     parent.appendChild(tags);
   }
 
-  function exploreCard(item, kind, options = {}) {
-    const card = el('article', `hub-explore-card hub-explore-card--${kind}`);
-    const open = el('button', 'hub-explore-card__open');
-    open.type = 'button';
+  function itemYearLabel(item) {
+    if (!item) return '';
+    if (item.year) return String(item.year);
+    if (item.published) {
+      const y = new Date(item.published).getFullYear();
+      if (Number.isFinite(y) && y > 1900) return String(y);
+    }
+    return '';
+  }
+
+  function readingProgressInfo(item) {
+    const page = Number(item.progressPage || item.currentPage) || 0;
+    const pages = Number(item.pageCount || item.page_count) || 0;
+    const rawPercent = Number(item.progressPercent || item.progress_percent || item.progress) || 0;
+    let pct = rawPercent > 0 ? Math.round(rawPercent <= 1 ? rawPercent * 100 : rawPercent) : 0;
+    if (!pct && page > 0 && pages > 0) pct = Math.min(100, Math.round((page / pages) * 100));
+    pct = Math.max(0, Math.min(100, pct));
+    const label = page && pages
+      ? `Page ${page} of ${pages}${pct ? ` (${pct}%)` : ''}`
+      : (pct > 0 ? `${pct}% read` : 'Continue reading');
+    return { pct, label };
+  }
+
+  function openExplorePreviewModal(item, kind = 'paper') {
+    if (!item) return;
+    const existing = document.getElementById('hubExplorePreviewModal');
+    if (existing) existing.remove();
+    const previousFocus = document.activeElement;
+
+    const backdrop = el('div', 'hub-explore-modal-backdrop');
+    backdrop.id = 'hubExplorePreviewModal';
+
+    const dialog = el('div', 'hub-sheet hub-explore-modal');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-label', item.title || 'Discovery preview');
+
+    const closeModal = () => {
+      backdrop.remove();
+      document.removeEventListener('keydown', onKey, true);
+      if (previousFocus && typeof previousFocus.focus === 'function' && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeModal();
+      }
+    };
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+
+    const head = el('header', 'hub-sheet__head hub-explore-modal__head');
+    const headMeta = el('div', 'hub-explore-modal__eyebrow');
+    const sourceLabel = kind === 'article' ? 'Wikipedia Reference' : sourceDisplayName(item.source || 'arxiv');
+    headMeta.appendChild(el('span', 'hub-explore-card__badge', sourceLabel));
+    if (kind === 'paper' && paperIsNew(item)) {
+      headMeta.appendChild(el('span', 'hub-explore-card__badge hub-explore-card__badge--new', 'New'));
+    }
+    const yr = itemYearLabel(item);
+    if (yr) headMeta.appendChild(el('span', 'hub-explore-modal__year', yr));
+    head.appendChild(headMeta);
+    head.appendChild(button(null, {
+      className: 'iconbtn iconbtn--sm',
+      icon: 'xmark',
+      ariaLabel: 'Close preview',
+      onClick: closeModal
+    }));
+    dialog.appendChild(head);
+
+    const body = el('div', 'hub-sheet__body hub-explore-modal__body');
+    const imageURL = safeThumbnail(item);
+    if (imageURL) {
+      const fig = el('div', 'hub-explore-modal__figure');
+      const img = el('img', 'hub-explore-modal__img');
+      img.src = imageURL;
+      img.alt = `Illustration for ${item.title || 'discovery item'}`;
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => fig.remove(), { once: true });
+      fig.appendChild(img);
+      body.appendChild(fig);
+    }
+
+    body.appendChild(el('h2', 'hub-explore-modal__title', item.title || 'Untitled work'));
+
+    const metaBits = kind === 'article'
+      ? [wikiWords(item), item.lang ? `${item.lang}.wikipedia.org` : 'en.wikipedia.org']
+      : [authorsLine(item), item.venue || item.journalOrConference || item.publisher, publishedLabel(item)];
+    const metaText = metaBits.filter(Boolean).join(' · ');
+    if (metaText) body.appendChild(el('p', 'hub-explore-modal__meta', metaText));
+
+    const idBits = [];
+    if (item.arxivId) idBits.push(`arXiv:${item.arxivId}`);
+    if (item.doi) idBits.push(`DOI:${item.doi}`);
+    if (idBits.length) body.appendChild(el('p', 'hub-explore-modal__ids', idBits.join(' · ')));
+
+    appendCategoryTags(body, item);
+
+    if (item.recommendationReason) {
+      const reason = el('p', 'hub-explore-modal__reason');
+      reason.appendChild(icon('sparkles'));
+      reason.appendChild(el('span', null, item.recommendationReason));
+      body.appendChild(reason);
+    }
+
+    const contentEl = el('div', 'hub-explore-modal__content');
+    if (kind === 'article') {
+      const leadText = item.extract || item.abstract || '';
+      if (leadText) contentEl.appendChild(el('p', 'hub-explore-modal__abstract', leadText));
+      const fullPreview = el('div', 'hub-explore-modal__wiki-live');
+      const statusNote = el('p', 'hub-explore-modal__loading', 'Fetching full Wikipedia summary…');
+      fullPreview.appendChild(statusNote);
+      contentEl.appendChild(fullPreview);
+      body.appendChild(contentEl);
+
+      const wiki = wikiBridge();
+      if (wiki && typeof wiki.article === 'function') {
+        void wiki.article({ title: item.title }).then((res) => {
+          if (!backdrop.isConnected) return;
+          fullPreview.replaceChildren();
+          if (res && res.ok === true && res.article) {
+            if (res.article.preview) {
+              fullPreview.appendChild(el('p', 'hub-explore-modal__wiki-text', res.article.preview));
+            }
+            if (res.article.textLength) {
+              fullPreview.appendChild(el('p', 'hub-explore-modal__wiki-note', `Full article length: ${res.article.textLength.toLocaleString('en-US')} characters. Importing renders the complete article as a PDF in your library.`));
+            }
+          } else {
+            fullPreview.appendChild(el('p', 'hub-explore-modal__wiki-note', (res && res.error) || 'Showing encyclopedia excerpt.'));
+          }
+        }).catch(() => {
+          if (!backdrop.isConnected) return;
+          fullPreview.replaceChildren();
+          fullPreview.appendChild(el('p', 'hub-explore-modal__wiki-note', 'Showing offline encyclopedia excerpt.'));
+        });
+      } else {
+        fullPreview.replaceChildren();
+      }
+    } else {
+      contentEl.appendChild(el('p', 'hub-explore-modal__abstract', item.abstract || 'No abstract was provided by the source repository.'));
+      body.appendChild(contentEl);
+    }
+    dialog.appendChild(body);
+
+    const foot = el('div', 'hub-sheet__foot hub-explore-modal__foot');
+    if (kind === 'article') {
+      const importedId = state.wiki.imported[item.title];
+      foot.appendChild(importedId
+        ? button('Read in Library', {
+          className: 'btn btn--primary btn--sm',
+          icon: 'book',
+          onClick: () => {
+            closeModal();
+            openBookRow(importedId);
+          }
+        })
+        : button('Import PDF', {
+          className: 'btn btn--primary btn--sm',
+          icon: 'download',
+          disabled: !!state.wiki.importing,
+          onClick: () => {
+            state.wiki.query = item.title;
+            state.wiki.results = [item];
+            closeModal();
+            void importWikiArticle(item);
+          }
+        }));
+      if (item.url || item.landingUrl) {
+        foot.appendChild(button('Open on Wikipedia', {
+          className: 'btn btn--ghost btn--sm',
+          icon: 'link',
+          onClick: () => {
+            closeModal();
+            openUrlInHub(item.url || item.landingUrl);
+          }
+        }));
+      }
+      foot.appendChild(button('Open in Unified Discovery', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'compass',
+        onClick: () => {
+          closeModal();
+          openInUnifiedDiscovery('wikipedia', item.title);
+        }
+      }));
+    } else {
+      const canDownload = Boolean(item.pdfUrl || (item.pdfLocations && item.pdfLocations.length) || item.arxivId || item.doi || item.md5);
+      foot.appendChild(button('Add to Flipbook', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'download',
+        disabled: !canDownload,
+        onClick: () => {
+          closeModal();
+          void enqueue([item]);
+        }
+      }));
+      let saved = isItemSaved(item.id);
+      const saveBtn = button(saved ? 'Saved' : 'Save', {
+        className: `btn btn--ghost btn--sm ${saved ? 'is-saved' : ''}`,
+        icon: 'bookmark',
+        onClick: () => {
+          toggleSaveItem(item);
+          saved = isItemSaved(item.id);
+          const lbl = saveBtn.querySelector('span:last-child');
+          if (lbl) lbl.textContent = saved ? 'Saved' : 'Save';
+          saveBtn.classList.toggle('is-saved', saved);
+        }
+      });
+      foot.appendChild(saveBtn);
+      foot.appendChild(button('Copy BibTeX', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'copy',
+        onClick: () => copyCitation(item)
+      }));
+      const sourceUrl = item.landingUrl || item.externalUrl || item.url || item.pdfUrl;
+      if (sourceUrl) {
+        foot.appendChild(button('Open Source', {
+          className: 'btn btn--ghost btn--sm',
+          icon: 'link',
+          onClick: () => {
+            closeModal();
+            openUrlInHub(sourceUrl);
+          }
+        }));
+      }
+      foot.appendChild(button('Open in Unified Discovery', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'compass',
+        onClick: () => {
+          closeModal();
+          openInUnifiedDiscovery('feed', item.title);
+        }
+      }));
+    }
+    dialog.appendChild(foot);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+    document.addEventListener('keydown', onKey, true);
+    const closeBtn = dialog.querySelector('.iconbtn');
+    if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus({ preventScroll: true });
+  }
+
+  function buildExploreCover(item, kind) {
     const imageURL = safeThumbnail(item);
     if (imageURL) {
       const image = el('img', 'hub-explore-card__image');
@@ -914,31 +1207,43 @@
       image.addEventListener('error', () => {
         const fallback = el('span', 'hub-explore-card__cover');
         fallback.setAttribute('aria-hidden', 'true');
-        fallback.appendChild(icon(kind === 'article' ? 'book' : kind === 'reading' ? 'book' : 'note'));
+        fallback.appendChild(icon(kind === 'article' ? 'bookopen' : kind === 'reading' ? 'book' : 'note'));
         image.replaceWith(fallback);
       }, { once: true });
-      open.appendChild(image);
-    } else {
-      const cover = el('span', 'hub-explore-card__cover');
-      cover.setAttribute('aria-hidden', 'true');
-      cover.appendChild(icon(kind === 'article' ? 'book' : kind === 'reading' ? 'book' : 'note'));
-      if (item.year || item.published) cover.appendChild(el('span', 'hub-explore-card__year', String(item.year || (item.published && new Date(item.published).getFullYear()) || 'arXiv')));
-      open.appendChild(cover);
+      return image;
     }
+    const cover = el('span', 'hub-explore-card__cover');
+    cover.setAttribute('aria-hidden', 'true');
+    cover.appendChild(icon(kind === 'article' ? 'bookopen' : kind === 'reading' ? 'book' : 'note'));
+    const yearText = itemYearLabel(item);
+    if (yearText) cover.appendChild(el('span', 'hub-explore-card__year', yearText));
+    return cover;
+  }
+
+  function exploreCard(item, kind, options = {}) {
+    const card = el('article', `hub-explore-card hub-explore-card--${kind}`);
+    const open = el('button', 'hub-explore-card__open');
+    open.type = 'button';
+    open.appendChild(buildExploreCover(item, kind));
 
     const body = el('span', 'hub-explore-card__body');
     const eyebrow = kind === 'article' ? 'Wikipedia' : kind === 'reading' ? 'In your library' : sourceDisplayName(item.source || 'arxiv');
-    const source = el('span', 'hub-explore-card__source', eyebrow);
+    const source = el('span', 'hub-explore-card__source');
+    source.appendChild(el('span', null, eyebrow));
     if (kind === 'paper' && paperIsNew(item)) source.appendChild(el('span', 'hub-explore-card__badge hub-explore-card__badge--new', 'New'));
     if (kind === 'paper' && item.recommendationOverlap > 0.18) source.appendChild(el('span', 'hub-explore-card__badge', 'Recommended'));
     body.appendChild(source);
     body.appendChild(el('span', 'hub-explore-card__title', item.title || 'Untitled work'));
+
     if (kind === 'reading') {
-      const page = Number(item.progressPage || item.currentPage);
-      const pages = Number(item.pageCount || item.page_count);
-      const percent = Number(item.progressPercent || item.progress_percent || item.progress);
-      const progress = percent > 0 ? `${Math.round(percent <= 1 ? percent * 100 : percent)}% read` : null;
-      body.appendChild(el('span', 'hub-explore-card__meta', [item.author, page && pages ? `Page ${page} of ${pages}` : progress].filter(Boolean).join(' · ') || 'Continue reading'));
+      const progress = readingProgressInfo(item);
+      body.appendChild(el('span', 'hub-explore-card__meta', [item.author, progress.label].filter(Boolean).join(' · ')));
+      const bar = el('span', 'hub-explore-card__progress');
+      bar.setAttribute('aria-hidden', 'true');
+      const fill = el('span', 'hub-explore-card__progress-fill');
+      fill.style.width = `${Math.max(progress.pct, 6)}%`;
+      bar.appendChild(fill);
+      body.appendChild(bar);
     } else if (kind === 'article') {
       body.appendChild(el('span', 'hub-explore-card__meta', [wikiWords(item), item.lang ? `${item.lang}.wikipedia.org` : null].filter(Boolean).join(' · ') || 'Encyclopedia article'));
       appendCategoryTags(body, item);
@@ -955,20 +1260,13 @@
       body.appendChild(el('span', 'hub-explore-card__reason', item.recommendationReason));
     }
     open.appendChild(body);
-    open.setAttribute('aria-label', `Open ${item.title || 'discovery result'}`);
+    open.setAttribute('aria-label', `Preview ${item.title || 'discovery result'}`);
     open.addEventListener('click', () => {
-      if (kind === 'article') {
-        recordActivity('browse', { title: item.title, categories: item.categories || [] });
-        state.wiki.query = item.title;
-        state.wiki.results = [item];
-        state.wiki.error = null;
-        void openWikiPreview(item);
-      } else if (kind === 'reading') {
+      if (kind === 'reading') {
         openBookRow(item.bookId || item.id);
-      } else if (item.landingUrl || item.externalUrl || item.url || item.pdfUrl) {
-        openUrlInHub(item.landingUrl || item.externalUrl || item.url || item.pdfUrl);
       } else {
-        void readItemInFlipbook(item);
+        recordActivity('browse', { title: item.title, categories: item.categories || [] });
+        openExplorePreviewModal(item, kind);
       }
     });
     card.appendChild(open);
@@ -993,8 +1291,15 @@
             void importWikiArticle(item);
           }
         }));
-      if (item.url) actions.appendChild(button('Open source', {
+      actions.appendChild(button('Preview', {
         className: 'btn btn--ghost btn--xs',
+        icon: 'expand',
+        title: 'Quick preview inside Explore',
+        onClick: () => openExplorePreviewModal(item, 'article')
+      }));
+      if (item.url) actions.appendChild(button('Open', {
+        className: 'btn btn--ghost btn--xs',
+        title: 'Open source in browser view',
         onClick: () => openUrlInHub(item.url)
       }));
     } else if (kind === 'reading') {
@@ -1012,6 +1317,12 @@
         disabled: !canDownload,
         onClick: () => void enqueue([item])
       }));
+      actions.appendChild(button('Preview', {
+        className: 'btn btn--ghost btn--xs',
+        icon: 'expand',
+        title: 'Read full abstract and details',
+        onClick: () => openExplorePreviewModal(item, 'paper')
+      }));
       actions.appendChild(button(isItemSaved(item.id) ? 'Saved' : 'Save', {
         className: `btn btn--ghost btn--xs hub-card__star ${isItemSaved(item.id) ? 'is-saved' : ''}`,
         icon: 'bookmark',
@@ -1023,15 +1334,139 @@
     return card;
   }
 
+  function buildSpotlightCard(item, kind, hasProfile) {
+    if (!item) return null;
+    const card = el('article', 'hub-explore-spotlight');
+
+    const media = el('div', 'hub-explore-spotlight__media');
+    const imageURL = safeThumbnail(item);
+    if (imageURL) {
+      const img = el('img', 'hub-explore-spotlight__img');
+      img.src = imageURL;
+      img.alt = `Illustration for ${item.title}`;
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => {
+        img.replaceWith(buildSpotlightPlate(item, kind));
+      }, { once: true });
+      media.appendChild(img);
+    } else {
+      media.appendChild(buildSpotlightPlate(item, kind));
+    }
+    card.appendChild(media);
+
+    const body = el('div', 'hub-explore-spotlight__body');
+    const eyebrow = el('div', 'hub-explore-spotlight__eyebrow');
+    eyebrow.appendChild(el('span', 'hub-explore-spotlight__tag', 'Spotlight Pick'));
+    eyebrow.appendChild(el('span', 'hub-explore-card__badge', kind === 'article' ? 'Wikipedia' : sourceDisplayName(item.source || 'arxiv')));
+    if (kind === 'paper' && paperIsNew(item)) {
+      eyebrow.appendChild(el('span', 'hub-explore-card__badge hub-explore-card__badge--new', 'New'));
+    }
+    if (hasProfile && item.recommendationOverlap > 0.18) {
+      eyebrow.appendChild(el('span', 'hub-explore-card__badge', 'Top Match'));
+    }
+    body.appendChild(eyebrow);
+
+    const titleBtn = el('button', 'hub-explore-spotlight__title-btn');
+    titleBtn.type = 'button';
+    titleBtn.appendChild(el('h3', 'hub-explore-spotlight__title', item.title || 'Untitled work'));
+    titleBtn.addEventListener('click', () => {
+      recordActivity('browse', { title: item.title, categories: item.categories || [] });
+      openExplorePreviewModal(item, kind);
+    });
+    body.appendChild(titleBtn);
+
+    const meta = kind === 'article'
+      ? [wikiWords(item), item.lang ? `${item.lang}.wikipedia.org` : null].filter(Boolean).join(' · ')
+      : [authorsLine(item), item.venue || item.journalOrConference || item.publisher, publishedLabel(item)].filter(Boolean).join(' · ');
+    if (meta) body.appendChild(el('p', 'hub-explore-spotlight__meta', meta));
+
+    appendCategoryTags(body, item);
+
+    const abstractText = item.abstract || item.extract || '';
+    if (abstractText) body.appendChild(el('p', 'hub-explore-spotlight__abstract', abstractText));
+
+    if (hasProfile && item.recommendationReason) {
+      const reason = el('p', 'hub-explore-spotlight__reason');
+      reason.appendChild(icon('sparkles'));
+      reason.appendChild(el('span', null, item.recommendationReason));
+      body.appendChild(reason);
+    }
+
+    const actions = el('div', 'hub-explore-spotlight__actions');
+    actions.appendChild(button('Quick Preview', {
+      className: 'btn btn--primary btn--sm',
+      icon: 'expand',
+      onClick: () => {
+        recordActivity('browse', { title: item.title, categories: item.categories || [] });
+        openExplorePreviewModal(item, kind);
+      }
+    }));
+    if (kind === 'article') {
+      const importedId = state.wiki.imported[item.title];
+      actions.appendChild(importedId
+        ? button('Read', {
+          className: 'btn btn--ghost btn--sm',
+          icon: 'book',
+          onClick: () => openBookRow(importedId)
+        })
+        : button('Import PDF', {
+          className: 'btn btn--ghost btn--sm',
+          icon: 'download',
+          disabled: !!state.wiki.importing,
+          onClick: () => void importWikiArticle(item)
+        }));
+    } else {
+      const canDownload = Boolean(item.pdfUrl || (item.pdfLocations && item.pdfLocations.length) || item.arxivId || item.doi || item.md5);
+      actions.appendChild(button('Add to Flipbook', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'download',
+        disabled: !canDownload,
+        onClick: () => void enqueue([item])
+      }));
+      actions.appendChild(button(isItemSaved(item.id) ? 'Saved' : 'Save', {
+        className: `btn btn--ghost btn--sm hub-card__star ${isItemSaved(item.id) ? 'is-saved' : ''}`,
+        icon: 'bookmark',
+        onClick: () => toggleSaveItem(item)
+      }));
+    }
+    actions.appendChild(button('Open in Unified Discovery', {
+      className: 'btn btn--ghost btn--sm',
+      icon: 'compass',
+      onClick: () => openInUnifiedDiscovery(kind === 'article' ? 'wikipedia' : 'feed', item.title)
+    }));
+    body.appendChild(actions);
+    card.appendChild(body);
+    return card;
+  }
+
+  function buildSpotlightPlate(item, kind) {
+    const plate = el('div', 'hub-explore-spotlight__plate');
+    plate.setAttribute('aria-hidden', 'true');
+    const yr = itemYearLabel(item) || (kind === 'article' ? 'WIKI' : 'ARXIV');
+    plate.appendChild(el('span', 'hub-explore-spotlight__plate-kicker', kind === 'article' ? 'ENCYCLOPEDIA' : 'PREPRINT'));
+    plate.appendChild(el('span', 'hub-explore-spotlight__plate-glyph', String(item.title || 'R').trim().slice(0, 1).toUpperCase()));
+    plate.appendChild(el('span', 'hub-explore-spotlight__plate-year', yr));
+    return plate;
+  }
+
   function exploreSection(title, symbol, items, kind, options = {}) {
     if (!items || !items.length) return null;
     const section = el('section', `hub-explore-section ${options.className || ''}`.trim());
     const head = el('div', 'hub-explore-section__head');
+    const headLeft = el('div', 'hub-explore-section__head-left');
     const heading = el('h2', 'hub-explore-section__title');
     heading.appendChild(icon(symbol));
     heading.appendChild(el('span', null, title));
-    head.appendChild(heading);
-    if (options.note) head.appendChild(el('p', 'hub-explore-section__note', options.note));
+    headLeft.appendChild(heading);
+    if (options.note) headLeft.appendChild(el('p', 'hub-explore-section__note', options.note));
+    head.appendChild(headLeft);
+    if (options.actionLabel && options.onAction) {
+      head.appendChild(button(options.actionLabel, {
+        className: 'btn btn--ghost btn--xs',
+        onClick: options.onAction
+      }));
+    }
     section.appendChild(head);
     const grid = el('div', 'hub-explore-grid');
     for (const item of items) grid.appendChild(exploreCard(item, kind, options));
@@ -1039,38 +1474,166 @@
     return section;
   }
 
+  function executeExploreQuery(query) {
+    const q = String(query || '').trim();
+    if (q.length < 2) return;
+    const scope = state.explore.scope || 'all';
+    if (scope === 'unified') {
+      openInUnifiedDiscovery('feed', q);
+      return;
+    }
+    if (scope === 'wiki') {
+      state.wiki.query = q;
+      state.pane = 'wiki';
+      state.subview = 'wiki';
+      void submitWikiSearch();
+      return;
+    }
+    if (scope === 'arxiv') {
+      state.query.papers = q;
+      state.sources.papers = ['arxiv'];
+      state.pane = 'papers';
+      state.subview = 'papers';
+      void runSearch('papers');
+      return;
+    }
+    state.query.search = q;
+    void runSearch('search');
+  }
+
   function exploreSearch() {
     const wrap = el('div', 'hub-explore-search');
+
+    const scopes = el('div', 'hub-explore-scopes');
+    scopes.setAttribute('role', 'group');
+    scopes.setAttribute('aria-label', 'Search scope');
+    const scopeOptions = [
+      { id: 'all', label: 'All Sources', icon: 'sparkles' },
+      { id: 'arxiv', label: 'arXiv Papers', icon: 'note' },
+      { id: 'wiki', label: 'Wikipedia', icon: 'bookopen' },
+      { id: 'unified', label: 'Unified Studio', icon: 'compass' }
+    ];
+    for (const opt of scopeOptions) {
+      const pill = el('button', `hub-explore-scope ${state.explore.scope === opt.id ? 'is-active' : ''}`);
+      pill.type = 'button';
+      pill.setAttribute('aria-pressed', state.explore.scope === opt.id ? 'true' : 'false');
+      pill.appendChild(icon(opt.icon));
+      pill.appendChild(el('span', null, opt.label));
+      pill.addEventListener('click', () => {
+        state.explore.scope = opt.id;
+        paint(state.host, 'search');
+      });
+      scopes.appendChild(pill);
+    }
+    wrap.appendChild(scopes);
+
     const bar = el('form', 'hub-bar hub-search-toolbar');
     const inputWrap = el('div', 'hub-bar__input-wrap');
     const input = el('input', 'hub-input');
     input.type = 'search';
-    input.placeholder = 'Search articles, papers, authors or subjects';
+    const placeholders = {
+      all: 'Search articles, papers, authors, DOIs, or subjects…',
+      arxiv: 'Search arXiv preprints by title, author, arXiv ID, or topic…',
+      wiki: 'Search Wikipedia reference articles…',
+      unified: 'Search across Unified Discovery (Wikipedia, arXiv, PubMed, Books, Web)…'
+    };
+    input.placeholder = placeholders[state.explore.scope] || placeholders.all;
     input.setAttribute('aria-label', 'Search discovery sources');
     input.dataset.focusKey = 'search-hero';
     input.value = state.query.search || '';
     inputWrap.appendChild(input);
+
+    const suggBox = el('div', 'hub-suggestions-dropdown');
+    suggBox.style.display = 'none';
+    inputWrap.appendChild(suggBox);
+
+    let sTimer = null;
+    let chooseSuggestion = () => {};
+    input.addEventListener('input', () => {
+      state.query.search = input.value;
+      clearTimeout(sTimer);
+      const q = input.value.trim();
+      if (q.length >= 2) {
+        sTimer = setTimeout(async () => {
+          let list = [];
+          if (api && typeof api.suggestions === 'function') {
+            try {
+              const res = await api.suggestions(q);
+              if (res && res.ok) list = suggestionList(res.value);
+            } catch (_) {}
+          }
+          if (!list.length) {
+            const qLower = q.toLowerCase();
+            const matchedTopics = ((state.explore.profile && state.explore.profile.topics) || [])
+              .map((topic) => topic.term)
+              .filter((term) => term.toLowerCase().includes(qLower));
+            const matchedRecents = (state.recentSearches || []).filter((r) => r.toLowerCase().includes(qLower));
+            list = [...new Set([...matchedRecents, ...matchedTopics])].slice(0, 6);
+          }
+          chooseSuggestion = (item) => {
+            input.value = item;
+            state.query.search = item;
+            suggBox.style.display = 'none';
+            executeExploreQuery(item);
+          };
+          if (list.length) {
+            suggBox.replaceChildren();
+            list.forEach((item, idx) => {
+              const row = el('div', 'hub-suggestion-item');
+              row.id = `hub-hero-sugg-${idx}`;
+              row.appendChild(icon('search', 'hub-suggestion-item__icon'));
+              row.appendChild(el('span', null, item));
+              row.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                chooseSuggestion(item);
+              });
+              suggBox.appendChild(row);
+            });
+            suggBox.style.display = 'block';
+          } else {
+            suggBox.style.display = 'none';
+          }
+        }, 140);
+      } else {
+        suggBox.style.display = 'none';
+      }
+    });
+    input.addEventListener('blur', () => {
+      setTimeout(() => { suggBox.style.display = 'none'; }, 180);
+    });
+    bindSuggestionKeys(input, suggBox, (item) => chooseSuggestion(item));
+
     bar.appendChild(inputWrap);
-    const submit = button('Search', { className: 'btn btn--primary btn--sm', icon: 'search' });
+
+    const submitLabel = state.explore.scope === 'unified' ? 'Open Unified' : 'Search';
+    const submit = button(submitLabel, { className: 'btn btn--primary btn--sm', icon: state.explore.scope === 'unified' ? 'compass' : 'search' });
     submit.type = 'submit';
     bar.appendChild(submit);
+    if (state.explore.scope !== 'unified') {
+      bar.appendChild(button('Unified Search', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'compass',
+        title: 'Launch this query in the Unified Discovery studio',
+        onClick: () => openInUnifiedDiscovery('feed', input.value.trim() || state.explore.query || '')
+      }));
+    }
+
     bar.addEventListener('submit', (event) => {
       event.preventDefault();
-      const query = input.value.trim();
-      if (query.length < 2) return;
-      state.query.search = query;
-      void runSearch('search');
+      suggBox.style.display = 'none';
+      executeExploreQuery(input.value);
     });
     wrap.appendChild(bar);
+
     if (state.recentSearches.length) {
       const recent = el('div', 'hub-explore__recent');
       recent.appendChild(el('span', 'hub-explore__recent-label', 'Recent'));
-      for (const query of state.recentSearches.slice(0, 4)) {
+      for (const query of state.recentSearches.slice(0, 6)) {
         recent.appendChild(button(query, {
           className: 'hub-recent-chip',
           onClick: () => {
             state.query.search = query;
-            void runSearch('search');
+            executeExploreQuery(query);
           }
         }));
       }
@@ -1081,17 +1644,54 @@
 
   function buildExploreDashboard() {
     const wrap = el('div', 'hub-explore');
+    const profile = state.explore.profile;
+    const topics = profile && Array.isArray(profile.topics) ? profile.topics.slice(0, 8) : [];
+    const papers = state.explore.papers || [];
+    const articles = state.explore.articles || [];
+    const hasProfile = Boolean(profile && profile.signalCount);
+
+    // 1. Editorial Masthead + Telemetry
     const head = el('header', 'hub-explore__masthead');
     const intro = el('div', 'hub-explore__intro');
     const eyebrowWrap = el('div', 'hub-explore__eyebrow-wrap');
-    eyebrowWrap.appendChild(el('span', 'hub-explore__badge', 'Personalized Feed'));
-    eyebrowWrap.appendChild(el('p', 'hub-explore__eyebrow', 'A reading trail, shaped by you'));
+    eyebrowWrap.appendChild(el('span', 'hub-explore__badge', 'Discovery Studio'));
+    eyebrowWrap.appendChild(el('p', 'hub-explore__eyebrow', 'Archival Research Magazine · Local Signal Ranking'));
     intro.appendChild(eyebrowWrap);
     intro.appendChild(el('h2', 'hub-explore__title', 'Follow the questions that stay with you.'));
-    intro.appendChild(el('p', 'hub-explore__description', 'Explore fresh research and encyclopedia articles connected to what you read, save and search. Your reading signals stay on this device; only topic queries go to public sources.'));
+    intro.appendChild(el('p', 'hub-explore__description', 'Curated research preprints and encyclopedia entries shaped by what you read, save, and explore. Signals remain private on this device.'));
+
+    const telemetry = el('div', 'hub-explore__telemetry');
+    const stats = [
+      { icon: 'route', text: `${profile ? profile.signalCount : 0} signals` },
+      { icon: 'note', text: `${papers.length} papers` },
+      { icon: 'bookopen', text: `${articles.length} articles` },
+      { icon: 'bookmark', text: `${(state.savedItems || []).length} saved` }
+    ];
+    if (state.explore.fetchedAt) {
+      stats.push({
+        icon: 'clock',
+        text: `Updated ${new Date(state.explore.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+      });
+    }
+    for (const s of stats) {
+      const pill = el('span', 'hub-explore__stat');
+      pill.appendChild(icon(s.icon));
+      pill.appendChild(el('span', null, s.text));
+      telemetry.appendChild(pill);
+    }
+    intro.appendChild(telemetry);
     head.appendChild(intro);
-    head.appendChild(button('Research Export', {
-      className: 'btn btn--primary btn--sm hub-explore__export',
+
+    const headActions = el('div', 'hub-explore__masthead-actions');
+    headActions.appendChild(button(state.explore.loading ? 'Refreshing…' : 'Refresh', {
+      className: 'btn btn--ghost btn--sm',
+      icon: 'refresh',
+      disabled: state.explore.loading,
+      title: 'Refresh personalized feeds from arXiv and Wikipedia',
+      onClick: () => void loadExploreRecommendations({ force: true })
+    }));
+    headActions.appendChild(button('Research Export', {
+      className: 'btn btn--ghost btn--sm hub-explore__export',
       icon: 'download',
       onClick: () => {
         state.pane = 'export';
@@ -1100,36 +1700,72 @@
         void loadExploreRecommendations();
       }
     }));
+    headActions.appendChild(button('Search in Unified Discovery', {
+      className: 'btn btn--primary btn--sm',
+      icon: 'compass',
+      onClick: () => openInUnifiedDiscovery('feed', state.query.search || state.explore.query || '')
+    }));
+    head.appendChild(headActions);
     wrap.appendChild(head);
+
+    // 2. Elevated Command Search
     wrap.appendChild(exploreSearch());
 
-    const profile = state.explore.profile;
-    const topics = profile && Array.isArray(profile.topics) ? profile.topics.slice(0, 6) : [];
+    // 3. Reading Trail Visualizer
     if (topics.length) {
       const trail = el('div', 'hub-explore__trail');
-      trail.appendChild(el('span', 'hub-explore__trail-label', 'Your reading trail'));
+      const trailHead = el('div', 'hub-explore__trail-head');
+      trailHead.appendChild(el('span', 'hub-explore__trail-label', 'Your reading trail'));
+      trailHead.appendChild(el('span', 'hub-explore__signal', `${profile.signalCount} activity signals · Ranked locally`));
+      trailHead.appendChild(button('Topic Map →', {
+        className: 'btn btn--ghost btn--xs',
+        onClick: () => {
+          state.subview = 'topics';
+          paint(state.host, 'search');
+        }
+      }));
+      trail.appendChild(trailHead);
+
+      const maxWeight = Math.max(...topics.map((t) => Number(t.weight) || 1), 1);
       const topicList = el('div', 'hub-explore__topics');
       for (const topic of topics) {
-        topicList.appendChild(button(topic.term, {
-          className: 'hub-explore__topic',
-          onClick: () => {
-            state.query.search = topic.term;
-            void runSearch('search');
-          }
-        }));
+        const pct = Math.max(18, Math.round(((Number(topic.weight) || 0) / maxWeight) * 100));
+        const pill = el('button', 'hub-explore__topic hub-explore__topic-pill');
+        pill.type = 'button';
+        pill.title = `Search “${topic.term}” (affinity ${pct}%)`;
+        const topRow = el('span', 'hub-explore__topic-row');
+        topRow.appendChild(el('span', 'hub-explore__topic-term', topic.term));
+        topRow.appendChild(el('span', 'hub-explore__topic-pct', `${pct}%`));
+        pill.appendChild(topRow);
+        const meter = el('span', 'hub-explore__topic-meter');
+        meter.setAttribute('aria-hidden', 'true');
+        const fill = el('span', 'hub-explore__topic-fill');
+        fill.style.width = `${pct}%`;
+        meter.appendChild(fill);
+        pill.appendChild(meter);
+        pill.addEventListener('click', () => {
+          state.query.search = topic.term;
+          void runSearch('search');
+        });
+        topicList.appendChild(pill);
       }
       trail.appendChild(topicList);
-      trail.appendChild(el('span', 'hub-explore__signal', `${profile.signalCount} activity signals`));
       wrap.appendChild(trail);
+    } else {
+      const trailHint = el('div', 'hub-explore__trail hub-explore__trail--empty');
+      trailHint.appendChild(icon('route'));
+      trailHint.appendChild(el('span', 'hub-explore__trail-empty-text', 'Your reading trail builds automatically as you read books, save papers, or search topics. Pick a discipline below or run a search to personalize your studio.'));
+      wrap.appendChild(trailHint);
     }
 
+    // Status / Loading notices
     if (state.explore.error) {
       const notice = el('p', 'hub-explore__notice');
       notice.setAttribute('role', 'status');
       notice.textContent = `${state.explore.error} ${state.explore.fetchedAt ? 'Showing the last results available.' : 'Try refreshing when you are back online.'}`;
       wrap.appendChild(notice);
     }
-    if (state.explore.loading && !state.explore.papers.length && !state.explore.articles.length) {
+    if (state.explore.loading && !papers.length && !articles.length) {
       const loading = el('div', 'hub-explore__loading');
       loading.setAttribute('role', 'status');
       loading.setAttribute('aria-live', 'polite');
@@ -1150,6 +1786,15 @@
       wrap.appendChild(updating);
     }
 
+    // 4. Featured Spotlight Pick
+    const spotlightItem = papers[0] || articles[0] || null;
+    const spotlightKind = papers[0] ? 'paper' : 'article';
+    if (spotlightItem) {
+      const spotlight = buildSpotlightCard(spotlightItem, spotlightKind, hasProfile);
+      if (spotlight) wrap.appendChild(spotlight);
+    }
+
+    // 5. Continue Exploring Shelf
     const recentReading = state.explore.reading.slice(0, 3);
     if (recentReading.length) {
       const section = exploreSection('Continue exploring', 'history', recentReading, 'reading', {
@@ -1161,26 +1806,40 @@
       if (section) wrap.appendChild(section);
     }
 
-    const papers = state.explore.papers || [];
-    const articles = state.explore.articles || [];
-    const hasProfile = Boolean(profile && profile.signalCount);
-    const recommendedPapers = papers.slice(0, 4);
+    // 6. Recommended Papers Shelf (skipping spotlight if more than 1 paper)
+    const spotlightKey = spotlightItem ? String(spotlightItem.id || spotlightItem.title) : null;
+    const remainingPapers = papers.length > 1 && spotlightKind === 'paper'
+      ? papers.filter((item) => String(item.id || item.title) !== spotlightKey)
+      : papers;
+    const recommendedPapers = remainingPapers.slice(0, 4);
     if (recommendedPapers.length) {
       const section = exploreSection(hasProfile ? 'Recommended for you' : 'New from arXiv', 'sparkles', recommendedPapers, 'paper', {
         showReason: hasProfile,
-        note: hasProfile ? `Matched to ${topics.slice(0, 3).map((topic) => topic.term).join(', ')}.` : 'Live papers from arXiv. Your reading history will personalize this shelf.'
+        note: hasProfile ? `Matched to ${topics.slice(0, 3).map((topic) => topic.term).join(', ')}.` : 'Live papers from arXiv. Your reading history will personalize this shelf.',
+        actionLabel: 'Export all →',
+        onAction: () => {
+          state.pane = 'export';
+          state.subview = 'export';
+          paint(state.host, 'export');
+          void loadExploreRecommendations();
+        }
       });
       if (section) wrap.appendChild(section);
     }
 
-    const recommendedIds = new Set(recommendedPapers.map((item) => String(item.id || item.title)));
+    // 7. New in Your Interests Shelf
+    const shownIds = new Set([
+      ...(spotlightKey ? [spotlightKey] : []),
+      ...recommendedPapers.map((item) => String(item.id || item.title))
+    ]);
     const freshPapers = papers.slice().sort((a, b) => paperTimestamp(b) - paperTimestamp(a))
-      .filter((item) => !recommendedIds.has(String(item.id || item.title))).slice(0, 4);
+      .filter((item) => !shownIds.has(String(item.id || item.title))).slice(0, 4);
     const freshSection = exploreSection(hasProfile ? 'New in your interests' : 'More from arXiv', 'clock', freshPapers, 'paper', {
       note: hasProfile ? 'Recent results from the same arXiv search, sorted by publication date.' : 'Recent public-source results while Flipbook learns your interests.'
     });
     if (freshSection) wrap.appendChild(freshSection);
 
+    // 8. Explore Beyond Your Usual Topics (Serendipity)
     if (hasProfile && articles.length) {
       const recommender = window.DiscoveryRecommendations;
       const beyond = recommender
@@ -1193,53 +1852,104 @@
       if (beyondSection) wrap.appendChild(beyondSection);
     }
 
-    const articleSection = exploreSection('You might find interesting', 'book', articles.slice(0, 4), 'article', {
+    // 9. Encyclopedia & Reference Shelf
+    const articleList = spotlightKind === 'article' && articles.length > 1
+      ? articles.filter((item) => String(item.id || item.title) !== spotlightKey).slice(0, 4)
+      : articles.slice(0, 4);
+    const articleSection = exploreSection('Encyclopedia & reference', 'bookopen', articleList, 'article', {
       showReason: hasProfile,
-      note: hasProfile ? 'Wikipedia articles related to your reading trail.' : 'Start with live encyclopedia results, then save or import an article.'
+      note: hasProfile ? 'Wikipedia articles related to your reading trail.' : 'Start with live encyclopedia results, then preview or import an article.',
+      actionLabel: 'Open Wikipedia →',
+      onAction: () => openInUnifiedDiscovery('wikipedia', state.explore.query || '')
     });
     if (articleSection) wrap.appendChild(articleSection);
 
-    if (!topics.length) {
-      const categories = el('section', 'hub-explore-section hub-explore-section--disciplines');
-      const title = el('h2', 'hub-explore-section__title');
-      title.appendChild(icon('grid'));
-      title.appendChild(el('span', null, 'Browse a discipline'));
-      categories.appendChild(title);
-      const list = el('div', 'hub-explore__disciplines');
-      for (const category of POPULAR_CATEGORIES.slice(0, 5)) {
-        list.appendChild(button(`${category.icon}  ${category.title}`, {
-          className: 'hub-explore__discipline',
-          onClick: () => {
-            state.query.search = category.title;
-            void runSearch('search');
-          }
-        }));
+    // 10. Interactive Discipline Explorer
+    const catSec = el('section', 'hub-explore-section hub-explore-section--disciplines');
+    const catHead = el('div', 'hub-explore-section__head');
+    const catLeft = el('div', 'hub-explore-section__head-left');
+    const catTitle = el('h2', 'hub-explore-section__title');
+    catTitle.appendChild(icon('grid'));
+    catTitle.appendChild(el('span', null, 'Explore by Academic Discipline'));
+    catLeft.appendChild(catTitle);
+    catLeft.appendChild(el('p', 'hub-explore-section__note', 'Jump into any field or subtopic with one click.'));
+    catHead.appendChild(catLeft);
+    catSec.appendChild(catHead);
+
+    const catGrid = el('div', 'hub-categories-grid');
+    for (const cat of POPULAR_CATEGORIES) {
+      const card = el('div', 'hub-category-card');
+      const cHead = el('div', 'hub-category-card__head');
+      const iconBox = el('span', 'hub-category-card__icon');
+      iconBox.setAttribute('aria-hidden', 'true');
+      iconBox.appendChild(icon(DISCIPLINE_ICONS[cat.id] || 'grid'));
+      cHead.appendChild(iconBox);
+      cHead.appendChild(el('h3', 'hub-category-card__title', cat.title));
+      card.appendChild(cHead);
+      card.appendChild(el('p', 'hub-category-card__desc', cat.desc));
+      const subWrap = el('div', 'hub-category-card__subtopics');
+      for (const sub of cat.subtopics) {
+        const tag = el('span', 'hub-subtopic-tag', sub);
+        tag.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.query.search = `${cat.title}: ${sub}`;
+          void runSearch('search');
+        });
+        subWrap.appendChild(tag);
       }
-      categories.appendChild(list);
-      wrap.appendChild(categories);
+      card.appendChild(subWrap);
+      card.addEventListener('click', () => {
+        state.query.search = cat.title;
+        void runSearch('search');
+      });
+      catGrid.appendChild(card);
     }
+    catSec.appendChild(catGrid);
+    wrap.appendChild(catSec);
+
     return wrap;
   }
 
   function buildExportPane() {
     const wrap = el('div', 'hub-export');
+    wrap.appendChild(buildTopNav());
     const head = el('header', 'hub-export__head');
     const intro = el('div', 'hub-export__intro');
     intro.appendChild(el('p', 'hub-explore__eyebrow', 'Discovery / Research Export'));
     intro.appendChild(el('h2', 'hub-export__title', 'Papers worth keeping.'));
-    intro.appendChild(el('p', 'hub-head__sub', 'Recent arXiv papers are matched to your reading trail. Add an individual PDF to the Flipbook queue, or save papers for later.'));
+    intro.appendChild(el('p', 'hub-head__sub', 'Recent arXiv papers are matched to your reading trail. Add an individual PDF to the Flipbook queue, export citations, or save papers for later.'));
     head.appendChild(intro);
     const actions = el('div', 'hub-export__actions');
-    if (state.explore.papers.length) actions.appendChild(button('Add first 8 to Flipbook', {
-      className: 'btn btn--primary btn--sm',
-      icon: 'download',
-      onClick: () => void enqueue(state.explore.papers.slice(0, 8))
-    }));
+    if (state.explore.papers.length) {
+      actions.appendChild(button('Add first 8 to Flipbook', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'download',
+        onClick: () => void enqueue(state.explore.papers.slice(0, 8))
+      }));
+      actions.appendChild(button('Copy All BibTeX', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'copy',
+        onClick: () => {
+          const allBib = state.explore.papers.slice(0, 18).map(copyCitationString).join('\n\n');
+          try {
+            navigator.clipboard.writeText(allBib);
+            toast('Copied BibTeX for displayed papers');
+          } catch (_) {
+            toast('Could not copy citations');
+          }
+        }
+      }));
+    }
     actions.appendChild(button(state.explore.loading ? 'Refreshing…' : 'Refresh papers', {
       className: 'btn btn--ghost btn--sm',
       icon: 'refresh',
       disabled: state.explore.loading,
       onClick: () => void loadExploreRecommendations({ force: true })
+    }));
+    actions.appendChild(button('Open in Unified Discovery', {
+      className: 'btn btn--ghost btn--sm',
+      icon: 'compass',
+      onClick: () => openInUnifiedDiscovery('academic', state.explore.query || '')
     }));
     head.appendChild(actions);
     wrap.appendChild(head);
@@ -1292,12 +2002,33 @@
     return wrap;
   }
 
+  function buildSubviewHeader(eyebrowText, titleText, subText, rightAction = null) {
+    const head = el('header', 'hub-subview-head');
+    const left = el('div', 'hub-subview-head__text');
+    left.appendChild(el('p', 'hub-explore__eyebrow', eyebrowText));
+    left.appendChild(el('h1', 'hub-subview-head__title', titleText));
+    left.appendChild(el('p', 'hub-subview-head__sub', subText));
+    head.appendChild(left);
+    if (rightAction) {
+      const right = el('div', 'hub-subview-head__actions');
+      right.appendChild(rightAction);
+      head.appendChild(right);
+    }
+    return head;
+  }
+
   function buildJournalsPane() {
-    const wrap = el('div', 'hub-dashboard');
-    const head = el('div', 'hub-dashboard__hero');
-    head.appendChild(el('h1', 'hub-dashboard__title', 'Academic Journals & Publications'));
-    head.appendChild(el('p', 'hub-dashboard__sub', 'Browse indexed peer-reviewed journal archives, conference proceedings, and open access repositories.'));
-    wrap.appendChild(head);
+    const wrap = el('div', 'hub-dashboard hub-subview');
+    wrap.appendChild(buildSubviewHeader(
+      'Discovery / Journals',
+      'Academic Journals & Publications',
+      'Browse indexed peer-reviewed journal archives, conference proceedings, and open access repositories.',
+      button('Search in Unified Discovery', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'compass',
+        onClick: () => openInUnifiedDiscovery('academic', '')
+      })
+    ));
 
     const grid = el('div', 'hub-journals-grid');
     for (const j of FEATURED_JOURNALS) {
@@ -1308,7 +2039,8 @@
       top.appendChild(el('p', 'hub-journal-card__publisher', j.publisher));
       top.appendChild(el('p', 'hub-journal-card__desc', j.desc));
       card.appendChild(top);
-      card.appendChild(button('Search Articles', {
+      const btns = el('div', 'hub-journal-card__actions');
+      btns.appendChild(button('Search Articles', {
         className: 'btn btn--primary btn--xs',
         icon: 'search',
         onClick: () => {
@@ -1317,6 +2049,12 @@
           void runSearch('search');
         }
       }));
+      btns.appendChild(button('Unified Studio', {
+        className: 'btn btn--ghost btn--xs',
+        icon: 'compass',
+        onClick: () => openInUnifiedDiscovery('academic', j.query)
+      }));
+      card.appendChild(btns);
       grid.appendChild(card);
     }
     wrap.appendChild(grid);
@@ -1324,27 +2062,43 @@
   }
 
   function buildTopicsPane() {
-    const wrap = el('div', 'hub-dashboard');
-    const head = el('div', 'hub-dashboard__hero');
-    head.appendChild(el('h1', 'hub-dashboard__title', 'Your research topics'));
-    head.appendChild(el('p', 'hub-dashboard__sub', 'Topics are inferred on this device from your reading, saved work and recent searches.'));
-    wrap.appendChild(head);
+    const wrap = el('div', 'hub-dashboard hub-subview');
+    wrap.appendChild(buildSubviewHeader(
+      'Discovery / Topic Map',
+      'Your Research Topics',
+      'Topics are inferred locally on this device from your reading, saved work, and recent searches.',
+      button('Refresh Trail', {
+        className: 'btn btn--ghost btn--sm',
+        icon: 'refresh',
+        onClick: () => void loadExploreRecommendations({ force: true })
+      })
+    ));
 
-    const topics = state.explore.profile && state.explore.profile.topics || [];
+    const topics = (state.explore.profile && state.explore.profile.topics) || [];
     if (!topics.length) {
       wrap.appendChild(emptyState('Your topic map is just beginning', 'Read, save or search for a subject in Discovery. Flipbook will use those signals to shape this page.'));
     } else {
+      const maxWeight = Math.max(...topics.map((t) => Number(t.weight) || 1), 1);
       const grid = el('div', 'hub-topics-grid');
       for (const topic of topics.slice(0, 18)) {
-        const card = button(topic.term, {
-          className: 'hub-topic-card',
-          onClick: () => {
-            state.subview = 'discover';
-            state.query.search = topic.term;
-            void runSearch('search');
-          }
+        const pct = Math.max(12, Math.round(((Number(topic.weight) || 0) / maxWeight) * 100));
+        const card = el('div', 'hub-topic-card');
+        const topRow = el('div', 'hub-topic-card__header');
+        topRow.appendChild(el('span', 'hub-topic-card__title', topic.term));
+        topRow.appendChild(el('span', 'hub-topic-card__count', `${pct}%`));
+        card.appendChild(topRow);
+        const meter = el('div', 'hub-explore__topic-meter');
+        meter.setAttribute('aria-hidden', 'true');
+        const fill = el('div', 'hub-explore__topic-fill');
+        fill.style.width = `${pct}%`;
+        meter.appendChild(fill);
+        card.appendChild(meter);
+        card.appendChild(el('span', 'hub-topic-card__domain', 'Click to search · From your reading trail'));
+        card.addEventListener('click', () => {
+          state.subview = 'discover';
+          state.query.search = topic.term;
+          void runSearch('search');
         });
-        card.appendChild(el('span', 'hub-topic-card__domain', 'From your reading trail'));
         grid.appendChild(card);
       }
       wrap.appendChild(grid);
@@ -1353,11 +2107,17 @@
   }
 
   function buildCollectionsPane() {
-    const wrap = el('div', 'hub-dashboard');
-    const head = el('div', 'hub-dashboard__hero');
-    head.appendChild(el('h1', 'hub-dashboard__title', 'Curated Research Collections'));
-    head.appendChild(el('p', 'hub-dashboard__sub', 'Curated reading lists, seminal literature packages, and historical landmark papers.'));
-    wrap.appendChild(head);
+    const wrap = el('div', 'hub-dashboard hub-subview');
+    wrap.appendChild(buildSubviewHeader(
+      'Discovery / Collections',
+      'Curated Research Collections',
+      'Curated reading lists, seminal literature packages, and foundational topic queries.',
+      button('Open Unified Discovery', {
+        className: 'btn btn--primary btn--sm',
+        icon: 'compass',
+        onClick: () => openInUnifiedDiscovery('feed', '')
+      })
+    ));
 
     const grid = el('div', 'hub-collections-grid');
     for (const c of FEATURED_COLLECTIONS) {
@@ -1368,8 +2128,9 @@
       card.appendChild(cHead);
       card.appendChild(el('h3', 'hub-collection-card__title', c.title));
       card.appendChild(el('p', 'hub-collection-card__desc', c.desc));
-      card.appendChild(button('Open Collection', {
-        className: 'btn btn--ghost btn--xs',
+      const btns = el('div', 'hub-journal-card__actions');
+      btns.appendChild(button('Open Collection', {
+        className: 'btn btn--primary btn--xs',
         icon: 'folder',
         onClick: () => {
           state.subview = 'discover';
@@ -1377,6 +2138,12 @@
           void runSearch('search');
         }
       }));
+      btns.appendChild(button('Unified Studio', {
+        className: 'btn btn--ghost btn--xs',
+        icon: 'compass',
+        onClick: () => openInUnifiedDiscovery('feed', c.query)
+      }));
+      card.appendChild(btns);
       grid.appendChild(card);
     }
     wrap.appendChild(grid);
@@ -1384,29 +2151,30 @@
   }
 
   function buildSavedPane() {
-    const wrap = el('div', 'hub-dashboard');
-    const head = el('div', 'hub-dashboard__hero');
-    head.appendChild(el('h1', 'hub-dashboard__title', 'Saved Items & Personal Library'));
-    head.appendChild(el('p', 'hub-dashboard__sub', `${state.savedItems ? state.savedItems.length : 0} papers and books saved for offline research and reference.`));
-    wrap.appendChild(head);
-
+    const wrap = el('div', 'hub-dashboard hub-subview');
     const items = state.savedItems || [];
-    if (!items.length) {
-      wrap.appendChild(emptyState('No saved items yet', 'Click the bookmark icon on any paper or book card to save it here for future reading.'));
-    } else {
-      const bar = el('div', 'hub-panel-drawer__header');
-      bar.appendChild(el('span', 'hub-head__meta', `${items.length} saved works`));
-      bar.appendChild(button('Export All (BibTeX)', {
-        className: 'btn btn--ghost btn--xs',
+    wrap.appendChild(buildSubviewHeader(
+      'Discovery / Saved Library',
+      'Saved Items & Personal Library',
+      `${items.length} paper${items.length === 1 ? '' : 's'} and book${items.length === 1 ? '' : 's'} saved for offline research and citation.`,
+      items.length ? button('Export All (BibTeX)', {
+        className: 'btn btn--primary btn--sm',
         icon: 'copy',
         onClick: () => {
           const allBib = items.map(copyCitationString).join('\n\n');
-          navigator.clipboard.writeText(allBib);
-          toast('Exported all citations to clipboard');
+          try {
+            navigator.clipboard.writeText(allBib);
+            toast('Exported all citations to clipboard');
+          } catch (_) {
+            toast('Could not copy citations');
+          }
         }
-      }));
-      wrap.appendChild(bar);
+      }) : null
+    ));
 
+    if (!items.length) {
+      wrap.appendChild(emptyState('No saved items yet', 'Click the bookmark icon on any paper or book card to save it here for future reading.'));
+    } else {
       const grid = el('div', 'hub-recommended-grid');
       for (const item of items) {
         grid.appendChild(buildCard(item));
@@ -1417,34 +2185,35 @@
   }
 
   function buildHistoryPane() {
-    const wrap = el('div', 'hub-dashboard');
-    const head = el('div', 'hub-dashboard__hero');
-    head.appendChild(el('h1', 'hub-dashboard__title', 'Search History'));
-    head.appendChild(el('p', 'hub-dashboard__sub', 'Review and re-execute previous search queries and filter configurations.'));
-    wrap.appendChild(head);
-
+    const wrap = el('div', 'hub-dashboard hub-subview');
     const list = state.searchHistory || [];
-    if (!list.length) {
-      wrap.appendChild(emptyState('No search history', 'Searches you run across research repositories will appear here.'));
-    } else {
-      const bar = el('div', 'hub-panel-drawer__header');
-      bar.appendChild(el('span', 'hub-head__meta', `${list.length} recorded searches`));
-      bar.appendChild(button('Clear history', {
-        className: 'btn btn--ghost btn--xs',
+    wrap.appendChild(buildSubviewHeader(
+      'Discovery / History',
+      'Search History',
+      'Review and re-execute previous search queries across research repositories.',
+      list.length ? button('Clear history', {
+        className: 'btn btn--ghost btn--sm',
         icon: 'trash',
         onClick: async () => {
           await api.clearHistory();
           state.searchHistory = [];
           paint(state.host, state.pane);
         }
-      }));
+      }) : null
+    ));
+
+    if (!list.length) {
+      wrap.appendChild(emptyState('No search history', 'Searches you run across research repositories will appear here.'));
+    } else {
+      const bar = el('div', 'hub-panel-drawer__header');
+      bar.appendChild(el('span', 'hub-head__meta', `${list.length} recorded searches`));
       wrap.appendChild(bar);
 
-      const historyList = el('div', 'hub-history-list');
+      const historyList = el('div', 'hub-history-list hub-history-list--full');
       for (const h of list) {
         const row = el('div', 'hub-history-row');
         const qSpan = el('span', 'hub-history-query', h.query);
-        qSpan.addEventListener('click', () => {
+        row.addEventListener('click', () => {
           state.subview = 'discover';
           state.query.search = h.query;
           if (h.filters) state.filters = { ...state.filters, ...h.filters };
@@ -2537,7 +3306,8 @@
   }
 
   function buildShell() {
-    const shell = el('div', 'hub-shell');
+    const isExploreSurface = state.pane === 'search' || state.pane === 'export';
+    const shell = el('div', `hub-shell${isExploreSurface ? ' hub-shell--explore' : ''}`);
     shell.appendChild(buildRail());
     const pane = el('section', `hub-pane hub-pane--${state.pane}`);
     pane.setAttribute('aria-label', paneById(state.pane).label);
@@ -2563,6 +3333,12 @@
     const head = el('div', 'hub-rail__head');
     head.appendChild(el('h1', 'hub-rail__title', 'Discovery'));
     head.appendChild(el('p', 'hub-rail__sub', 'Search, read and acquire'));
+    head.appendChild(button('Unified Studio', {
+      className: 'btn btn--ghost btn--xs hub-rail__unified',
+      icon: 'compass',
+      title: 'Open the Unified Discovery workspace',
+      onClick: () => openInUnifiedDiscovery('feed', state.query.search || state.explore.query || '')
+    }));
     rail.appendChild(head);
 
     const paneMap = new Map(PANES.map((p) => [p.id, p]));
@@ -4421,8 +5197,9 @@
   async function importWikiArticle(row) {
     const bridge = wikiBridge();
     if (!bridge || !row || state.wiki.importing) return;
+    const targetPane = state.pane || 'wiki';
     state.wiki.importing = row.title;
-    paint(state.host, 'wiki');
+    paint(state.host, targetPane);
     let res = null;
     try {
       res = await bridge.importArticle({ title: row.title });
@@ -4439,7 +5216,7 @@
     } else {
       toast((res && res.error) || 'That article could not be imported.');
     }
-    paint(state.host, 'wiki');
+    paint(state.host, state.pane || targetPane);
   }
 
   function wikiPreviewBlock(preview) {

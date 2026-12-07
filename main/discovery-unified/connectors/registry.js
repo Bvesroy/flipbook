@@ -24,7 +24,12 @@ const NEW_FACTORIES = [
   ['github', 'createGithubConnector'],
   ['nasa-ntrs', 'createNasaNtrsConnector'],
   ['hathitrust', 'createHathiTrustConnector'],
-  ['annas-legal', 'createAnnasLegalConnector']
+  ['annas-legal', 'createAnnasLegalConnector'],
+  ['wikipedia', 'createWikipediaConnector'],
+  ['searxng', 'createSearxngConnector'],
+  ['wikinews', 'createWikinewsConnector'],
+  ['wayback', 'createWaybackConnector'],
+  ['annas-openlib', 'createAnnasOpenlibConnector']
 ];
 
 function loadNewConnectors(config) {
@@ -148,7 +153,7 @@ function createConnectorRegistry(options = {}) {
     const whitelist = Array.isArray(settings.enabledSources) ? settings.enabledSources : config.enabledSources || [];
     if (whitelist.length && whitelist.indexOf(connector.id) === -1) return false;
     if (typeof connector.isEnabled === 'function') {
-      try { return Boolean(connector.isEnabled(settings, ctx && ctx.secrets, { enabled: merged })); } catch (_) { return false; }
+      try { return Boolean(connector.isEnabled(settings, ctx && ctx.secrets, { enabled: merged }, ctx)); } catch (_) { return false; }
     }
     if (connector.enabledByDefault === false) return false;
     if (connector.requiresAuth && !S.envValue(connector.authEnv, ctx)) return false;
